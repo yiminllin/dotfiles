@@ -32,7 +32,7 @@ main() {
   fi
 
   set_nvim_pane_option "$tmux_window" "$pane"
-  tmux select-pane -t "$pane" -T "$PANE_TITLE"
+  tmux select-pane -t "$pane" -T "$PANE_TITLE" \; select-pane -t "$pane"
 }
 
 parse_selection() {
@@ -42,17 +42,19 @@ parse_selection() {
   if [[ "$raw" == file://* ]]; then
     raw="${raw#file://}"
     raw="${raw#localhost}"
+    raw="${raw//%20/ }"
+    raw="${raw//%3A/:}"
+    raw="${raw//%3a/:}"
+    raw="${raw//%2F//}"
+    raw="${raw//%2f//}"
+    raw="${raw//%7E/~}"
+    raw="${raw//%7e/~}"
+    raw="${raw//%25/%}"
   fi
-  raw="${raw//%20/ }"
-  raw="${raw//%3A/:}"
-  raw="${raw//%3a/:}"
-  raw="${raw//%2F//}"
-  raw="${raw//%2f//}"
-  raw="${raw//%7E/~}"
-  raw="${raw//%7e/~}"
-  raw="${raw//%25/%}"
 
-  if [[ "$raw" =~ ^(.+):([0-9]+):([0-9]+)$ ]]; then
+  if [[ "$raw" = /* && -f "$raw" ]]; then
+    target="$raw"
+  elif [[ "$raw" =~ ^(.+):([0-9]+):([0-9]+)$ ]]; then
     target="${BASH_REMATCH[1]}"
     line="${BASH_REMATCH[2]}"
     col="${BASH_REMATCH[3]}"
@@ -143,7 +145,6 @@ create_nvim_pane() {
   local line="$3"
   local col="$4"
   local start_dir="$5"
-  local command pane
   local nvim_args=(nvim)
 
   if [ -n "$line" ]; then
@@ -153,11 +154,8 @@ create_nvim_pane() {
       nvim_args+=("+$line")
     fi
   fi
-  nvim_args+=("$file")
-  command="$(shell_command "${nvim_args[@]}")"
-
-  pane="$(tmux split-window -t "$tmux_window" -h -d -c "$start_dir" -P -F '#{pane_id}' "$command")"
-  printf '%s\n' "$pane"
+  nvim_args+=("--" "$file")
+  tmux split-window -t "$tmux_window" -h -d -c "$start_dir" -P -F '#{pane_id}' "${nvim_args[@]}"
 }
 
 open_in_existing_pane() {
@@ -176,10 +174,6 @@ open_in_existing_pane() {
   tmux send-keys -t "$pane" Escape
   tmux send-keys -t "$pane" -l "$command"
   tmux send-keys -t "$pane" Enter
-}
-
-shell_command() {
-  printf '%q ' "$@"
 }
 
 vim_single_quote() {

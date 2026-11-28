@@ -3,7 +3,6 @@
 
 import os
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -77,13 +76,16 @@ class OverlayTest(unittest.TestCase):
             self.fail("Timed out waiting for tmux")
 
         def plain(text):
-            return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+            return hints.ANSI.sub("", text)
 
         try:
             with tempfile.TemporaryDirectory() as cwd:
+                # SETUP: A wrapped plain path and an encoded file link in one pane.
                 path = Path(cwd) / "a-long-design-document-directory" / "design.md"
                 path.parent.mkdir()
-                path.write_text("# Real hint test\n\nThird line.\n")
+                path.write_text("# Plain path test\n\nThird line.\n")
+                linked = Path(cwd) / "design %20 #1.md"
+                linked.write_text("# Linked file test\n")
                 run(
                     hint_server, "-f", "/dev/null", "new-session", "-d",
                     "-x", "110", "-y", "31", "sleep 120",
@@ -102,12 +104,14 @@ class OverlayTest(unittest.TestCase):
                 )
                 text = (
                     "\x1b[2J\x1b[H\x1b[38;2;12;34;56mCOLOR PRESERVED\x1b[0m\r\n"
-                    f"\r\nRead `{path}:3`\r\n\r\nBOTTOM MARKER"
+                    f"\r\nRead `{path}:3`\r\n\r\n"
+                    f"\x1b]8;id=note;{linked.as_uri()}\x1b\\NOTE LINK\x1b]8;;\x1b\\\r\n"
+                    "BOTTOM MARKER"
                 )
                 code = f"import sys,time;sys.stdout.write({text!r});sys.stdout.flush();time.sleep(120)"
                 run(
                     hint_server, "respawn-pane", "-k", "-t", source_pane,
-                    shlex.join(["python3", "-c", code]),
+                    "python3", "-c", code,
                 )
                 launcher = shlex.join(["python3", str(Path(hints.__file__).resolve()), source_pane])
                 run(hint_server, "bind-key", "e", "run-shell", "-b", launcher)
@@ -127,8 +131,10 @@ class OverlayTest(unittest.TestCase):
 
                 wait(lambda: "BOTTOM MARKER" in capture())
                 before = capture()
+                # TEST: Open the hint picker.
                 run(display_server, "send-keys", "-t", display_pane, "C-b", "e")
                 after = wait(hinted_capture)
+                # VERIFY: Only the two hint cells change.
                 original_rows, hint_rows = plain(before).splitlines(), plain(after).splitlines()
                 self.assertEqual(len(original_rows), len(hint_rows))
                 changed_rows = [
@@ -136,7 +142,10 @@ class OverlayTest(unittest.TestCase):
                     for original, hinted in zip(original_rows, hint_rows)
                     if original != hinted
                 ]
-                self.assertEqual(len(changed_rows), 1)
+                self.assertEqual(len(changed_rows), 2)
+                original, hinted = changed_rows[1]
+                self.assertIn("NOTE LINK", original)
+                self.assertEqual(original.replace("NOTE LINK", "sOTE LINK"), hinted)
                 original, hinted = changed_rows[0]
                 column = original.index("Read `") + len("Read `")
                 self.assertEqual(original[:column] + "a" + original[column + 1:], hinted)
@@ -164,12 +173,15 @@ class OverlayTest(unittest.TestCase):
                 hint_color = next(row for row in after.splitlines() if "COLOR PRESERVED" in row)
                 self.assertEqual(original_color, hint_color)
 
-                run(display_server, "send-keys", "-t", display_pane, "a")
+                # TEST: Select the hidden file target.
+                run(display_server, "send-keys", "-t", display_pane, "s")
+                # VERIFY: Neovim reads the file and takes focus.
                 wait(lambda: len(run(hint_server, "list-panes").splitlines()) == 4)
                 editor_pane = run(hint_server, "list-panes", "-F", "#{pane_id}").splitlines()[-1]
-                wait(lambda: "Real hint test" in run(
+                wait(lambda: "Linked file test" in run(
                     hint_server, "capture-pane", "-p", "-t", editor_pane,
                 ))
+                self.assertEqual(run(hint_server, "display-message", "-p", "#{pane_id}"), editor_pane)
         finally:
             for server in (display_server, hint_server):
                 subprocess.run(

@@ -195,6 +195,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Ctrl-U / Ctrl-D", "Scroll half a page"),
     ("a / e / A", "Add / Edit / Add from template"),
+    ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
     ("c / C", "Open Pi chat / Agent settings"),
     ("y", "Copy description"),

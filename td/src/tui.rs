@@ -80,6 +80,7 @@ struct App {
     row_heights: Vec<usize>,
     half_page: usize,
     list_prefix: Option<char>,
+    note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
     status: TaskStatus,
@@ -641,6 +642,7 @@ enum Mode {
     Search,
     Project,
     State,
+    Notes(usize),
     Help(u16),
 }
 
@@ -699,6 +701,7 @@ impl App {
             row_heights: Vec::new(),
             half_page: 1,
             list_prefix: None,
+            note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
             status: TaskStatus::Pending,
@@ -1030,8 +1033,37 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
     }
 }
 
+fn open_note_in_tmux(path: &std::path::Path) -> Result<bool> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let status =
+        std::process::Command::new(home.join("dotfiles/scripts/open_in_tmux_nvim_pane.sh"))
+            .env("TMUX_PANE", std::env::var("TD_SOURCE_PANE")?)
+            .arg(path)
+            .status()?;
+    anyhow::ensure!(
+        status.success(),
+        "Could not open {} in Neovim",
+        path.display()
+    );
+    Ok(true) // Close the tmux popup to show the window again.
+}
+
 fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    if matches!(app.mode, Mode::Normal)
+        && (key.code == KeyCode::Null || (control && key.code == KeyCode::Char(' ')))
+        && std::env::var_os("TD_SOURCE_PANE").is_some()
+    {
+        // In a tmux popup the application receives the prefix key.
+        app.list_prefix = Some(' ');
+        return Ok(false);
+    }
+    if app.list_prefix == Some(' ') && !key.modifiers.is_empty() {
+        app.list_prefix = None;
+    }
+    if control {
         app.list_prefix = None;
         if matches!(app.mode, Mode::Agent) {
             app.agent_form.unlink_pending = false;
@@ -1055,6 +1087,16 @@ fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
 
 fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
     let list_prefix = app.list_prefix.take();
+    if matches!(app.mode, Mode::Normal) && list_prefix == Some(' ') && key == KeyCode::Char('e') {
+        app.note_files = app
+            .selected_task()
+            .map_or_else(Vec::new, |view| references::note_files(&view.task.work));
+        if let [path] = app.note_files.as_slice() {
+            return open_note_in_tmux(path);
+        }
+        app.mode = Mode::Notes(0);
+        return Ok(false);
+    }
     if app
         .shortcut_help(app.mode)
         .is_some_and(|(_, _, text_input)| {
@@ -1251,6 +1293,24 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                         !project.is_empty() && project.starts_with(ch.to_ascii_lowercase())
                     }) {
                         app.select_project(Some(project));
+                    }
+                }
+                _ => {}
+            }
+            return Ok(false);
+        }
+        Mode::Notes(selected) => {
+            match key {
+                KeyCode::Esc => app.mode = Mode::Normal,
+                KeyCode::Down | KeyCode::Char('j') if selected + 1 < app.note_files.len() => {
+                    app.mode = Mode::Notes(selected + 1);
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    app.mode = Mode::Notes(selected.saturating_sub(1));
+                }
+                KeyCode::Enter => {
+                    if let Some(path) = app.note_files.get(selected) {
+                        return open_note_in_tmux(path);
                     }
                 }
                 _ => {}
@@ -1802,6 +1862,43 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
     draw_popup_help(frame, help, footer);
 }
 
+fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
+    let help = "↑/↓ or j/k move · Enter open · Esc cancel";
+    let notes_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("notes");
+    let mut lines: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let label = path.strip_prefix(&notes_dir).unwrap_or(path).display();
+            let (marker, style) = if index == selected {
+                ('›', Style::default().fg(ACCENT))
+            } else {
+                (' ', Style::default())
+            };
+            Line::styled(format!("{marker} {label}"), style)
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push(Line::raw("No existing linked files for this item"));
+    }
+    let width = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(Line::from(help).width());
+    let panel = sized_popup_panel(
+        frame,
+        " Open note in Neovim ",
+        (width + 4) as u16,
+        (lines.len() + 4) as u16,
+    );
+    let [body, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(panel);
+    let scroll = selected.saturating_sub(body.height.saturating_sub(1) as usize);
+    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
+    draw_popup_help(frame, help, footer);
+}
+
 fn draw(frame: &mut Frame, app: &mut App) {
     app.hyperlinks.clear();
     if let Mode::ConfirmDone(id) = app.mode {
@@ -1828,6 +1925,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             | Mode::Templates
             | Mode::QuickAdd
             | Mode::State
+            | Mode::Notes(_)
             | Mode::Form(_)
             | Mode::Command(_)
             | Mode::ConfirmDiscard(_)
@@ -1841,6 +1939,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             Mode::Agent => agent::draw(frame, app),
             Mode::Templates | Mode::QuickAdd => templates::draw(frame, app),
             Mode::State => work_view::draw_state_picker(frame, app),
+            Mode::Notes(index) => draw_note_picker(frame, &app.note_files, index),
             Mode::Project => draw_project_picker(frame, app),
             Mode::Form(id) | Mode::Command(id) | Mode::ConfirmDiscard(id) => {
                 let action = if app.merge_ids.len() >= 2 {

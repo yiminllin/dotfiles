@@ -12,7 +12,7 @@ import sys
 import termios
 import tty
 import unicodedata
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 
 PATH_PATTERN = re.compile(
@@ -20,6 +20,7 @@ PATH_PATTERN = re.compile(
     r"|(?:~/|/|\.\.?/)[^\s`<>\"'|()\[\]{}*]+"
     r"|(?<![\w/:])[\w@+.-]+(?:/[\w@+.-]+)*\.[\w+-]+(?::\d+(?::\d+)?)?"
 )
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]([^\x07\x1b]*)(?:\x07|\x1b\\))")
 OPENER = Path(__file__).resolve().with_name("open_in_tmux_nvim_pane.sh")
 
 
@@ -30,9 +31,7 @@ def tmux(*args):
 def resolve_file_target(token, cwd):
     token = token.rstrip(".,;:!?)]}")
     if "://" in token:
-        if not token.startswith("file://"):
-            return None
-        token = unquote(token.removeprefix("file://").removeprefix("localhost"))
+        return resolve_file_link(token)
     match = re.fullmatch(r"(.*?)(:\d+(?::\d+)?)?", token)
     path, location = match.groups()
     path = Path(os.path.expanduser(path))
@@ -41,12 +40,48 @@ def resolve_file_target(token, cwd):
     return str(path) + (location or "") if path.is_file() else None
 
 
+def resolve_file_link(uri):
+    try:
+        url = urlsplit(uri)
+        if url.scheme != "file" or url.netloc not in ("", "localhost"):
+            return None
+        path = unquote(url.path, errors="strict")
+        if path.startswith("/") and not any(c in path for c in "\x00\t\r\n") and Path(path).is_file():
+            return path
+    except (ValueError, OSError):
+        pass
+    return None
+
+
+def split_links(text):
+    """Strip styling and keep the text offsets of OSC 8 labels."""
+    parts, spans = [], []
+    offset = start = 0
+    target = ""
+    for match in ANSI.finditer(text):
+        parts.append(text[start:match.start()])
+        offset += match.start() - start
+        start = match.end()
+        if (osc := match[1]) and osc.startswith("8;"):
+            if target and link_start < offset:
+                spans.append((link_start, offset, target))
+            target = osc[2:].partition(";")[2]
+            link_start = offset
+    parts.append(text[start:])
+    if target and link_start < offset + len(text) - start:
+        spans.append((link_start, offset + len(text) - start, target))
+    return "".join(parts), spans
+
+
 def find_file_positions(joined_lines, cwd, width):
-    """Map paths in joined lines back to their original pane cells."""
+    """Map paths and hyperlink labels back to their pane cells."""
     file_positions, row = [], 0
     for line in joined_lines:
-        matches = {}
+        line, links = split_links(line)
+        matches = {start: path for start, _, uri in links if (path := resolve_file_link(uri))}
         for match in PATH_PATTERN.finditer(line):
+            if any(start < match.end() and match.start() < end for start, end, _ in links):
+                continue
             target = resolve_file_target(match.group(), cwd)
             if target:
                 matches[match.start()] = target
@@ -134,7 +169,7 @@ def select_file_in_pane(pane):
     cwd = tmux("display-message", "-p", "-t", pane, "#{pane_current_path}")
     # Keep physical rows for display; joined lines are only for finding wrapped paths.
     physical_rows = tmux("capture-pane", "-p", "-e", "-N", "-t", pane).split("\n")
-    joined_lines = tmux("capture-pane", "-p", "-J", "-t", pane).split("\n")
+    joined_lines = tmux("capture-pane", "-p", "-e", "-J", "-t", pane).split("\n")
     width, height = os.get_terminal_size()
     file_positions = find_file_positions(joined_lines, cwd, width)
     if not file_positions:

@@ -357,18 +357,16 @@ keep their target. Unrecognized legacy references appear as plain text.
 
 Bare Jira IDs resolve to `https://flyzipline.atlassian.net/browse/<ID>`; bare
 `#123` or `123` references resolve to `https://github.com/ZiplineTeam/FlightSystems/pull/123`.
-For another site/repository, enter its full Jira `/browse/` or GitHub `/pull/` URL. Only HTTP(S) targets without control characters are emitted.
-This uses saved Work metadata; it does not import links from task descriptions.
+For another site/repository, enter its full Jira `/browse/` or GitHub `/pull/` URL.
+Note references under `~/notes` use `file://` targets. These links come from saved
+Work metadata, not task descriptions.
 
-The local Kitty binding in `kitty/.config/kitty/kitty.conf` is:
-
-```conf
-map kitty_mod+j kitten hints --type hyperlink
-```
-
-Load that binding in the Kitty running on your own computer. Press Ctrl+Shift+J,
-then type a hint label to open its target through Kitty's local URL handler. No
-remote browser command runs. Ctrl+L redraws td if the terminal needs refreshing.
+- **Kitty `Ctrl+Shift+E`** hints plain HTTP(S) URLs and HTTP(S) hyperlinks in
+  the visible terminal. The browser opens on the computer running Kitty.
+- **tmux `Ctrl+Space`, then `e`** hints existing paths and `file://` hyperlinks
+  in the pane. In the td popup, it opens a linked note from the selected task
+  or shows a picker if there are several. Neovim opens in a pane on the tmux
+  host. Plain `e` still edits the task.
 
 Inside tmux, use a server with native hyperlinks (tmux 3.4+). The repository tmux
 config enables `hyperlinks` for xterm-family clients, including Kitty. tmux 3.3a

@@ -128,6 +128,22 @@ fn artifacts(work: &WorkDetails) -> Vec<Artifact> {
         .collect()
 }
 
+pub(super) fn note_files(work: &WorkDetails) -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    else {
+        return Vec::new();
+    };
+    document_artifacts(&work.design_docs)
+        .filter_map(|entry| {
+            let note = entry.urls[0].strip_prefix("notes:")?;
+            let path = home.join("notes").join(note);
+            path.is_file().then_some(path)
+        })
+        .collect()
+}
+
 pub(super) fn title_links(work: &WorkDetails) -> impl Iterator<Item = Reference> + '_ {
     pr_links(&work.prs)
         .into_iter()
