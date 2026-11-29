@@ -5,7 +5,11 @@ end
 ################################################################################
 # Theme
 ################################################################################
-source ~/.config/fish/themes/solarized.fish
+if test -r ~/.config/paper/fish.fish
+    source ~/.config/paper/fish.fish
+else
+    source ~/.config/fish/themes/solarized.fish
+end
 
 ################################################################################
 # Scrollback pager

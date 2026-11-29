@@ -29,9 +29,9 @@ impl Sessions {
         let (label, color) = match &task.agent {
             None => return Cell::default(),
             Some(agent) if self.running.iter().any(|session| session.matches(agent)) => {
-                ("●", Color::Rgb(75, 105, 77))
+                ("●", paper_color("green", Color::Rgb(75, 105, 77)))
             }
-            Some(_) => ("○", Color::Rgb(150, 105, 40)),
+            Some(_) => ("○", paper_color("amber", Color::Rgb(150, 105, 40))),
         };
         Cell::from(label).style(Style::default().fg(color).add_modifier(Modifier::BOLD))
     }
@@ -277,7 +277,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         let value = &form.values[index];
         let focused = index == form.active;
         let style = if focused {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         };
@@ -286,7 +286,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             Span::styled(format!("{label:<12}"), style),
         ];
         if fields.width >= 28 {
-            spans.push(Span::styled("│ ", FORM_DIVIDER_COLOR));
+            spans.push(Span::styled("│ ", form_divider_color()));
         }
         let label = Line::from(spans);
         let row = Rect::new(fields.x, fields.y + index as u16, fields.width, 1);
@@ -319,7 +319,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new(form.error.as_str())
-            .style(Style::default().fg(Color::Red))
+            .style(Style::default().fg(paper_color("red", Color::Red)))
             .wrap(ratatui::widgets::Wrap { trim: true }),
         error,
     );
@@ -355,7 +355,7 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
     );
     frame.render_widget(
         Paragraph::new("y complete and close\nn / Enter / Esc cancel")
-            .style(Style::default().fg(ACCENT)),
+            .style(Style::default().fg(accent())),
         help,
     );
 }

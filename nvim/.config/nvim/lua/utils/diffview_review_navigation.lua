@@ -14,7 +14,7 @@ local function highlight(buffer, first, last, snapshot)
       sign_hl_group = "Special",
     })
     if snapshot then
-      vim.api.nvim_set_hl(0, "DiffviewReviewSourceRange", { bg = "#e4ebef" })
+      vim.api.nvim_set_hl(0, "DiffviewReviewSourceRange", { link = "DiffChange", default = true })
       vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
         end_row = last or first,
         hl_group = "DiffviewReviewSourceRange",

@@ -43,7 +43,6 @@ return {
 		})
 
 		lualine.setup({
-			options = { theme = "gruvbox" },
 			sections = {
 				lualine_a = {
 					"mode",

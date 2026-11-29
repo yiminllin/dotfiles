@@ -260,9 +260,6 @@ return {
 		"DiffviewReviewReply",
 		"DiffviewReviewReanchor",
 	},
-	dependencies = {
-		{ "lifepillar/vim-solarized8", branch = "neovim" }, -- Pin to master branch
-	},
 	config = function()
 		local review = require("utils.diffview_review")
 		review.setup()
@@ -340,43 +337,23 @@ return {
 		local function apply_diff2_winhl()
 			review.apply_highlights()
 
-			local syntax_winhl = {
-				"Comment:DiffviewReviewSyntaxComment",
-				"Constant:DiffviewReviewSyntaxConstant",
-				"Delimiter:DiffviewReviewSyntaxDelimiter",
-				"Function:DiffviewReviewSyntaxFunction",
-				"Identifier:DiffviewReviewSyntaxIdentifier",
-				"Operator:DiffviewReviewSyntaxOperator",
-				"PreProc:DiffviewReviewSyntaxPreProc",
-				"Special:DiffviewReviewSyntaxSpecial",
-				"Statement:DiffviewReviewSyntaxStatement",
-				"String:DiffviewReviewSyntaxString",
-				"Type:DiffviewReviewSyntaxType",
-			}
-
 			local view = require("diffview.lib").get_current_view()
 			if not view or not view.winopts or not view.winopts.diff2 then
 				return
 			end
 
-			-- Only for diff2 layouts:
-			-- left  deleted/changed lines -> red GitHub color
-			-- right added/changed lines   -> green GitHub color
-			-- added/deleted counterpart filler lines use Diffview's subtle delete-dim group
-			-- changed text chunks         -> brighter side-specific colors
+			-- Added and deleted lines keep their side-specific fills. Filler is neutral.
 			view.winopts.diff2.a.winhl = {
 				"DiffAdd:DiffviewDiffAddAsDelete",
 				"DiffDelete:DiffviewDiffDeleteDim",
-				"DiffChange:DiffDelete",
+				"DiffChange:DiffviewDiffChange",
 				"DiffText:DiffviewLeftDiffText",
-				unpack(syntax_winhl),
 			}
 			view.winopts.diff2.b.winhl = {
 				"DiffDelete:DiffviewDiffDeleteDim",
 				"DiffAdd:DiffviewDiffAdd",
-				"DiffChange:DiffAdd",
+				"DiffChange:DiffviewDiffChange",
 				"DiffText:DiffviewRightDiffText",
-				unpack(syntax_winhl),
 			}
 		end
 
@@ -391,14 +368,6 @@ return {
 				end
 			end,
 		})
-
-		local refresh_ibl = function()
-			vim.api.nvim_set_hl(0, "Base2", { fg = "#eee8d5" })
-			require("ibl").setup({
-				indent = { highlight = "Base2", repeat_linebreak = true },
-				scope = { show_start = false, show_end = false },
-			})
-		end
 
 		local function auto_switch_diffview_layout()
 			local view = require("diffview.lib").get_current_view()
@@ -485,12 +454,8 @@ return {
 						vim.cmd("DiffviewToggleFiles")
 					end
 				end
-				vim.o.background = "light"
-				vim.cmd.colorscheme("solarized8_flat")
-				review.apply_highlights()
 				apply_diff2_winhl()
 				review.refresh_visible()
-				refresh_ibl()
 			end,
 		})
 		vim.api.nvim_create_autocmd("User", {
@@ -499,18 +464,6 @@ return {
 				clear_review_guide_context()
 				vim.o.diffopt = previous_diffopt or vim.o.diffopt
 				previous_diffopt = nil
-				require("gruvbox").setup({
-					contrast = "hard",
-					overrides = {
-						DiffDelete = { bg = "#f4c2a2" },
-						DiffAdd = { bg = "#e6e9c1" },
-						DiffChange = { bg = "#cecba1" },
-						DiffText = { bg = "#c5e0dc", fg = "#323024", bold = true },
-					},
-				})
-				vim.o.background = "light"
-				vim.cmd.colorscheme("gruvbox")
-				refresh_ibl()
 			end,
 		})
 	end,

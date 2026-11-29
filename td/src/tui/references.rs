@@ -464,7 +464,7 @@ impl ReferenceEditor {
             frame.render_widget(
                 Paragraph::new(format!("{} {text}", if selected { ">" } else { " " })).style(
                     if selected {
-                        Style::default().fg(ACCENT)
+                        Style::default().fg(accent())
                     } else {
                         Style::default()
                     },
@@ -481,9 +481,9 @@ impl ReferenceEditor {
             };
             frame.render_widget(
                 Paragraph::new(message).style(Style::default().fg(if self.error {
-                    Color::Red
+                    paper_color("red", Color::Red)
                 } else {
-                    ACCENT
+                    accent()
                 })),
                 label,
             );

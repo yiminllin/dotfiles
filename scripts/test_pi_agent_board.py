@@ -87,8 +87,8 @@ class GridTests(unittest.TestCase):
                 self.assertTrue(plain[row * height][column * 32:].startswith("┏"))
                 self.assertIn("▶ Current task", "\n".join(plain[row * height:row * height + height]))
             self.assertIn("\x1b[1;7m[1]", lines[1])
-            self.assertIn("\x1b[1;38;5;235;48;2;238;220;182;4m", lines[1])
-            self.assertIn("\x1b[1;4;38;5;24mGoal 1", lines[3])
+            self.assertIn(f"\x1b[{board.HEADING_STYLE};4m", lines[1])
+            self.assertIn(f"\x1b[{board.GOAL_STYLE}mGoal 1", lines[3])
             for code, text in (("1;32", "✓ Inspect"), ("1;33", "▶ Implement"), ("1;90", "○ Verify"), ("31", "! Blocked: Input")):
                 self.assertIn(f"\x1b[{code}m{text}", "\n".join(lines))
             self.assertIn("┗", plain[height - 2])

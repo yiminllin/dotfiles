@@ -1,5 +1,5 @@
 import { AssistantMessageComponent, SkillInvocationMessageComponent, UserMessageComponent, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Input, SelectList, Text, matchesKey, parseColor, replaceControlCharacters, stripTerminalSequences, styleText, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { Input, SelectList, Text, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 
 // Pi 1.6 internals: the fullscreen scroll box owns the rendered document.
 // Use component identity for scroll targets: text can repeat, and live components can lack an ID.
@@ -250,18 +250,12 @@ export default function (pi: ExtensionAPI) {
             isReply,
             text: replaceControlCharacters(stripTerminalSequences(text).replace(/\s+/g, " ").trim()),
           })).reverse();
-          const light = theme.appearance === "light";
-          const mode = theme.getColorMode();
-          const panel = parseColor(light ? "#f2f2f2" : "#262626");
-          const text = parseColor(light ? "#262626" : "#e4e4e4");
-          const blue = parseColor(light ? "#275b97" : "#a1c9ef");
-          const blueBg = parseColor(light ? "#dce8f5" : "#30445b");
-          const mutedColor = parseColor(light ? "#595959" : "#ababab");
-          const muted = (line: string) => styleText(line, { fg: mutedColor }, mode);
-          const border = (line: string) => styleText(line, { fg: mutedColor, bg: panel }, mode);
+          const muted = (line: string) => theme.fg("muted", line);
+          const panel = (line: string) => theme.bg("customMessageBg", line);
+          const border = (line: string) => panel(theme.fg("border", line));
           const fit = (line: string, width: number) => truncateToWidth(line, width, "", true);
           let bodyWidth = 0;
-          const selected = (line: string) => styleText(fit(line, bodyWidth), { fg: blue, bg: blueBg, bold: true }, mode);
+          const selected = (line: string) => theme.bg("selectedBg", theme.fg("accent", theme.bold(fit(line, bodyWidth))));
 
           let filtering = false;
           const input = new Input({ prompt: "/ ", placeholder: "Filter messages", placeholderStyle: muted });
@@ -313,7 +307,7 @@ export default function (pi: ExtensionAPI) {
               bodyWidth = width - 2;
               const heading = truncateToWidth(`─ ${title} `, bodyWidth, "");
               const rule = "─".repeat(bodyWidth);
-              const row = (line: string) => border("│") + styleText(fit(line, bodyWidth), { fg: text, bg: panel }, mode) + border("│");
+              const row = (line: string) => border("│") + panel(theme.fg("text", fit(line, bodyWidth))) + border("│");
               const footer = filtering
                 ? " ↑/↓ Move   Tab Mark/unmark   Enter Lock filter   Esc Close"
                 : " j/k Move   / Filter   m Mark/unmark   Enter Jump   Esc Close";

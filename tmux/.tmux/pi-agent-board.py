@@ -29,13 +29,29 @@ FIELDS = (
 )
 PANE_FORMAT = SEPARATOR.join("#{" + field + "}" for field in FIELDS)
 STALE_AFTER_MS = 24 * 60 * 60 * 1000
+try:
+    PAPER = json.loads((Path.home() / ".config/paper/colors.json").read_text())
+except (OSError, ValueError):
+    PAPER = {}
+if not isinstance(PAPER, dict):
+    PAPER = {}
+
+
+def paper_sgr(name, fallback, channel=38):
+    value = PAPER.get(name)
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return fallback
+    components = ";".join(str(part) for part in bytes.fromhex(value[1:]))
+    return f"{channel};2;{components}"
+
+
 COLORS = {"RUN": "31", "WAIT": "32", "BLOCKED": "33", "ERR": "31", "UNKNOWN": "33"}
-DIMMED_STYLE = "2;90"
-HEADING_STYLE = "1;38;5;235;48;2;238;220;182"
-GOAL_STYLE = "1;4;38;5;24"
+DIMMED_STYLE = "2;" + paper_sgr("muted", "90")
+HEADING_STYLE = "1;" + paper_sgr("ink", "38;5;235") + ";" + paper_sgr("amber_wash", "48;2;238;220;182", 48)
+GOAL_STYLE = "1;4;" + paper_sgr("blue", "38;5;24")
 SELECTED_STYLE = "1;7"
-ACCENT_STYLE = "1;36"
-BORDER_STYLE = "1;38;5;136"
+ACCENT_STYLE = "1;" + paper_sgr("blue", "36")
+BORDER_STYLE = paper_sgr("border_strong", "1;38;5;136")
 PI_COMMAND = re.compile(r"(?:^|[\s;|&])(?:exec\s+)?(?:[^\s;|&]*/)?pi(?:[\s;|&]|$)")
 WORKER = re.compile(r"--review-worker(?:\s|$)")
 
@@ -356,8 +372,7 @@ def open_popup(pane, client, columns, rows):
     subprocess.run([
         "tmux", "display-popup", "-E", "-c", client, "-t", pane,
         "-w", str(columns), "-h", str(rows), "-b", "heavy",
-        "-s", "bg=#fdf6e3,fg=#2e3440", "-S", "fg=colour223,bold",
-        "-T", "#[fg=#9c5f2d,bold] Pi Agent Board ", command,
+        "-T", f"#[fg={PAPER.get('orange', 'colour130')},bold] Pi Agent Board ", command,
     ], check=True)
 
 

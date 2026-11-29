@@ -4,7 +4,8 @@ if [[ "${1:-}" != --render ]]; then
   export TMUX_CONTEXT_SCRIPT="$0"
   exec nvim -u NONE -i NONE -n \
     -c 'set termguicolors noruler laststatus=0' \
-    -c 'highlight Normal guibg=#fdf6e3 guifg=#2e3440' \
+    -c 'set background=light' \
+    -c 'lua vim.opt.rtp:prepend(vim.fn.expand("~/.config/paper/nvim")); pcall(vim.cmd.colorscheme, "paper")' \
     -c 'lua dofile(vim.env.TMUX_CONTEXT_SCRIPT .. ".lua")' \
     -c 'nnoremap <buffer> q <Cmd>qa!<CR>'
 fi

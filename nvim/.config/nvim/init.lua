@@ -1,12 +1,16 @@
+local paper = vim.fn.expand("~/.config/paper/nvim")
+if vim.uv.fs_stat(paper) then
+  vim.opt.runtimepath:prepend(paper)
+end
+
 -- kitty-scrollback.nvim: minimal config (kitten sets KITTY_SCROLLBACK_NVIM=true)
 if vim.env.KITTY_SCROLLBACK_NVIM == "true" then
 	require("settings")
-	-- Apply gruvbox + visual highlight when scrollback buffer is ready (FileType fires then)
+	-- Apply visual highlight when the scrollback buffer is ready.
 	vim.api.nvim_create_autocmd("FileType", {
 		pattern = "kitty-scrollback",
 		callback = function()
-			vim.opt.rtp:prepend(vim.fn.stdpath("data") .. "/lazy/gruvbox.nvim")
-			vim.cmd.colorscheme("gruvbox")
+			pcall(vim.cmd.colorscheme, "paper")
 			vim.api.nvim_set_hl(0, "KittyScrollbackNvimVisual", { link = "Visual" })
 			vim.api.nvim_set_hl(0, "KittyScrollbackNvimNormal", { link = "Normal" })
 		end,
@@ -17,6 +21,8 @@ end
 require("settings")
 require("keymaps")
 require("autocmds")
+vim.opt.background = "light"
+pcall(vim.cmd.colorscheme, "paper")
 
 -- Install plugin manager
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"

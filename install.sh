@@ -216,6 +216,7 @@ CONFIGS=(
     git
     kitty
     nvim
+    paper
     pi
     tmux
     visidata
@@ -255,6 +256,10 @@ has_repo_symlink_ancestor() {
 backup_stow_conflicts() {
     local config="$1"
     local source relative target backup_target
+    local package_files="$config"
+    if [ "$config" = paper ]; then
+        package_files="$config/.config"
+    fi
 
     # Stow may fold package directories into a symlink. Handle those directory
     # links explicitly; find -type l only sees symlinks inside the package.
@@ -273,7 +278,7 @@ backup_stow_conflicts() {
             mv "$target" "$backup_target"
             echo "Backed up conflicting symlink: $target"
         fi
-    done < <(find "$config" -type d -print0)
+    done < <(find "$package_files" -type d -print0)
 
     while IFS= read -r -d '' source; do
         [ "$source" = "$config" ] && continue
@@ -302,7 +307,7 @@ backup_stow_conflicts() {
         mkdir -p "$(dirname "$backup_target")"
         mv "$target" "$backup_target"
         echo "Backed up conflicting target: $target"
-    done < <(find "$config" \( -type f -o -type l \) -print0)
+    done < <(find "$package_files" \( -type f -o -type l \) -print0)
 }
 
 for config in "${CONFIGS[@]}"; do

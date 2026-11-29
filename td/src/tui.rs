@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::{collections::HashMap, io, path::PathBuf, sync::OnceLock};
 
 use anyhow::Result;
 use crossterm::{
@@ -40,7 +40,28 @@ mod work_view;
 use hyperlinks::{jira_links, pr_links, Hyperlink, Reference};
 use work_view::draw_dashboard;
 
+static PAPER: OnceLock<HashMap<String, Color>> = OnceLock::new();
+
+fn paper_color(name: &str, fallback: Color) -> Color {
+    PAPER
+        .get()
+        .and_then(|colors| colors.get(name))
+        .copied()
+        .unwrap_or(fallback)
+}
+
 pub fn run(path: PathBuf, pi_session: Option<&str>) -> Result<()> {
+    PAPER.get_or_init(|| {
+        std::env::var_os("HOME")
+            .and_then(|home| {
+                std::fs::read(PathBuf::from(home).join(".config/paper/colors.json")).ok()
+            })
+            .and_then(|data| serde_json::from_slice::<HashMap<String, String>>(&data).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(name, hex)| Some((name, hex.parse().ok()?)))
+            .collect()
+    });
     let mut app = App::new(path)?;
     if let Some(session) = pi_session {
         app.open_linked_task(session)?;
@@ -105,7 +126,9 @@ struct App {
     help_return: Mode,
 }
 
-const ACCENT: Color = Color::Indexed(109);
+fn accent() -> Color {
+    paper_color("teal", Color::Indexed(109))
+}
 const PROJECTS: &[&str] = &["", "improve", "work", "code", "note", "read", "opensource"];
 const PROJECT_FIELD: usize = 1;
 const STATE_FIELD: usize = 2;
@@ -183,8 +206,8 @@ impl UiField {
 
 fn enum_style(field: usize, value: &str) -> Style {
     match (field, value) {
-        (_, "") => Style::default().fg(Color::Indexed(244)),
-        (1, _) => Style::default().fg(Color::Rgb(62, 113, 73)),
+        (_, "") => Style::default().fg(paper_color("muted", Color::Indexed(244))),
+        (1, _) => Style::default().fg(paper_color("green", Color::Rgb(62, 113, 73))),
         _ => Style::default(),
     }
 }
@@ -237,15 +260,17 @@ fn project_heading(project: Option<&str>) -> String {
 
 fn project_row_style(project: &str) -> Style {
     let background = match project {
-        "improve" => Color::Rgb(230, 237, 219),
-        "work" => Color::Rgb(226, 234, 240),
-        "code" => Color::Rgb(236, 228, 241),
-        "note" => Color::Rgb(244, 233, 213),
-        "read" => Color::Rgb(244, 227, 222),
-        "opensource" => Color::Rgb(220, 237, 232),
+        "improve" => paper_color("green_wash", Color::Rgb(230, 237, 219)),
+        "work" => paper_color("blue_wash", Color::Rgb(226, 234, 240)),
+        "code" => paper_color("teal_wash", Color::Rgb(236, 228, 241)),
+        "note" => paper_color("amber_wash", Color::Rgb(244, 233, 213)),
+        "read" => paper_color("surface", Color::Rgb(244, 227, 222)),
+        "opensource" => paper_color("surface_alt", Color::Rgb(220, 237, 232)),
         _ => return Style::default(),
     };
-    Style::default().bg(background).fg(Color::Rgb(76, 91, 98))
+    Style::default()
+        .bg(background)
+        .fg(paper_color("ink", Color::Rgb(76, 91, 98)))
 }
 
 fn task_row_style(project: &str, index: usize) -> Style {
@@ -891,9 +916,15 @@ impl App {
 
     fn status_label(&self) -> Span<'static> {
         let (foreground, background) = if self.status == TaskStatus::Completed {
-            (Color::Rgb(38, 88, 53), Color::Rgb(195, 222, 203))
+            (
+                paper_color("green", Color::Rgb(38, 88, 53)),
+                paper_color("green_wash", Color::Rgb(195, 222, 203)),
+            )
         } else {
-            (Color::Rgb(111, 74, 21), Color::Rgb(239, 216, 164))
+            (
+                paper_color("amber", Color::Rgb(111, 74, 21)),
+                paper_color("amber_wash", Color::Rgb(239, 216, 164)),
+            )
         };
         Span::styled(
             format!(" {} ", self.status_name()),
@@ -1777,10 +1808,10 @@ fn sized_popup_panel(frame: &mut Frame, title: &str, width: u16, height: u16) ->
         .title(title)
         .style(
             Style::default()
-                .fg(Color::Rgb(65, 70, 65))
-                .bg(Color::Rgb(253, 246, 227)),
+                .fg(paper_color("ink", Color::Rgb(65, 70, 65)))
+                .bg(paper_color("paper", Color::Rgb(253, 246, 227))),
         )
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(paper_color("border_strong", accent())))
         .padding(ratatui::widgets::Padding::horizontal(1));
     let inner = border.inner(popup);
     frame.render_widget(border, popup);
@@ -1791,7 +1822,7 @@ fn focus_marker(focused: bool) -> Span<'static> {
     if focused {
         Span::styled(
             "> ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )
     } else {
         Span::raw("  ")
@@ -1816,7 +1847,7 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
             let focused = app.project_selected == index;
             let shortcut = project.map_or('a', |name| name.chars().next().unwrap_or('-'));
             let style = if focused {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
@@ -1871,7 +1902,7 @@ fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
         .map(|(index, path)| {
             let label = path.strip_prefix(&notes_dir).unwrap_or(path).display();
             let (marker, style) = if index == selected {
-                ('›', Style::default().fg(ACCENT))
+                ('›', Style::default().fg(accent()))
             } else {
                 (' ', Style::default())
             };
@@ -1968,6 +1999,12 @@ fn draw(frame: &mut Frame, app: &mut App) {
         }
         return;
     }
+    if let Some(background) = PAPER.get().and_then(|colors| colors.get("paper")) {
+        let style = Style::default()
+            .bg(*background)
+            .fg(paper_color("ink", Color::Reset));
+        frame.render_widget(Block::default().style(style), frame.area());
+    }
     draw_dashboard(frame, app);
 }
 
@@ -2013,7 +2050,7 @@ impl TaskBorder {
             .map(|row| area.y as usize + row);
         let bottom = area.y as usize + self.end - offset + usize::from(top.is_some());
         let style = Style::default()
-            .fg(Color::Rgb(0, 51, 153))
+            .fg(paper_color("blue", Color::Rgb(0, 51, 153)))
             .bg(background)
             .remove_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
         let buffer = frame.buffer_mut();
@@ -2049,10 +2086,12 @@ fn task_description_style(style: Style, first: bool, no_state: bool, done: bool)
         style.remove_modifier(Modifier::BOLD)
     };
     if let Some(Color::Rgb(r, g, b)) = style.bg {
-        let foreground = if done || no_state {
-            Color::Rgb(15u8.midpoint(r), 23u8.midpoint(g), 32u8.midpoint(b))
-        } else {
-            Color::Rgb(15, 23, 32)
+        let ink = paper_color("ink", Color::Rgb(15, 23, 32));
+        let foreground = match ink {
+            Color::Rgb(ir, ig, ib) if done || no_state => {
+                Color::Rgb(ir.midpoint(r), ig.midpoint(g), ib.midpoint(b))
+            }
+            _ => ink,
         };
         let style = style.fg(foreground);
         if done {
@@ -2298,14 +2337,14 @@ fn form_state_choice(choice: usize, selected: TaskState) -> Line<'static> {
     ));
     spans.push(Span::styled(
         description,
-        Style::default().fg(Color::Rgb(140, 145, 145)),
+        Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
     ));
     Line::from(spans)
 }
 
 fn choice_label(label: &str, key: char, style: Style) -> Vec<Span<'static>> {
     let hint_style = style
-        .fg(ACCENT)
+        .fg(accent())
         .add_modifier(Modifier::BOLD)
         .remove_modifier(Modifier::DIM);
     if let Some((offset, letter)) = label
@@ -2325,10 +2364,12 @@ fn choice_label(label: &str, key: char, style: Style) -> Vec<Span<'static>> {
     }
 }
 
-const FORM_DIVIDER_COLOR: Color = Color::Rgb(160, 172, 178);
+fn form_divider_color() -> Color {
+    paper_color("border_strong", Color::Rgb(160, 172, 178))
+}
 
 fn form_divider(width: usize) -> Line<'static> {
-    Line::from(Span::styled("─".repeat(width), FORM_DIVIDER_COLOR))
+    Line::from(Span::styled("─".repeat(width), form_divider_color()))
 }
 
 fn form_field_line(
@@ -2350,14 +2391,14 @@ fn form_field_line(
                 format!("{label} ")
             },
             if focused {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             },
         ),
     ];
     if width >= 28 {
-        spans.push(Span::styled("│ ", FORM_DIVIDER_COLOR));
+        spans.push(Span::styled("│ ", form_divider_color()));
     }
     spans.push(Span::styled(
         value.to_owned(),
@@ -2382,16 +2423,16 @@ fn form_category_choice(index: usize, category: Category, selected: Category) ->
     ));
     spans.push(Span::styled(
         category.description(),
-        Style::default().fg(Color::Rgb(140, 145, 145)),
+        Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
     ));
     Line::from(spans)
 }
 
 fn form_option_style(selected: bool) -> Style {
     Style::default().fg(if selected {
-        Color::Rgb(85, 100, 102)
+        paper_color("secondary", Color::Rgb(85, 100, 102))
     } else {
-        Color::Rgb(125, 133, 135)
+        paper_color("muted", Color::Rgb(125, 133, 135))
     })
 }
 
@@ -2430,7 +2471,7 @@ fn form_text_lines(
         Span::styled(
             format!("{} {label}:", UiField::Description.icon()),
             if active {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             },
@@ -2449,8 +2490,8 @@ fn form_text_lines(
                 Span::styled(
                     badge,
                     Style::default()
-                        .fg(Color::Rgb(15, 23, 32))
-                        .bg(ACCENT)
+                        .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
+                        .bg(paper_color("selection", accent()))
                         .add_modifier(Modifier::BOLD),
                 ),
             ]);
@@ -2509,7 +2550,7 @@ fn draw_input(frame: &mut Frame, prefix: &str, value: &str, cursor: usize, area:
     frame.render_widget(
         Paragraph::new(line)
             .scroll((0, scroll))
-            .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            .style(Style::default().fg(accent()).add_modifier(Modifier::BOLD)),
         area,
     );
     if area.width > 0 && area.height > 0 {
@@ -2589,7 +2630,7 @@ mod tests {
         assert!(screen.contains("1 td"));
         assert!(terminal.backend().buffer().content.windows(4).any(|cells| {
             cells.iter().map(|cell| cell.symbol()).collect::<String>() == "1 td"
-                && cells.iter().all(|cell| cell.bg == ACCENT)
+                && cells.iter().all(|cell| cell.bg == accent())
         }));
         assert!(!screen.contains("Proj"));
         app.select_project(Some("work"));
@@ -2850,7 +2891,7 @@ mod tests {
             let (lines, _) = form_text_lines(&form, 80, "Description", FORM_TEXT_ROWS);
             assert_eq!(lines.len(), 6); // Heading plus five description rows.
             assert_eq!(lines[0].to_string(), format!(">  Description:  {marker}"));
-            assert_eq!(lines[0].spans.last().unwrap().style.bg, Some(ACCENT));
+            assert_eq!(lines[0].spans.last().unwrap().style.bg, Some(accent()));
         }
     }
 
@@ -4068,7 +4109,7 @@ mod tests {
         let text: String = improve.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("[I]mprove"));
         assert!(improve.iter().any(|cell| cell.symbol() == "I"
-            && cell.fg == ACCENT
+            && cell.fg == accent()
             && cell.modifier.contains(Modifier::BOLD)));
         handle_key(&mut app, KeyCode::Down).unwrap();
         assert_eq!(app.form.values[1], "work");
@@ -4250,7 +4291,7 @@ mod tests {
         assert!(text.contains("INSERT"));
         let label = &buffer[(cursor.x - 6, cursor.y - 1)];
         assert_eq!(label.symbol(), ">");
-        assert_eq!(label.fg, ACCENT);
+        assert_eq!(label.fg, accent());
         assert!(label.modifier.contains(Modifier::BOLD));
         let description = &buffer[(cursor.x - 4, cursor.y)];
         assert_eq!(description.symbol(), "你");

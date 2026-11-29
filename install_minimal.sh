@@ -131,9 +131,11 @@ elif [ -f ~/.tmux.conf ]; then
 fi
 
 # Stow from lightweight/
+mkdir -p "$HOME/.config"
 stow -d lightweight -t ~ fish
 stow -d lightweight -t ~ nvim
 stow -d lightweight -t ~ tmux
+stow -t "$HOME" paper
 
 ################################################################################
 # Git: use delta as pager for diffs

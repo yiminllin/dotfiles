@@ -4,8 +4,8 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     let searching = matches!(app.mode, Mode::Search);
     let merging = matches!(app.mode, Mode::Merge);
     let selected_tab = Style::default()
-        .fg(Color::Rgb(15, 23, 32))
-        .bg(ACCENT)
+        .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
+        .bg(paper_color("selection", accent()))
         .add_modifier(Modifier::BOLD);
     const TAB_WIDTH: usize = 12;
     let category = |index, label: &str, selected| {
@@ -179,7 +179,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
 fn keycap(key: &str) -> Span<'static> {
     Span::styled(
         format!("[{key}]"),
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(accent()).add_modifier(Modifier::BOLD),
     )
 }
 
@@ -251,7 +251,11 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         Constraint::Min(4),
         Constraint::Length(links_width),
     ]);
-    let block = Block::bordered().border_style(Style::default().add_modifier(Modifier::DIM));
+    let block = Block::bordered().border_style(
+        Style::default()
+            .fg(paper_color("border_strong", Color::Reset))
+            .add_modifier(Modifier::DIM),
+    );
     let [_, columns_area] =
         Layout::horizontal([Constraint::Length(3), Constraint::Fill(0)]).areas(block.inner(body));
     let columns = Layout::horizontal(widths.iter().copied())
@@ -294,7 +298,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let project = task.project.as_deref().unwrap_or("");
         let mut style = task_row_style(project, task_index);
         if style.bg.is_some() {
-            style = style.fg(Color::Rgb(104, 116, 124));
+            style = style.fg(paper_color("muted", Color::Rgb(104, 116, 124)));
         }
         if task.state.is_waiting() || task.status == TaskStatus::Completed {
             style = style.add_modifier(Modifier::DIM);
@@ -367,7 +371,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                 let badge = match (index, mark) {
                     (0, Some(0)) => Cell::from("[1]").style(
                         Style::default()
-                            .fg(ACCENT)
+                            .fg(accent())
                             .add_modifier(Modifier::BOLD)
                             .remove_modifier(Modifier::DIM),
                     ),
@@ -400,7 +404,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                 )),
                 Cell::from(link_lines.get(index).cloned().unwrap_or_default()).style(
                     Style::default()
-                        .fg(Color::Rgb(114, 125, 134))
+                        .fg(paper_color("secondary", Color::Rgb(114, 125, 134)))
                         .remove_modifier(Modifier::BOLD),
                 ),
             ]);
@@ -453,9 +457,12 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
     frame.render_stateful_widget(
         Table::new(border.rows(rows), widths)
             .header(
-                Row::new(headers)
-                    .height(2)
-                    .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                Row::new(headers).height(2).style(
+                    Style::default()
+                        .fg(paper_color("secondary", accent()))
+                        .bg(paper_color("surface", Color::Reset))
+                        .add_modifier(Modifier::BOLD),
+                ),
             )
             .flex(Flex::Start)
             .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
@@ -464,7 +471,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             .highlight_symbol(Span::styled(
                 "█▶ ",
                 Style::default()
-                    .fg(Color::Rgb(0, 51, 153))
+                    .fg(paper_color("blue", Color::Rgb(0, 51, 153)))
                     .add_modifier(Modifier::BOLD)
                     .remove_modifier(Modifier::DIM),
             )),
@@ -485,7 +492,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                     .set_symbol("│")
                     .set_style(
                         Style::default()
-                            .fg(Color::Rgb(157, 169, 178))
+                            .fg(paper_color("border_strong", Color::Rgb(157, 169, 178)))
                             .remove_modifier(Modifier::BOLD),
                     );
             }
@@ -535,17 +542,29 @@ pub(super) fn task_state_style(task: &crate::data::Task) -> Style {
 
 fn task_done_style() -> Style {
     Style::default()
-        .fg(Color::Rgb(75, 105, 77))
-        .bg(Color::Rgb(232, 240, 228))
+        .fg(paper_color("green", Color::Rgb(75, 105, 77)))
+        .bg(paper_color("green_wash", Color::Rgb(232, 240, 228)))
         .remove_modifier(Modifier::DIM)
 }
 
 fn state_style(state: TaskState) -> Style {
     let (foreground, background) = match state {
-        TaskState::None => (Color::Rgb(100, 100, 96), Color::Rgb(238, 237, 233)),
-        TaskState::Next => (Color::Rgb(70, 103, 104), Color::Rgb(229, 240, 238)),
-        TaskState::InProgress => (Color::Rgb(103, 80, 115), Color::Rgb(239, 231, 242)),
-        TaskState::Waiting => (Color::Rgb(117, 100, 64), Color::Rgb(245, 238, 217)),
+        TaskState::None => (
+            paper_color("muted", Color::Rgb(100, 100, 96)),
+            paper_color("surface_alt", Color::Rgb(238, 237, 233)),
+        ),
+        TaskState::Next => (
+            paper_color("teal", Color::Rgb(70, 103, 104)),
+            paper_color("teal_wash", Color::Rgb(229, 240, 238)),
+        ),
+        TaskState::InProgress => (
+            paper_color("blue", Color::Rgb(103, 80, 115)),
+            paper_color("blue_wash", Color::Rgb(239, 231, 242)),
+        ),
+        TaskState::Waiting => (
+            paper_color("amber", Color::Rgb(117, 100, 64)),
+            paper_color("amber_wash", Color::Rgb(245, 238, 217)),
+        ),
     };
     Style::default()
         .fg(foreground)
@@ -823,7 +842,7 @@ mod tests {
             let text = row.iter().map(|cell| cell.symbol()).collect::<String>();
             assert!(text.contains(&format!("{} {label}", state_icon(*state))));
             assert!(row.iter().any(|cell| cell.symbol() == "["
-                && cell.fg == ACCENT
+                && cell.fg == accent()
                 && cell.modifier.contains(Modifier::BOLD)));
             let marker = row.iter().position(|cell| cell.symbol() == "●").unwrap();
             assert_eq!(marker, 6);
@@ -1518,7 +1537,7 @@ mod tests {
             .enumerate()
             .find_map(|(row, line)| line.find("4 Admin").map(|col| (row + 1, col)))
             .unwrap();
-        assert_eq!(buffer[(x as u16, y as u16)].bg, ACCENT);
+        assert_eq!(buffer[(x as u16, y as u16)].bg, accent());
         handle_key(&mut app, KeyCode::Char('j')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert_eq!(
@@ -1639,7 +1658,7 @@ mod tests {
             assert_eq!(
                 buffer.content[..100]
                     .iter()
-                    .take_while(|cell| cell.bg == ACCENT)
+                    .take_while(|cell| cell.bg == accent())
                     .count(),
                 16
             );

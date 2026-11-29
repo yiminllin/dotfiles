@@ -91,10 +91,14 @@ main() {
         --header-lines=1
         --border=bold
         --border-label ' Session Finder '
-        --color 'light,bg:#fdf6e3,fg:#2e3440,bg+:#eee8d5,fg+:#2e3440,border:#ffd7af,label:#9c5f2d:bold,hl:#9c5f2d,hl+:#9c5f2d:bold,prompt:#9c5f2d,pointer:#9c5f2d,info:#657b83,footer:#657b83'
+        --color light
         --footer 'Enter: select · Esc: cancel'
     )
 
+    local paper_fzf="$HOME/.config/paper/fzf.opts"
+    if [[ -r $paper_fzf ]]; then
+        fzf_args+=("$(<"$paper_fzf")")
+    fi
     workspaces=$(discover_workspaces)
 
     if [[ $print_only == --print ]]; then

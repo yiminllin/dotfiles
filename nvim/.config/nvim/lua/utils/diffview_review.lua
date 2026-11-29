@@ -1705,91 +1705,47 @@ function M.review_foldtext()
 end
 
 function M.apply_highlights()
-	local set = vim.api.nvim_set_hl
+	if vim.g.colors_name == "paper" then
+		return
+	end
 
-	-- GitHub light UI surface colors. These override the Solarized
-	-- colorscheme while Diffview is open so unchanged diff areas look
-	-- closer to github.com instead of Solarized's cream background.
-	set(0, "Normal", { bg = "#ffffff", fg = "#24292f" })
-	set(0, "NormalNC", { bg = "#ffffff", fg = "#24292f" })
-	set(0, "SignColumn", { bg = "#ffffff" })
-	set(0, "FoldColumn", { bg = "#ffffff" })
-	set(0, "LineNr", { bg = "#ffffff", fg = "#8c959f" })
-	set(0, "CursorLine", { bg = "#f6f8fa" })
-	set(0, "CursorLineNr", { bg = "#f6f8fa", fg = "#57606a", bold = true })
-	set(0, "EndOfBuffer", { bg = "#ffffff", fg = "#ffffff" })
-	set(0, "WinSeparator", { bg = "#ffffff", fg = "#d0d7de" })
-	set(0, "StatusLine", { bg = "#f6f8fa", fg = "#24292f" })
-	set(0, "StatusLineNC", { bg = "#f6f8fa", fg = "#57606a" })
-	set(0, "VertSplit", { bg = "#ffffff", fg = "#d0d7de" })
-	set(0, "DiffviewNormal", { bg = "#ffffff", fg = "#24292f" })
-	set(0, "DiffviewCursorLine", { bg = "#f6f8fa" })
-	set(0, "DiffviewStatusLine", { bg = "#f6f8fa", fg = "#24292f" })
-	set(0, "DiffviewStatusLineNC", { bg = "#f6f8fa", fg = "#57606a" })
-
-	set(0, "DiffAdd", { bg = "#dafbe1" })
-	set(0, "DiffChange", { bg = "#ddf4ff" })
-	set(0, "DiffText", { bg = "#aceebb", fg = "#24292f", bold = true })
-	set(0, "DiffDelete", { bg = "#ffebe9" })
-	set(0, "DiffviewDiffAdd", { bg = "#dafbe1" })
-	set(0, "DiffviewDiffAddAsDelete", { bg = "#ffebe9" })
-	set(0, "DiffviewDiffChange", { bg = "#ddf4ff" })
-	set(0, "DiffviewDiffDelete", { bg = "#ffebe9" })
-	-- Keep counterpart/empty filler lines neutral; make folded context quiet.
-	set(0, "DiffviewDiffDeleteDim", { bg = "#f6f8fa", fg = "#8c959f" })
-	set(0, "DiffviewDiffFiller", { bg = "#f6f8fa", fg = "#8c959f" })
-	set(0, "DiffviewDiffText", { bg = "#aceebb", fg = "#24292f", bold = true })
-	set(0, "Folded", { bg = "#eef3f6", fg = "#8c959f", italic = true })
-
-	-- These are applied only through per-diff-window winhl mappings.
-	set(0, "DiffviewReviewSyntaxComment", { fg = "#839496", italic = true })
-	set(0, "DiffviewReviewSyntaxConstant", { fg = "#b58900" })
-	set(0, "DiffviewReviewSyntaxDelimiter", { fg = "#657b83" })
-	set(0, "DiffviewReviewSyntaxFunction", { fg = "#268bd2" })
-	set(0, "DiffviewReviewSyntaxIdentifier", { fg = "#586e75" })
-	set(0, "DiffviewReviewSyntaxOperator", { fg = "#657b83" })
-	set(0, "DiffviewReviewSyntaxPreProc", { fg = "#cb4b16" })
-	set(0, "DiffviewReviewSyntaxSpecial", { fg = "#2aa198" })
-	set(0, "DiffviewReviewSyntaxStatement", { fg = "#859900" })
-	set(0, "DiffviewReviewSyntaxString", { fg = "#2aa198" })
-	set(0, "DiffviewReviewSyntaxType", { fg = "#b58900" })
-
-	set(0, "DiffviewLeftDiffText", { bg = "#ffcecb", fg = "#24292f", bold = true })
-	set(0, "DiffviewRightDiffText", { bg = "#aceebb", fg = "#24292f", bold = true })
-	set(0, "DiffviewFilePanelInsertions", { fg = "#1a7f37", bold = true })
-	set(0, "DiffviewFilePanelDeletions", { fg = "#cf222e", bold = true })
-	set(0, "DiffviewFilePanelTitle", { fg = "#0969da", bold = true })
-	set(0, "DiffviewFolderSign", { fg = "#0969da" })
-	set(0, "DiffviewNonText", { fg = "#57606a" })
-	-- Normal comments stay quiet; stronger accents remain reserved for guide/GitHub state.
-	set(0, "DiffviewReviewCommentSign", { fg = "#8c959f" })
-	set(0, "DiffviewReviewCommentPreview", { fg = "#425466", bg = "#e4ebef" })
-	set(0, "DiffviewReviewCommentBorder", { fg = "#5b7388", bg = "#e4ebef" })
-	set(0, "DiffviewReviewThreadQuestion", { fg = "#23476a", bold = true })
-	set(0, "DiffviewReviewThreadResponse", { fg = "#245b50", bold = true })
-	set(0, "DiffviewReviewGithub", { fg = "#8250df", bold = true })
-	set(0, "DiffviewReviewGuideHigh", { fg = "#cf222e", bold = true })
-	set(0, "DiffviewReviewGuideMedium", { fg = "#9a6700", bold = true })
-	set(0, "DiffviewReviewGuideLow", { fg = "#57606a", bold = true })
-	set(0, "DiffviewReviewGuideInfo", { fg = "#57606a", bold = true })
-	set(0, "DiffviewReviewGuideHeading", { fg = "#23476a", bg = "#dce5e9", bold = true })
-	set(0, "DiffviewReviewGuideSubheading", { fg = "#245b50", bold = true })
-	set(0, "DiffviewReviewProseLabel", { fg = "#23476a", bold = true })
-	local code_bg = "#dce5e9"
-	set(0, "DiffviewReviewGuideCode", { fg = "#263b49", bg = code_bg })
-	set(0, "DiffviewReviewPseudoKeyword", { fg = "#5b3c85", bg = code_bg, bold = true })
-	set(0, "DiffviewReviewPseudoString", { fg = "#18634d", bg = code_bg })
-	set(0, "DiffviewReviewPseudoCall", { fg = "#124c83", bg = code_bg, bold = true })
-	set(0, "DiffviewReviewPseudoComment", { fg = "#4f5f69", bg = code_bg, italic = true })
-	set(0, "DiffviewReviewCodeText", { fg = "#263b49" })
-	set(0, "DiffviewReviewGuideLink", { fg = "#23476a", underline = true })
-	set(0, "DiffviewReviewPanelUnviewed", { fg = "#9a6700", bold = true })
-	set(0, "DiffviewReviewPanelViewed", { fg = "#6e7781" })
-	set(0, "DiffviewReviewStatusFile", { fg = "#57606a", bold = true })
-	set(0, "DiffviewReviewStatusMuted", { fg = "#6e7781" })
-	set(0, "DiffviewReviewWinbarFile", { bg = "#f6f8fa", fg = "#57606a" })
-	set(0, "DiffviewReviewWinbarUnviewed", { bg = "#fff8c5", fg = "#9a6700", bold = true })
-	set(0, "DiffviewReviewWinbarViewed", { bg = "#dafbe1", fg = "#1a7f37", bold = true })
+	local groups = {
+		Normal = { "DiffviewNormal", "DiffviewReviewCodeText" },
+		NormalFloat = { "DiffviewReviewCommentPreview", "DiffviewReviewGuideCode" },
+		FloatBorder = { "DiffviewReviewCommentBorder" },
+		DiffAdd = { "DiffviewDiffAdd", "DiffviewReviewWinbarViewed" },
+		DiffDelete = { "DiffviewDiffAddAsDelete", "DiffviewDiffDelete", "DiffviewLeftDiffText" },
+		DiffChange = { "DiffviewDiffChange", "DiffviewReviewSourceRange" },
+		DiffText = { "DiffviewDiffText", "DiffviewRightDiffText" },
+		Folded = { "DiffviewDiffDeleteDim", "DiffviewDiffFiller" },
+		DiagnosticError = { "DiffviewReviewGuideHigh" },
+		DiagnosticWarn = { "DiffviewReviewGuideMedium", "DiffviewReviewPanelUnviewed", "DiffviewReviewWinbarUnviewed" },
+		DiagnosticInfo = { "DiffviewReviewGithub", "DiffviewReviewThreadQuestion" },
+		DiagnosticHint = { "DiffviewReviewGuideInfo", "DiffviewReviewThreadResponse" },
+		Comment = {
+			"DiffviewReviewCommentSign",
+			"DiffviewReviewGuideLow",
+			"DiffviewReviewPanelViewed",
+			"DiffviewReviewStatusMuted",
+			"DiffviewReviewPseudoComment",
+		},
+		Title = {
+			"DiffviewReviewGuideHeading",
+			"DiffviewReviewGuideSubheading",
+			"DiffviewReviewProseLabel",
+			"DiffviewReviewStatusFile",
+			"DiffviewReviewWinbarFile",
+		},
+		Underlined = { "DiffviewReviewGuideLink" },
+		Keyword = { "DiffviewReviewPseudoKeyword" },
+		String = { "DiffviewReviewPseudoString" },
+		Function = { "DiffviewReviewPseudoCall" },
+	}
+	for target, names in pairs(groups) do
+		for _, name in ipairs(names) do
+			vim.api.nvim_set_hl(0, name, { link = target })
+		end
+	end
 end
 
 function M._resolve_visible_comment_anchors(ctx, state, visible)

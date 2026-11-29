@@ -482,8 +482,8 @@ fn draw_picker(frame: &mut Frame, selected: usize) {
         let x = body.x + (index % columns) as u16 * cell_width;
         let style = if index == selected {
             Style::default()
-                .fg(Color::Rgb(15, 23, 32))
-                .bg(ACCENT)
+                .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
+                .bg(paper_color("selection", accent()))
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
@@ -634,7 +634,8 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     ])
     .areas(footer);
     frame.render_widget(
-        Paragraph::new(quick.error.as_str()).style(Style::default().fg(Color::Red)),
+        Paragraph::new(quick.error.as_str())
+            .style(Style::default().fg(paper_color("red", Color::Red))),
         error,
     );
     draw_popup_help(frame, message, help_area);
