@@ -304,6 +304,9 @@ pub fn complete(path: &Path, task: &Task, target: Option<&CloseTarget>, actor: &
     if task.status != TaskStatus::Pending {
         return Ok(());
     }
+    if let Some(date) = task.waiting_until {
+        bail!("task repeats on {date}");
+    }
     let target = match target {
         Some(target) => match close_target(task)? {
             Some(current) if &current != target => {

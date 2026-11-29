@@ -8,7 +8,10 @@ use std::{
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use time::{
+    format_description::well_known::Rfc3339, util::days_in_year_month, Date, Duration, Month,
+    OffsetDateTime,
+};
 use uuid::Uuid;
 
 use crate::state::TaskState;
@@ -38,6 +41,8 @@ pub enum Event {
         #[serde(default, skip_serializing)]
         blocked: bool,
         imported_uuid: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cadence: Option<Cadence>,
     },
     TaskUpdated {
         description: Option<String>,
@@ -79,6 +84,39 @@ impl TaskStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cadence {
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl Cadence {
+    pub const ALL: [Self; 3] = [Self::Daily, Self::Weekly, Self::Monthly];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Daily => "Daily",
+            Self::Weekly => "Weekly",
+            Self::Monthly => "Monthly",
+        }
+    }
+
+    fn after(self, date: Date) -> Option<Date> {
+        match self {
+            Self::Daily => date.next_day(),
+            Self::Weekly => date.checked_add(Duration::weeks(1)),
+            Self::Monthly => {
+                let (year, month, day) = date.to_calendar_date();
+                let year = year + i32::from(month == Month::December);
+                let month = month.next();
+                Date::from_calendar_date(year, month, day.min(days_in_year_month(year, month))).ok()
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Task {
     pub id: Uuid,
@@ -99,6 +137,10 @@ pub struct Task {
     pub agent: Option<crate::agent::AgentSession>,
     pub work: crate::work::WorkDetails,
     pub improve_category: crate::improve::ImproveCategory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cadence: Option<Cadence>,
+    #[serde(skip)]
+    pub waiting_until: Option<Date>,
 }
 
 impl Task {
@@ -264,6 +306,10 @@ impl StateProjection {
 }
 
 pub fn project_tasks(events: &[EventEnvelope]) -> BTreeMap<Uuid, Task> {
+    project_tasks_on(events, OffsetDateTime::now_utc().date())
+}
+
+fn project_tasks_on(events: &[EventEnvelope], today: Date) -> BTreeMap<Uuid, Task> {
     let mut tasks = BTreeMap::new();
     let mut states: BTreeMap<Uuid, StateProjection> = BTreeMap::new();
     for envelope in events {
@@ -271,7 +317,32 @@ pub fn project_tasks(events: &[EventEnvelope]) -> BTreeMap<Uuid, Task> {
         state.apply(&envelope.event);
         apply_event(&mut tasks, envelope);
         if let Some(task) = tasks.get_mut(&envelope.task_id) {
+            if task.cadence.is_some()
+                && matches!(
+                    envelope.event,
+                    Event::TaskCreated { .. } | Event::TaskCompleted
+                )
+            {
+                state.explicit = Some(TaskState::Next);
+            }
             task.state = state.value();
+        }
+    }
+    for task in tasks
+        .values_mut()
+        .filter(|task| task.status == TaskStatus::Pending)
+    {
+        task.waiting_until = task
+            .cadence
+            .zip(task.completed_at.as_deref())
+            .and_then(|(cadence, at)| {
+                OffsetDateTime::parse(at, &Rfc3339)
+                    .ok()
+                    .and_then(|at| cadence.after(at.to_offset(time::UtcOffset::UTC).date()))
+            })
+            .filter(|&date| date > today);
+        if task.waiting_until.is_some() {
+            task.state = TaskState::Waiting;
         }
     }
     tasks
@@ -342,6 +413,69 @@ pub fn lookup_task_id(tasks: &BTreeMap<Uuid, Task>, query: &str) -> Result<Uuid>
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recurrence_uses_the_last_completion_and_returns_the_same_task_to_next() {
+        fn date(month: Month, day: u8) -> Date {
+            Date::from_calendar_date(2026, month, day).unwrap()
+        }
+
+        for (cadence, due, next_due) in [
+            (
+                Cadence::Daily,
+                date(Month::February, 1),
+                date(Month::March, 5),
+            ),
+            (
+                Cadence::Weekly,
+                date(Month::February, 7),
+                date(Month::March, 11),
+            ),
+            (
+                Cadence::Monthly,
+                date(Month::February, 28),
+                date(Month::April, 4),
+            ),
+        ] {
+            let id = Uuid::now_v7();
+            let event = |at: &str, event| envelope_at(id, "test", at.into(), event).unwrap();
+            let mut events = vec![event(
+                "2026-01-30T12:00:00Z",
+                Event::TaskCreated {
+                    description: "Recurring task".into(),
+                    project: Some("recurring".into()),
+                    priority: None,
+                    estimate: None,
+                    state: None,
+                    blocked: false,
+                    imported_uuid: None,
+                    cadence: Some(cadence),
+                },
+            )];
+            assert_eq!(
+                project_tasks_on(&events, date(Month::January, 31))[&id].state,
+                TaskState::Next
+            );
+            events.push(event("2026-01-31T12:00:00Z", Event::TaskCompleted));
+            let waiting = project_tasks_on(&events, due.previous_day().unwrap());
+            assert_eq!(waiting[&id].status, TaskStatus::Pending);
+            assert_eq!(waiting[&id].state, TaskState::Waiting);
+            assert_eq!(waiting[&id].waiting_until, Some(due));
+            let ready = project_tasks_on(&events, due);
+            assert_eq!(ready[&id].state, TaskState::Next);
+            assert_eq!(ready[&id].waiting_until, None);
+
+            events.push(event("2026-03-04T12:00:00Z", Event::TaskCompleted));
+            let waiting = project_tasks_on(&events, date(Month::March, 4));
+            assert_eq!(waiting[&id].waiting_until, Some(next_due));
+            assert_eq!(waiting.len(), 1);
+        }
+    }
+}
+
 fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
     match &envelope.event {
         Event::TaskCreated {
@@ -350,6 +484,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
             priority,
             estimate,
             imported_uuid,
+            cadence,
             ..
         } => {
             tasks.insert(
@@ -372,6 +507,8 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                     agent: None,
                     work: crate::work::WorkDetails::default(),
                     improve_category: crate::improve::ImproveCategory::default(),
+                    cadence: *cadence,
+                    waiting_until: None,
                 },
             );
         }
@@ -417,7 +554,9 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
         }
         Event::TaskCompleted => {
             if let Some(task) = tasks.get_mut(&envelope.task_id) {
-                task.status = TaskStatus::Completed;
+                if task.cadence.is_none() {
+                    task.status = TaskStatus::Completed;
+                }
                 task.completed_at = Some(envelope.at.clone());
                 task.modified_at = Some(envelope.at.clone());
                 task.event_count += 1;

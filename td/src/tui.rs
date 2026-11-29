@@ -129,11 +129,21 @@ struct App {
 fn accent() -> Color {
     paper_color("teal", Color::Indexed(109))
 }
-const PROJECTS: &[&str] = &["", "improve", "work", "code", "note", "read", "opensource"];
+const PROJECTS: &[&str] = &[
+    "",
+    "improve",
+    "work",
+    "code",
+    "note",
+    "read",
+    "opensource",
+    "recurring",
+];
 const PROJECT_FIELD: usize = 1;
 const STATE_FIELD: usize = 2;
 const LINKS_FIELD: usize = 3;
 const CATEGORY_FIELD: usize = 4;
+const CADENCE_FIELD: usize = 5;
 const TASK_FIELDS: [UiField; 5] = [
     UiField::Description,
     UiField::Project,
@@ -178,6 +188,7 @@ enum UiField {
     Links,
     Agent,
     Category,
+    Cadence,
 }
 
 impl UiField {
@@ -189,6 +200,7 @@ impl UiField {
             Self::Links => "Useful links",
             Self::Agent => "Agent",
             Self::Category => "Category",
+            Self::Cadence => "Cadence",
         }
     }
 
@@ -200,6 +212,7 @@ impl UiField {
             Self::Links => "",
             Self::Agent => "",
             Self::Category => " ",
+            Self::Cadence => project_entry("recurring"),
         }
     }
 }
@@ -229,6 +242,7 @@ fn project_entry(project: &str) -> &str {
         "note" => "󰎞",
         "read" => "󰂺",
         "opensource" => "󰘬",
+        "recurring" => "↻",
         "" => "–",
         name => name,
     }
@@ -242,8 +256,17 @@ fn project_name(project: &str) -> &str {
         "note" => "Note",
         "read" => "Read",
         "opensource" => "Open source",
+        "recurring" => "Recurring",
         "" => "No project",
         name => name,
+    }
+}
+
+fn project_shortcut(project: &str) -> char {
+    if project == "recurring" {
+        'u'
+    } else {
+        project.chars().next().unwrap_or('-')
     }
 }
 
@@ -266,6 +289,7 @@ fn project_row_style(project: &str) -> Style {
         "note" => paper_color("amber_wash", Color::Rgb(244, 233, 213)),
         "read" => paper_color("surface", Color::Rgb(244, 227, 222)),
         "opensource" => paper_color("surface_alt", Color::Rgb(220, 237, 232)),
+        "recurring" => paper_color("red_wash", Color::Rgb(248, 235, 230)),
         _ => return Style::default(),
     };
     Style::default()
@@ -295,6 +319,7 @@ struct Form {
     delete_pending: bool,
     work: WorkDetails,
     improve_category: ImproveCategory,
+    cadence: Option<crate::data::Cadence>,
     references: Option<references::ReferenceEditor>,
 }
 
@@ -302,6 +327,7 @@ impl Form {
     fn has_changes(&self, initial: &Self) -> bool {
         self.values != initial.values
             || self.state != initial.state
+            || self.cadence != initial.cadence
             || self.work != initial.work
             || (self.values[1] == "improve" && self.improve_category != initial.improve_category)
     }
@@ -432,7 +458,7 @@ impl Form {
                 if let Some(value) = self
                     .options()
                     .iter()
-                    .find(|value| value.starts_with(ch.to_ascii_lowercase()))
+                    .find(|value| project_shortcut(value).eq_ignore_ascii_case(&ch))
                 {
                     self.values[self.active] = value.to_string();
                 } else if matches!(ch, 'h' | 'l') {
@@ -756,8 +782,11 @@ impl App {
     }
 
     fn open_linked_task(&mut self, session: &str) -> Result<()> {
-        let task = crate::agent::linked_task(session, self.tasks.iter().map(|view| &view.task))?
-            .ok_or_else(|| anyhow::anyhow!("This Pi session is not linked to a task"))?;
+        let Some(task) =
+            crate::agent::linked_task(session, self.tasks.iter().map(|view| &view.task))?
+        else {
+            return Ok(());
+        };
         let id = task.id;
         let status = task.status;
         let is_work = task.project.as_deref() == Some("work");
@@ -976,6 +1005,20 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                 .quick_add
                 .as_ref()
                 .is_some_and(templates::QuickAdd::is_saving);
+        let today = OffsetDateTime::now_utc().date();
+        let next_repeat = app
+            .tasks
+            .iter()
+            .filter_map(|view| view.task.waiting_until)
+            .min();
+        if next_repeat.is_some_and(|date| date <= today) {
+            if let Some(id) = app.selected_task().map(|view| view.task.id) {
+                app.reload_and_follow(id)?;
+            } else {
+                app.reload()?;
+            }
+            redraw = true;
+        }
         redraw |= app.update_pr_titles();
         let has_agents = app.tasks.iter().any(|view| view.task.agent.is_some());
         redraw |= app.agents.refresh(has_agents);
@@ -996,6 +1039,8 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
             Some(std::time::Duration::from_millis(50))
         } else if app.fetches_link_titles() || has_agents {
             Some(std::time::Duration::from_secs(1))
+        } else if next_repeat.is_some() {
+            Some(std::time::Duration::from_secs(30))
         } else {
             None
         };
@@ -1320,9 +1365,10 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                 KeyCode::Char('a' | 'A') => app.select_project(None),
                 KeyCode::Char('-') => app.select_project(Some("")),
                 KeyCode::Char(ch) => {
-                    if let Some(project) = PROJECTS.iter().find(|project| {
-                        !project.is_empty() && project.starts_with(ch.to_ascii_lowercase())
-                    }) {
+                    if let Some(project) = PROJECTS
+                        .iter()
+                        .find(|project| project_shortcut(project).eq_ignore_ascii_case(&ch))
+                    {
                         app.select_project(Some(project));
                     }
                 }
@@ -1565,6 +1611,7 @@ fn open_task_form(app: &mut App, id: Uuid) {
                 task.project.clone().unwrap_or_default(),
             ],
             state: task.state,
+            cadence: task.cadence,
             work: task.work.clone(),
             improve_category: task.improve_category,
             ..Form::default()
@@ -1615,7 +1662,8 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
             project: Some(project),
             priority: None,
             estimate: None,
-            state: Some(app.form.state),
+            state: (app.form.cadence.is_none() || app.form.state != app.initial_form.state)
+                .then_some(app.form.state),
             blocked: None,
             work: save_details.then(|| work.clone()),
             improve_category: is_improve.then_some(app.form.improve_category),
@@ -1629,6 +1677,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
             state: Some(app.form.state),
             blocked: false,
             imported_uuid: None,
+            cadence: app.form.cadence,
         }
     };
     let task_id = id.unwrap_or_else(Uuid::now_v7);
@@ -1690,7 +1739,8 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
 
 fn append_selected(app: &mut App, event: Event) -> Result<()> {
     if let Some(task) = app.selected_task() {
-        if matches!(event, Event::TaskCompleted) && task.task.status != TaskStatus::Pending
+        if matches!(event, Event::TaskCompleted)
+            && (task.task.status != TaskStatus::Pending || task.task.waiting_until.is_some())
             || matches!(event, Event::TaskDeleted) && task.task.status == TaskStatus::Deleted
         {
             return Ok(());
@@ -1845,7 +1895,7 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
         .enumerate()
         .map(|(index, project)| {
             let focused = app.project_selected == index;
-            let shortcut = project.map_or('a', |name| name.chars().next().unwrap_or('-'));
+            let shortcut = project.map_or('a', project_shortcut);
             let style = if focused {
                 Style::default().fg(accent()).add_modifier(Modifier::BOLD)
             } else {
@@ -2311,7 +2361,7 @@ fn form_project_choice(project: &str, selected: bool) -> Line<'static> {
     let icon = project_entry(project);
     let marker = if selected { "●" } else { " " };
     let style = enum_style(PROJECT_FIELD, project);
-    let shortcut = project.chars().next().unwrap_or('-');
+    let shortcut = project_shortcut(project);
     let mut spans = vec![Span::styled(format!("    {marker} {icon} "), style)];
     spans.extend(choice_label(project_choice_name(project), shortcut, style));
     Line::from(spans)
@@ -2671,6 +2721,7 @@ mod tests {
                     state: None,
                     blocked: false,
                     imported_uuid: None,
+                    cadence: None,
                 },
             )
             .unwrap(),
@@ -3089,7 +3140,7 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         for project in PROJECTS.iter().filter(|project| !project.is_empty()) {
             handle_key(&mut app, KeyCode::Char('p')).unwrap();
-            handle_key(&mut app, KeyCode::Char(project.chars().next().unwrap())).unwrap();
+            handle_key(&mut app, KeyCode::Char(project_shortcut(project))).unwrap();
             assert_eq!(app.project, Some(*project));
             handle_key(&mut app, KeyCode::Char('p')).unwrap();
             handle_key(&mut app, KeyCode::Char('z')).unwrap();
@@ -3115,7 +3166,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(screen.contains("opensource"));
+        assert!(screen.contains("new recurring task"));
         handle_key(&mut app, KeyCode::Char('p')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen = terminal
@@ -3127,7 +3178,7 @@ mod tests {
             .collect::<String>();
         assert!(screen.contains("󰃖 [W]ork"));
         assert!(screen.contains(" [A]ll projects"));
-        assert!(screen.contains("› 󰘬 [O]pen source  ✓"));
+        assert!(screen.contains("› ↻ Rec[u]rring  ✓"));
         let buffer = terminal.backend().buffer();
         let (x, y) = (0..12)
             .find_map(|y| {
@@ -3149,7 +3200,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("› 󰘬 [O]pen source  ✓"));
+        assert!(screen.contains("› ↻ Rec[u]rring  ✓"));
         handle_key(&mut app, KeyCode::Up).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen: String = terminal
@@ -3159,11 +3210,11 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("› 󰂺 [R]ead"));
-        assert!(screen.contains("  󰘬 [O]pen source  ✓"));
-        assert_eq!(app.project, Some("opensource"));
+        assert!(screen.contains("› 󰘬 [O]pen source"));
+        assert!(screen.contains("  ↻ Rec[u]rring  ✓"));
+        assert_eq!(app.project, Some("recurring"));
         handle_key(&mut app, KeyCode::Enter).unwrap();
-        assert_eq!(app.project, Some("read"));
+        assert_eq!(app.project, Some("opensource"));
     }
 
     #[test]
@@ -4124,7 +4175,7 @@ mod tests {
             ..Form::default()
         };
         form.choose(false);
-        assert_eq!(form.values[1], "opensource");
+        assert_eq!(form.values[1], *PROJECTS.last().unwrap());
         form.choose(true);
         assert!(form.values[1].is_empty());
         for (field, options) in [(1, PROJECTS)] {

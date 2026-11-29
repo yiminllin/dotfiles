@@ -144,11 +144,13 @@ pub fn run() -> Result<()> {
                 for view in views {
                     let task = view.task;
                     println!(
-                        "{} {:<11} {:<12} {}",
+                        "{} {:<11} {:<12} {}{}",
                         task.id,
                         task.state_label(),
                         task.project.as_deref().unwrap_or("-"),
                         task.description,
+                        task.waiting_until
+                            .map_or_else(String::new, |date| format!(" (next: {date})")),
                     );
                 }
             }
@@ -206,6 +208,7 @@ pub fn run() -> Result<()> {
                 state: Some(fields.state.unwrap_or_default()),
                 blocked: false,
                 imported_uuid: None,
+                cadence: None,
             },
         ),
         Command::Edit {
@@ -266,7 +269,7 @@ pub fn run() -> Result<()> {
             use std::io::Write;
             let id = lookup_task_id(&tasks, &id)?;
             let task = &tasks[&id];
-            let target = if task.status == TaskStatus::Pending {
+            let target = if task.status == TaskStatus::Pending && task.waiting_until.is_none() {
                 crate::agent::close_target(task)?
             } else {
                 None

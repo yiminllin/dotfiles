@@ -84,7 +84,7 @@ popup, invoke sessionizer, or create workspace windows.
 
 Each task saves one Pi session ID, worktree path, and agent name. Subsequent `c`
 presses jump to the live Pi pane or reopen it without setup prompts. This works
-from every dashboard. With prefix + `T`, the popup closes after a successful
+from every dashboard. With prefix + `t`, the popup closes after a successful
 launch or jump so the destination is visible.
 
 New windows go into the selected worktree's tmux workspace, not the calling
@@ -140,8 +140,8 @@ Associations use append-only events. Rebuild older `td` binaries before they rea
 logs containing these events. Completion can close a confirmed live agent, but it
 never deletes session history.
 
-Press `tmux prefix + t` in a Pi pane to open its linked td entry.
-Use `prefix + T` to open the full task list instead.
+Press `tmux prefix + t` to open the linked task in a Pi pane. If the pane has
+no linked task, the popup opens the full task list.
 
 ## Scratch notes
 
@@ -171,7 +171,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 
 - Tab / Shift-Tab: toggle between Pending and Done within the current project view
 - `p` then project initial: switch project view (`i` improve, `w` work, `c` code,
-  `n` note, `r` read, `o` opensource); `-` selects No project, `a` selects All projects
+  `n` note, `r` read, `o` opensource, `u` recurring); `-` selects No project, `a` selects All projects
 - In the project picker, use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. `✓` marks the applied project.
 - `j`/`k` or arrows: move
 - `gg` / `G`: first / last task in the current view
@@ -236,6 +236,7 @@ or arrows and Enter. Each template offers State and, when available, Category.
 | `d` | Design doc review | Description, document list | Work / Reviews |
 | `c` | Code idea | Description | Code |
 | `r` | Reading | One HTTP or HTTPS link | Read |
+| `u` | Recurring | Description and cadence | Recurring |
 
 Templates start with No state. Bare PR numbers use FlightSystems; bare Jira numbers use `FSW`.
 Improve tasks default to Uncategorized.
@@ -256,6 +257,13 @@ returns to the draft without saving.
 
 Design doc review keeps your Description and requires a document link in **Useful links**.
 Reading uses the URL as the Description and saves it in **Useful links**.
+
+For a recurring task, press `A`, then `u`. Enter a description, press Tab, and
+pick Daily (`d`), Weekly (`w`), or Monthly (`m`). Save with `:wq`. The task starts
+in **Next**. Mark it Done with `s`, then `d`. It stays in Pending as **Waiting**
+until its next date, when it returns to **Next** with the same ID. The countdown
+starts from the completion date (UTC), not the previous scheduled date. Monthly
+tasks use the last day of the next month if it is shorter.
 Neither waits for title lookup.
 
 Saving opens the template's project/category and clears the text filter so the
@@ -490,12 +498,6 @@ and run `./td/target/debug/td`, or reinstall with `cargo install --path ./td --l
 
 ## tmux popup
 
-Prefix + T opens the installed `td` in a popup, 85% of the terminal width and
-75% of its height. Press `q` from the task list to close it and return to your pane.
-Reinstall after source changes so the popup uses the updated binary.
-
-The binding in `tmux/.tmux.conf` is:
-
-```tmux
-bind-key T display-popup -E -w 85% -h 75% 'env TD_POPUP=1 "$HOME/.cargo/bin/td"'
-```
+Prefix + `t` opens the installed `td` in a popup. Press `q` from the task list
+to close it. The binding lives in `tmux/.tmux.conf`. Reinstall after source
+changes so the popup uses the updated binary.

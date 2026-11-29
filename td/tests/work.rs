@@ -25,6 +25,7 @@ fn missing_metadata_is_uncategorized_but_explicit_features_stay_features() {
                     state: None,
                     blocked: false,
                     imported_uuid: None,
+                    cadence: None,
                 },
             )
             .unwrap(),
@@ -83,6 +84,7 @@ fn legacy_states_load_as_shared_states_without_rewriting_the_log() {
                 state: None,
                 blocked: false,
                 imported_uuid: None,
+                cadence: None,
             },
         )
         .unwrap();
@@ -134,6 +136,7 @@ fn old_updates_load_and_unrelated_edits_preserve_work_details() {
             state: None,
             blocked: false,
             imported_uuid: None,
+            cadence: None,
         },
     )
     .unwrap();

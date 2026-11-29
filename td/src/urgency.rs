@@ -57,6 +57,7 @@ mod tests {
                 state: None,
                 blocked: false,
                 imported_uuid: None,
+                cadence: None,
             },
         )
         .unwrap()])

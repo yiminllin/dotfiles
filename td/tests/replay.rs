@@ -16,6 +16,7 @@ fn replays_create_update_done_delete_order() {
                 state: None,
                 blocked: false,
                 imported_uuid: None,
+                cadence: None,
             },
         ),
         event(
@@ -63,6 +64,7 @@ fn lookup_accepts_unambiguous_task_and_imported_uuid_prefixes() {
             state: None,
             blocked: false,
             imported_uuid: Some(imported_uuid),
+            cadence: None,
         },
     )];
 

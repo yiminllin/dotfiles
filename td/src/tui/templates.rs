@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::*;
+use crate::data::Cadence;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Template {
@@ -10,16 +11,18 @@ pub(super) enum Template {
     DocumentReview,
     CodeIdea,
     Reading,
+    Recurring,
 }
 
 impl Template {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::PrReview,
         Self::Improvement,
         Self::Feature,
         Self::DocumentReview,
         Self::CodeIdea,
         Self::Reading,
+        Self::Recurring,
     ];
 
     fn project(self) -> &'static str {
@@ -28,6 +31,7 @@ impl Template {
             Self::Improvement => "improve",
             Self::CodeIdea => "code",
             Self::Reading => "read",
+            Self::Recurring => "recurring",
         }
     }
 
@@ -39,13 +43,16 @@ impl Template {
             Self::DocumentReview => "Design doc review",
             Self::CodeIdea => "Code idea",
             Self::Reading => "Reading",
+            Self::Recurring => "Recurring",
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::PrReview => "",
-            Self::Improvement | Self::CodeIdea | Self::Reading => project_entry(self.project()),
+            Self::Improvement | Self::CodeIdea | Self::Reading | Self::Recurring => {
+                project_entry(self.project())
+            }
             Self::Feature => "",
             Self::DocumentReview => "",
         }
@@ -56,6 +63,7 @@ impl Template {
             Self::PrReview => "PR link",
             Self::Improvement | Self::CodeIdea => "Description",
             Self::Reading => "Web link",
+            Self::Recurring => "Description + cadence",
             Self::Feature => "Jira key",
             Self::DocumentReview => "Description + doc link",
         }
@@ -69,6 +77,7 @@ impl Template {
             Self::DocumentReview => 'd',
             Self::CodeIdea => 'c',
             Self::Reading => 'r',
+            Self::Recurring => project_shortcut(self.project()),
         }
     }
 
@@ -85,7 +94,7 @@ impl Template {
             Self::PrReview => "PR",
             Self::Feature => "Jira",
             Self::Reading => "Link",
-            Self::Improvement | Self::DocumentReview | Self::CodeIdea => {
+            Self::Improvement | Self::DocumentReview | Self::CodeIdea | Self::Recurring => {
                 UiField::Description.label()
             }
         }
@@ -94,7 +103,7 @@ impl Template {
     fn multiline(self) -> bool {
         matches!(
             self,
-            Self::Improvement | Self::DocumentReview | Self::CodeIdea
+            Self::Improvement | Self::DocumentReview | Self::CodeIdea | Self::Recurring
         )
     }
 }
@@ -126,6 +135,9 @@ impl QuickAdd {
                 WorkCategory::Review
             };
         }
+        if template == Template::Recurring {
+            form.cadence = Some(Cadence::Daily);
+        }
         form.insert = true;
         Self {
             template,
@@ -151,6 +163,7 @@ impl QuickAdd {
         match self.template {
             Template::DocumentReview => &[0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD],
             Template::CodeIdea | Template::Reading => &[0, STATE_FIELD],
+            Template::Recurring => &[0, CADENCE_FIELD],
             _ => &[0, STATE_FIELD, CATEGORY_FIELD],
         }
     }
@@ -158,6 +171,27 @@ impl QuickAdd {
     fn focus(&mut self, active: usize) {
         self.active = active;
         self.form.focus(self.fields()[active]);
+    }
+
+    fn choose_cadence(&mut self, key: KeyCode) {
+        let options = Cadence::ALL;
+        let index = options
+            .iter()
+            .position(|&cadence| Some(cadence) == self.form.cadence)
+            .unwrap();
+        self.form.cadence = match key {
+            KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | ' ') => {
+                Some(options[(index + 1) % options.len()])
+            }
+            KeyCode::Up | KeyCode::Left | KeyCode::Char('k') => {
+                Some(options[(index + options.len() - 1) % options.len()])
+            }
+            KeyCode::Char(ch) => options
+                .into_iter()
+                .find(|&cadence| cadence_shortcut(cadence).eq_ignore_ascii_case(&ch))
+                .or(self.form.cadence),
+            _ => self.form.cadence,
+        };
     }
 
     fn prepare(&self) -> std::result::Result<(Form, String), &'static str> {
@@ -385,6 +419,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             quick.form.edit_description(key);
             quick.error.clear();
         }
+        _ if quick.form.active == CADENCE_FIELD => quick.choose_cadence(key),
         _ => quick.form.handle_choice_key(key),
     }
     Ok(())
@@ -562,6 +597,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             LINKS_FIELD => (UiField::Links, "Enter to manage"),
             STATE_FIELD => (UiField::State, state.label()),
             CATEGORY_FIELD => (UiField::Category, quick.form.category().label()),
+            CADENCE_FIELD => (UiField::Cadence, quick.form.cadence.unwrap().label()),
             _ => unreachable!(),
         };
         lines.push(form_field_line(
@@ -574,6 +610,15 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     }
     let options_start = lines.len();
     let selected = match quick.form.active {
+        CADENCE_FIELD => {
+            let selected = quick.form.cadence.unwrap();
+            lines.extend(
+                Cadence::ALL
+                    .into_iter()
+                    .map(|cadence| cadence_choice(cadence, selected)),
+            );
+            Cadence::ALL.iter().position(|&cadence| cadence == selected)
+        }
         STATE_FIELD => {
             lines.extend((0..TaskState::ALL.len()).map(|choice| form_state_choice(choice, state)));
             TaskState::ALL.iter().position(|value| *value == state)
@@ -641,6 +686,26 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     draw_popup_help(frame, message, help_area);
 }
 
+fn cadence_shortcut(cadence: Cadence) -> char {
+    match cadence {
+        Cadence::Daily => 'd',
+        Cadence::Weekly => 'w',
+        Cadence::Monthly => 'm',
+    }
+}
+
+fn cadence_choice(cadence: Cadence, selected: Cadence) -> Line<'static> {
+    let marker = if cadence == selected { "●" } else { " " };
+    let style = form_option_style(cadence == selected);
+    let mut spans = vec![Span::styled(format!("    {marker} "), style)];
+    spans.extend(choice_label(
+        cadence.label(),
+        cadence_shortcut(cadence),
+        style,
+    ));
+    Line::from(spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,6 +728,46 @@ mod tests {
             super::super::handle_key(app, KeyCode::Char(ch)).unwrap();
         }
         super::super::handle_key(app, KeyCode::Enter).unwrap();
+    }
+
+    #[test]
+    fn recurring_template_saves_cadence_and_done_starts_one_countdown() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        enter(&mut app, 'u', "Water plants");
+        let key = |app: &mut App, key| super::super::handle_key(app, key).unwrap();
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Char('w'));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| super::super::draw(frame, &mut app))
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        for option in ["[D]aily", "[W]eekly", "[M]onthly"] {
+            assert!(screen.contains(option));
+        }
+
+        run_command(&mut app, ":wq");
+        assert_eq!(app.project, Some("recurring"));
+        let task = &app.selected_task().unwrap().task;
+        assert_eq!(task.cadence, Some(Cadence::Weekly));
+        assert_eq!(task.state, TaskState::Next);
+        let id = task.id;
+        for _ in 0..2 {
+            key(&mut app, KeyCode::Char('s'));
+            key(&mut app, KeyCode::Char('d'));
+        }
+        let task = &app.selected_task().unwrap().task;
+        assert_eq!(task.id, id);
+        assert_eq!(task.state, TaskState::Waiting);
+        assert!(task.waiting_until.is_some());
+        assert_eq!(task.event_count, 2);
     }
 
     #[test]
@@ -689,6 +794,7 @@ mod tests {
                 Template::DocumentReview => "[D]esign doc review",
                 Template::CodeIdea => "[C]ode idea",
                 Template::Reading => "[R]eading",
+                Template::Recurring => "Rec[u]rring",
             };
             assert!(text.contains(&format!("{} {label}", template.icon())));
             assert!(text.contains(template.input_hint()));

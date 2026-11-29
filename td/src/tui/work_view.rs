@@ -337,9 +337,19 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let state_entry = if done { "✓" } else { state_icon(task.state) };
 
         let mark = app.merge_ids.iter().position(|&id| id == task.id);
-        let mut description = wrap_description(&task.description, text_width);
+        let recurrence;
+        let text = if let Some(cadence) = task.cadence {
+            let next = task
+                .waiting_until
+                .map_or_else(String::new, |date| format!(" · Next: {date}"));
+            recurrence = format!("{}\n{}{}", task.description, cadence.label(), next);
+            &recurrence
+        } else {
+            &task.description
+        };
+        let mut description = wrap_description(text, text_width);
         if description.lines.len() > 1 && text_width > 4 {
-            description = wrap_description(&task.description, text_width - 2);
+            description = wrap_description(text, text_width - 2);
             for line in description
                 .lines
                 .iter_mut()

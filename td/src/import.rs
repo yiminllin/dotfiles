@@ -91,6 +91,7 @@ pub fn load_taskwarrior_import(
                 ),
                 blocked: false,
                 imported_uuid: Some(task.uuid),
+                cadence: None,
             },
         )?);
 
