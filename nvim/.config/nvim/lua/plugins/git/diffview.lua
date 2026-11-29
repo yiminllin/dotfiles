@@ -283,6 +283,7 @@ return {
 
 		require("diffview").setup({
 			enhanced_diff_hl = true,
+			signs = { fold_closed = "›", fold_open = "⌄" },
 			view = {
 				default = {
 					layout = "diff2_horizontal",
@@ -320,6 +321,7 @@ return {
 					vim.api.nvim_win_call(winid, function()
 						vim.opt_local.wrap = false
 						vim.opt_local.list = false
+						vim.opt_local.fillchars:append({ diff = " " })
 						vim.opt_local.number = true
 						vim.opt_local.numberwidth = 5
 						vim.opt_local.relativenumber = false
@@ -342,18 +344,19 @@ return {
 				return
 			end
 
-			-- Added and deleted lines keep their side-specific fills. Filler is neutral.
+			-- Replacements use the same side colors as added or deleted lines. Filler is neutral.
 			view.winopts.diff2.a.winhl = {
 				"DiffAdd:DiffviewDiffAddAsDelete",
 				"DiffDelete:DiffviewDiffDeleteDim",
-				"DiffChange:DiffviewDiffChange",
+				"DiffChange:DiffviewDiffAddAsDelete",
 				"DiffText:DiffviewLeftDiffText",
 			}
 			view.winopts.diff2.b.winhl = {
 				"DiffDelete:DiffviewDiffDeleteDim",
 				"DiffAdd:DiffviewDiffAdd",
-				"DiffChange:DiffviewDiffChange",
+				"DiffChange:DiffviewDiffAdd",
 				"DiffText:DiffviewRightDiffText",
+				"DiffTextAdd:DiffviewRightDiffText",
 			}
 		end
 

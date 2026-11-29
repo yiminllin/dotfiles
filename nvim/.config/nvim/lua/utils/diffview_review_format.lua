@@ -1,14 +1,90 @@
 local M = {}
 
-M.COMMENT_MARKER = "▌"
-M.GUIDE_MARKER = "🤖"
-M.GITHUB_MARKER = "GH"
-M.GUIDE_SIGN_NAMES = {
-	"DiffviewReviewGuideHigh",
-	"DiffviewReviewGuideMedium",
-	"DiffviewReviewGuideLow",
-	"DiffviewReviewGuideInfo",
-}
+local github_icon = ""
+
+function M.focus_label(win, label)
+	return ("%%#DiffviewReviewPatchProgress#%%{v:lua.require('utils.diffview_review_format').focused(%d,'%s')}%%*"):format(win, label)
+end
+
+function M.focused(win, label)
+	if tonumber(vim.g.actual_curwin) ~= win then return "" end
+	return label == "" and " ◆ " or (" ◆ " .. label .. " ")
+end
+
+local focus_separator
+
+local function code_bar(win)
+	local bar = vim.w[win].diffview_review_code_bar
+	return bar and bar.buf == vim.api.nvim_win_get_buf(win) and bar or nil
+end
+
+function M.update_focus_separator()
+	local win = vim.api.nvim_get_current_win()
+	local bar = code_bar(win)
+	-- Neovim takes a vertical separator's highlight from the split on its left.
+	local left = bar and bar.side == "RIGHT" and vim.fn.win_getid(vim.fn.winnr("h"))
+	local owner = bar and (bar.side == "LEFT" and win or (left and left > 0 and left ~= win and left)) or nil
+	if owner and not (code_bar(owner) or vim.w[owner].diffview_review_dock) then owner = nil end
+	if focus_separator and focus_separator.win == owner then return end
+	if focus_separator and vim.api.nvim_win_is_valid(focus_separator.win) then
+		local opts = vim.wo[focus_separator.win]
+		if opts.winhighlight == focus_separator.focused then opts.winhighlight = focus_separator.original end
+	end
+	focus_separator = nil
+	if owner then
+		local original = vim.wo[owner].winhighlight
+		local groups = vim.split(original, ",", { plain = true, trimempty = true })
+		groups = vim.tbl_filter(function(group) return not vim.startswith(group, "WinSeparator:") end, groups)
+		groups[#groups + 1] = "WinSeparator:DiagnosticHint"
+		local focused = table.concat(groups, ",")
+		vim.wo[owner].winhighlight = focused
+		focus_separator = { win = owner, original = original, focused = focused }
+	end
+end
+
+function M.set_code_winbar(win, side, text)
+	vim.w[win].diffview_review_code_bar = { buf = vim.api.nvim_win_get_buf(win), side = side, text = text }
+	vim.wo[win].winbar = ("%%{%%v:lua.require('utils.diffview_review_format').code_winbar(%d)%%}"):format(win)
+	M.update_focus_separator()
+end
+
+function M.code_winbar(win)
+	local bar = code_bar(win)
+	if not bar then return "" end
+	if tonumber(vim.g.actual_curwin) ~= win then return bar.text end
+	-- Preserve escaped percent signs while replacing the decorative spans with one focus color.
+	local text = bar.text:gsub("%%%%", "\1"):gsub("%%#[^#]+#", ""):gsub("%%%*", ""):gsub("\1", "%%%%")
+	return "%#DiffviewReviewFocusedWinbar# ◆ " .. text .. "%="
+end
+
+function M.comment_sign(row, first, last, icon)
+	if row == first then
+		local text = (first == last and "│" or "╭") .. icon
+		return vim.fn.strdisplaywidth(text) <= 2 and text or icon
+	end
+	return row == last and "╰" or "│"
+end
+
+function M.pad_comment_lane(buf, namespace, row)
+	-- Neovim packs signs left on each row, even with a fixed two-slot gutter.
+	vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { sign_text = "  ", priority = 100 })
+end
+
+function M.hunk_sign(viewed)
+	return viewed and "║" or "┃", "DiagnosticOk"
+end
+
+function M.color_hunk_group(buf, namespace, rails, previous, group)
+	if previous == group then return end
+	local function paint(key, highlight)
+		for _, rail in ipairs(rails[key] or {}) do
+			rail.opts.sign_hl_group = highlight
+			vim.api.nvim_buf_set_extmark(buf, namespace, rail.row, 0, rail.opts)
+		end
+	end
+	if previous then paint(previous, "DiagnosticOk") end
+	if group then paint(group, "DiffviewReviewActiveGroup") end
+end
 
 function M.normalize_comment_text(value)
 	return vim.trim(tostring(value or ""):gsub("\r\n", " "):gsub("\r", " "):gsub("\n", " "):gsub("%s+", " "))
@@ -115,67 +191,19 @@ function M.comment_source_label(comment)
 	if M.is_imported_github_comment(comment) then
 		local author = comment.author and tostring(comment.author) ~= "" and (" @" .. comment.author) or ""
 		if comment.sync_status == "edited-locally" then
-			return M.GITHUB_MARKER .. " Local edit" .. author
+			return github_icon .. " Local edit" .. author
 		end
-		return M.GITHUB_MARKER .. " GitHub" .. author
+		return github_icon .. " GitHub" .. author
 	end
-	if M.is_guide_comment(comment) then
-		if comment.kind == "guide_note" then
-			return M.GUIDE_MARKER .. " Guide"
-		end
-		local severity = M.severity_label(comment.severity)
-		return M.severity_emoji(severity) .. " Guide " .. severity
-	end
-	return "Local decision"
+	local title = M.thread_badge(comment)
+	return title
 end
 
-function M.severity_label(value)
-	local severity = type(value) == "string" and vim.trim(value) or ""
-	local key = severity:lower()
-	if key == "blocker" then
-		return "Blocker", "High"
-	elseif key == "high" then
-		return "High", "High"
-	elseif key == "medium" then
-		return "Medium", "Medium"
-	elseif key == "low" then
-		return "Low", "Low"
-	elseif key == "nit" then
-		return "Nit", "Low"
-	elseif key == "curiosity" then
-		return "Curiosity", "Low"
-	elseif key == "info" then
-		return "Info", "Info"
-	end
-	return severity ~= "" and severity or "Info", "Info"
-end
-
-function M.severity_emoji(value)
-	local severity = type(value) == "string" and vim.trim(value):lower() or ""
-	if severity == "blocker" or severity == "critical" or severity == "high" then
-		return "🚨"
-	elseif severity == "medium" then
-		return "⚠️"
-	elseif severity == "low" then
-		return "💡"
-	elseif severity == "curiosity" then
-		return "🤔"
-	elseif severity == "nit" then
-		return "🧹"
-	end
-	return M.GUIDE_MARKER
-end
-
-function M.comment_sign(comment)
-	if M.is_imported_github_comment(comment) then
-		return "DiffviewReviewGithub"
-	end
-	if not M.is_guide_comment(comment) then
-		return "DiffviewReviewComment"
-	end
-	local _, severity = M.severity_label(comment.severity)
-	return "DiffviewReviewGuide" .. severity
-end
+local severity_levels = {
+	blocker = "High", critical = "High", high = "High",
+	medium = "Medium", low = "Low",
+	info = "Info", nit = "Info", curiosity = "Info",
+}
 
 function M.comment_body(comment)
 	local body = tostring(comment and comment.body or "")
@@ -222,32 +250,126 @@ function M.comment_preview(comment, width, has_more)
 	return abbreviate(first, math.max(1, math.min(width or 96, 96)), has_more or body:find("[\r\n]"))
 end
 
-function M.card_rule(left, right, width)
-	local cells = math.max(0, width - vim.fn.strdisplaywidth(left .. right))
-	local step = vim.fn.strdisplaywidth("─")
-	return left .. string.rep("─", math.floor(cells / step)) .. string.rep(" ", cells % step) .. right
+function M.thread_kind(comment)
+	if M.is_imported_github_comment(comment) then return "remote" end
+	if M.is_guide_comment(comment) then return "guide" end
+	if comment.agent_status then return "ask" end
+	return "note"
 end
 
-function M.comment_card(comment, first, last, width, has_more)
-	width = math.min(width, 66)
-	local anchor = M.is_file_level_comment(comment) and "File-level" or M.range_label(first, last)
-	local header = abbreviate(
-		M.normalize_comment_text(M.comment_source_label(comment)) .. " · " .. anchor,
-		width - vim.fn.strdisplaywidth("╭─  ╮")
-	)
-	local top = M.card_rule("╭─ " .. header .. " ", "╮", width)
-	local inner = width - vim.fn.strdisplaywidth("│  │")
-	local preview = M.comment_preview(comment, inner, has_more)
-	local border = "DiffviewReviewCommentBorder"
-	return {
-		{ { top, border } },
-		{
-			{ "│ ", border },
-			{ preview .. string.rep(" ", math.max(0, inner - vim.fn.strdisplaywidth(preview))), "DiffviewReviewCommentPreview" },
-			{ " │", border },
-		},
-		{ { M.card_rule("╰", "╯", width), border } },
-	}
+local suggestion_categories = { finding = true, verification_gap = true, question = true, curiosity = true, nit = true }
+
+function M.suggestion_category(value)
+	return suggestion_categories[value] and value or nil
+end
+
+function M.thread_category(comment)
+	if M.is_imported_github_comment(comment) then return "remote" end
+	local category = M.suggestion_category(comment.category)
+	if category then return category end
+	local body = tostring(comment.body or ""):lower()
+	local severity = vim.trim(tostring(comment.severity or "")):lower()
+	if body:match("^%s*verification gap:") or severity == "verification gap" then return "verification_gap" end
+	if body:match("^%s*curiosity:") or severity == "curiosity" then return "curiosity" end
+	if body:match("^%s*question:") or severity == "clarification" or severity == "follow-up" then return "question" end
+	if body:match("^%s*nit:") or severity == "nit" then return "nit" end
+	local level = severity_levels[severity]
+	if body:match("^%s*finding:") or (level and level ~= "Info") then return "finding" end
+	return M.thread_kind(comment)
+end
+
+local badges = {
+	remote = github_icon .. " GitHub thread",
+	guide = "i Guide note",
+	ask = "? Ask Pi",
+	note = "󰌾 Private note",
+	finding = "! Finding",
+	verification_gap = "… Needs a check",
+	question = "? Question",
+	curiosity = "? Curiosity",
+	nit = "~ Nit",
+}
+
+function M.thread_badge(comment)
+	local category = M.thread_category(comment)
+	local level = severity_levels[vim.trim(tostring(comment.severity or "")):lower()]
+	if not level and (category == "nit" or category == "curiosity") then level = "Info" end
+	local badge = badges[category]
+	local title = level and (badge .. " · " .. level) or badge
+	local hl = level and ("DiffviewReviewGuide" .. level) or "DiffviewReviewCommentSign"
+	return title, hl, badge:match("^%S+"), level
+end
+
+function M.thread_preview(comment)
+  local title, hl, icon = M.thread_badge(comment)
+  return {
+    title = title, hl = hl, icon = icon, text = M.thread_summary(comment, 66),
+    show = not (comment.resolved or comment.local_resolved)
+      and (comment.agent_status == "pending" or M.thread_unread(comment)),
+  }
+end
+
+local comment_bubble
+
+function M.close_preview()
+  if comment_bubble and vim.api.nvim_win_is_valid(comment_bubble) then
+    vim.api.nvim_win_close(comment_bubble, true)
+  end
+  comment_bubble = nil
+end
+
+function M.show_preview()
+  local expanded = vim.b.lsp_floating_preview
+  if expanded and vim.api.nvim_win_is_valid(expanded) then return end
+  local previews = vim.b.diffview_review_previews
+  local preview = previews and previews[tostring(vim.api.nvim_win_get_cursor(0)[1])]
+  if not preview or not preview.show then return end
+  M.close_preview()
+  local text = M.comment_preview({ body = preview.text }, vim.api.nvim_win_get_width(0) - 2)
+  local width = math.min(vim.api.nvim_win_get_width(0) - 2,
+    math.max(vim.fn.strdisplaywidth(text), vim.fn.strdisplaywidth(preview.title) + 2))
+  if width < 10 then return end
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
+  comment_bubble = vim.api.nvim_open_win(buf, false, {
+    relative = "cursor", row = 1, col = 0, width = width, height = 1,
+    border = "rounded", title = " " .. preview.title .. " ", style = "minimal", focusable = false,
+  })
+  local options = vim.wo[comment_bubble]
+  options.wrap, options.diff, options.scrollbind, options.cursorbind = false, false, false, false
+  vim.wo[comment_bubble].winhl = "Normal:DiffviewReviewCommentPreview,FloatBorder:" .. preview.hl .. ",FloatTitle:" .. preview.hl
+end
+
+function M.change_to_line_end()
+	vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. "C", "ni", false)
+end
+
+function M.thread_unread(comment)
+	if comment.agent_unread then return true end
+	if comment.review_status then return comment.review_status == "Unread" end
+	return not (comment.resolved or comment.local_resolved)
+end
+
+function M.mark_thread_read(comment)
+	if not M.thread_unread(comment) then return false end
+	comment.review_status, comment.agent_unread = "Pending", nil
+	return true
+end
+
+function M.thread_state(comment)
+	local job = comment.agent_status
+	if job == "pending" then return "Queued" end
+	if job == "running" then return "Replying" end
+	if job == "blocked" then return "Needs input" end
+	if M.thread_unread(comment) then return "Unread" end
+	return comment.review_status or "Done"
+end
+
+function M.thread_summary(comment, width)
+	local body = tostring(comment.summary or comment.body or "")
+	body = body:gsub("^%s*Finding:%s*", ""):gsub("^%s*Question:%s*", ""):gsub("^%s*Verification gap:%s*", "")
+	return M.comment_preview({ body = body }, width)
 end
 
 function M.split_comment_text(text)

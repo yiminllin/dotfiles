@@ -48,7 +48,7 @@ end)
 
 local function is_diff_side(win)
 	local buf = vim.api.nvim_win_get_buf(win)
-	return vim.wo[win].diff and not vim.b[buf].diffview_review_panel and vim.bo[buf].filetype ~= "DiffviewFiles"
+	return vim.wo[win].diff and vim.bo[buf].filetype ~= "DiffviewFiles"
 end
 
 local function split_pair(layout, current)

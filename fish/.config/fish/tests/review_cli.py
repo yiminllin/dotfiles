@@ -39,6 +39,7 @@ elif name == "tmux":
             pane = args[args.index("-t") + 1]
             print("@1" if os.environ.get("SAME_WINDOW") or pane != "%9" else "@2")
         elif args[-1] == "#{session_id}": print("$0")
+        elif args[-1] == "#{window_zoomed_flag}:#{pane_active}": print(os.environ.get("ZOOM", "0:1"))
         else: print("%1")
     elif args[0] == "move-pane" and os.environ.get("MOVE_FAIL"): sys.exit(1)
 elif name == "pi": sys.exit("Pi must not run synchronously")
@@ -89,6 +90,8 @@ class ReviewCLI(unittest.TestCase):
         self.assertEqual(context["diffview_rev_arg"], BASE + ".." + HEAD)
         self.assertEqual(context["assistant_name"], "review-feature/review")
         self.assertIn("table.insert(args, 1, '--imply-local=false')", nvim[1])
+        self.assertIn("pattern='DiffviewViewPostLayout', once=true", nvim[1])
+        self.assertLess(nvim[1].index("open_review_tui('scrollview')"), nvim[1].index("cmd='DiffviewOpen'"))
         self.assertIn("vim.system", nvim[2])
         self.assertIn(str(SOURCE), nvim[2])
         self.assertFalse(any(call[0] in ("pi", "tmux") for call in self.recorded()))
@@ -98,7 +101,8 @@ class ReviewCLI(unittest.TestCase):
         self.assertNotIn("--imply-local", bootstrap)
         self.assertIn("persistent code-centered Diffview contract in references/output-templates.md", bootstrap)
         self.assertIn("code-diagram and core-code-extractor", bootstrap)
-        self.assertIn("representative core code changes with source anchors", bootstrap)
+        self.assertIn("Start with the highest-level entry point", bootstrap)
+        self.assertIn("from caller to callee before returning to the next call", bootstrap)
         self.assertIn("iterate on this same guide as understanding changes", bootstrap)
         self.assertIn("explicitly authorizes creating and updating", bootstrap)
         self.assertIn(str(guide_dir / "guide.json.tmp"), bootstrap)
@@ -144,7 +148,8 @@ class ReviewCLI(unittest.TestCase):
         context, nvim = self.context()
         self.assertIsNone(context["assistant_name"])
         self.assertNotIn("vim.system", nvim[2])
-        self.assertIn("Diffview only", result.stderr)
+        self.assertIn("without the Pi agent", result.stderr)
+        self.assertIn("open_review_tui('scrollview')", nvim[1])
         self.assertFalse((self.directory / "notes").exists())
 
     def test_td_review_preserves_session_identity_and_name(self):
@@ -159,12 +164,13 @@ class ReviewCLI(unittest.TestCase):
         calls = self.recorded()
         launch = next(call[-1] for call in calls if "split-window" in call)
         self.assertIn("--session-id 'td-session'", launch)
+        self.assertIn(["tmux", "resize-pane", "-Z", "-t", "%1"], calls)
         self.calls.write_text("")
         self.env.update(PANES=f"%9|camera|{ROOT}|node|pi --session-id td-session|{ROOT}|td-session",
-                        BOUNDARY=BASE + ".." + HEAD, SAME_WINDOW="1")
+                        BOUNDARY=BASE + ".." + HEAD, SAME_WINDOW="1", ZOOM="1:1")
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "camera",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertFalse(any(call[1] in ("split-window", "resize-pane") for call in self.recorded()))
 
     def test_existing_agent_is_reused_and_refresh_is_explicit(self):
         # SETUP: The running agent already owns this pinned comparison.
@@ -178,7 +184,8 @@ class ReviewCLI(unittest.TestCase):
         self.assertFalse(any("split-window" in call for call in self.recorded()))
         self.assertIn(["tmux", "send-keys", "-t", "%9", "-l", "/review-service /fixture"], self.recorded())
         self.assertFalse(any("/skill:pr-human-review-guide" in part for call in self.recorded() for part in call))
-        self.assertFalse(any("move-pane" in call or "new-window" in call or "select-pane" in call for call in self.recorded()))
+        self.assertFalse(any("move-pane" in call or "new-window" in call for call in self.recorded()))
+        self.assertIn(["tmux", "resize-pane", "-Z", "-t", "%1"], self.recorded())
         listing = next(call for call in self.recorded() if call[:2] == ["tmux", "list-panes"])
         self.assertEqual(listing[2:6], ["-s", "-t", "%1", "-F"])
         # TEST: Request a refresh and inspect only its calls.
@@ -241,7 +248,6 @@ class ReviewCLI(unittest.TestCase):
             pid = tmux("display-message", "-p", "-t", agent, "#{pane_pid}")
             wrapper = self.directory / "bin/tmux"
             wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(actual_tmux) + " -S " + shlex.quote(str(socket)) + ' "$@"\n')
-            focused = tmux("display-message", "-p", "#{pane_id}")
             self.env["TMUX_PANE"] = caller
             self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                           "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
@@ -253,20 +259,24 @@ class ReviewCLI(unittest.TestCase):
                 agent_position, caller_position = geometry(agent), geometry(caller)
                 self.assertEqual(agent_position[:2], caller_position[:2])
                 self.assertEqual(int(agent_position[2]), int(caller_position[2]) + int(caller_position[3]) + 1)
+            zoom = "#{window_zoomed_flag}:#{pane_active}"
+            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
+            tmux("resize-pane", "-Z", "-t", caller)  # The default prefix + z binding.
             assert_beside()
-            self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), focused, "startup does not steal focus")
             before = geometry(agent)
             self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                           "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-            assert_beside()
-            self.assertEqual(geometry(agent), before, "reuse preserves the existing layout")
-            self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), focused)
+            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
+            tmux("resize-pane", "-Z", "-t", caller)
+            self.assertEqual(geometry(agent), before, "reuse preserves the split layout")
             self.assertEqual(tmux("display-message", "-p", "-t", agent, "#{pane_pid}"), pid)
             # The same session's other windows must also reuse, not duplicate, the agent.
             caller = tmux("new-window", "-t", "review-fixture", "-d", "-P", "-F", "#{pane_id}", "exec sleep 6")
             self.env["TMUX_PANE"] = caller
             self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                           "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
+            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
+            tmux("resize-pane", "-Z", "-t", caller)
             assert_beside()
             self.assertEqual(tmux("display-message", "-p", "-t", agent, "#{pane_pid}"), pid)
         finally:

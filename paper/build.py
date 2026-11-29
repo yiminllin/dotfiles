@@ -100,10 +100,14 @@ def nvim():
         blue GitSignsChange diffChanged
         green diffAdded
         red diffRemoved
-        red/red_wash DiagnosticVirtualTextError DiagnosticVirtualLinesError DiffviewReviewGuideHigh
-        amber/amber_wash DiagnosticVirtualTextWarn DiagnosticVirtualLinesWarn DiffviewReviewGuideMedium
+        red/red_wash DiagnosticVirtualTextError DiagnosticVirtualLinesError
+        amber/amber_wash DiagnosticVirtualTextWarn DiagnosticVirtualLinesWarn
+        red/- DiffviewReviewGuideHigh
+        orange/- DiffviewReviewGuideMedium
+        amber/- DiffviewReviewGuideLow
+        muted/- DiffviewReviewGuideInfo
         blue/blue_wash DiagnosticVirtualTextInfo DiagnosticVirtualLinesInfo
-        teal/teal_wash DiagnosticVirtualTextHint DiagnosticVirtualLinesHint DiffviewReviewGuideInfo
+        teal/teal_wash DiagnosticVirtualTextHint DiagnosticVirtualLinesHint
         green/green_wash DiagnosticVirtualTextOk
         red/-/underline DiagnosticUnderlineError
         amber/-/underline DiagnosticUnderlineWarn
@@ -117,20 +121,27 @@ def nvim():
         ink_strong/red_highlight/bold DiffviewLeftDiffText
         green/-/bold DiffviewFilePanelInsertions
         red/-/bold DiffviewFilePanelDeletions
-        blue/-/bold DiffviewFilePanelTitle DiffviewReviewThreadQuestion DiffviewReviewProseLabel
-        teal/-/bold DiffviewReviewThreadResponse DiffviewReviewGuideSubheading
+        blue/-/bold DiffviewFilePanelTitle
         blue/blue_wash/bold DiffviewReviewGithub
-        secondary/surface/bold DiffviewReviewGuideLow
         secondary/surface DiffviewReviewCommentPreview DiffviewReviewWinbarFile
         border_strong/paper DiffviewReviewCommentBorder
-        blue/surface/bold DiffviewReviewGuideHeading
+        paper/blue/bold DiffviewReviewExplorerTitle
+        blue/surface/bold DiffviewReviewFileBanner
+        ink_strong/blue_wash/bold,underline DiffviewReviewFileLanding
+        blue/blue_wash DiffviewReviewFileDivider
+        blue/blue_wash/bold DiffviewReviewExplorerActive DiffviewReviewEditorTitle
+        blue/-/bold DiffviewReviewExplorerFolder
+        blue/paper DiffviewReviewEditorBorder
+        ink/paper DiffviewReviewEditor
+        teal/-/bold DiffviewReviewExplorerNote
+        teal/teal_wash/bold DiffviewReviewPatchNote
+        blue/-/bold DiffviewReviewPatchProgress
         ink/surface DiffviewReviewGuideCode
         blue/surface/bold DiffviewReviewPseudoKeyword
         green/surface DiffviewReviewPseudoString
         teal/surface/bold DiffviewReviewPseudoCall
         muted/surface/italic DiffviewReviewPseudoComment
         ink DiffviewReviewCodeText
-        blue/-/underline DiffviewReviewGuideLink
         amber/-/bold DiffviewReviewPanelUnviewed
         secondary/-/bold DiffviewReviewStatusFile
         amber/amber_wash/bold DiffviewReviewWinbarUnviewed
@@ -271,6 +282,18 @@ def main():
             PORTS / "fzf.opts": fzf(),
             PORTS / "git.config": git(),
             PORTS / "colors.json": json.dumps(C, indent=2) + "\n",
+            PORTS / "review-tui.json": json.dumps({
+                role: C[color] for role, color in {
+                    "background": "paper", "panel": "surface", "text": "ink",
+                    "muted": "secondary", "accent": "teal", "border": "border_strong",
+                    "selection": "blue_wash", "viewed": "green", "error": "red",
+                    "heading": "blue", "code": "orange", "code_background": "surface_alt",
+                    "state_open": "surface_alt", "state_done": "green_wash",
+                    "state_unread": "teal_wash", "state_replying": "blue_wash",
+                    "state_pending": "amber_wash", "state_attention": "red_wash",
+                    "severity_low": "amber", "severity_info": "muted",
+                }.items()
+            }, indent=2) + "\n",
             ROOT.parent / "pi/.pi/agent/themes/paper.json": json.dumps(pi(), indent=2) + "\n",
         }
     except KeyError as error:

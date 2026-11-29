@@ -12,6 +12,8 @@ local function assert_equal(actual, expected, message)
 end
 
 assert_equal(review_format.agent_status_label("pending"), "Queued", "use human-readable worker states")
+assert_equal(review_format.thread_state({ agent_status = "pending", review_status = "Unread" }), "Queued")
+assert_equal(review_format.thread_state({ review_status = "Pending" }), "Pending")
 assert_equal(review_format.agent_status_label("running"), "Investigating")
 assert_equal(review_format.agent_status_label("blocked"), "Needs input")
 assert_equal(review_format.agent_status_label("failed"), "Failed")
@@ -200,6 +202,7 @@ review_agent.ingest(state, state_path)
 assert_equal(comment.agent_status, "blocked", "input requests remain thread-local")
 assert_equal(comment.agent_input.id, "input-1", "input identity must survive ingestion")
 assert(review_agent.control(state_path, "request-3", { id = "input-1", confirmed = false }))
+comment.review_status = "Done"
 vim.fn.writefile(
   { vim.json.encode({ comment_id = "local-1", request_id = "request-3", status = "completed", body = "Final answer" }) },
   stream_path
@@ -208,6 +211,9 @@ review_agent.ingest(state, state_path)
 assert_equal(comment.agent_partial, nil, "completion clears partial output")
 assert_equal(comment.agent_input, nil, "completion clears pending input")
 assert_equal(comment.agent_unread, true, "completion is visible without taking focus")
+assert_equal(review_format.thread_state(comment), "Unread", "a new Pi reply reopens a Done thread")
+assert(review_format.mark_thread_read(comment))
+assert_equal(review_format.thread_state(comment), "Pending")
 assert_equal(#comment.replies, 2, "the final answer is appended once")
 
 local review = require("utils.diffview_review")

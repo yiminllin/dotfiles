@@ -7,7 +7,7 @@ mkdir -p "$TMPDIR"
 fish -n fish/.config/fish/functions/review.fish
 python3 fish/.config/fish/tests/review_cli.py
 node pi/.pi/agent/extensions/review-service/test.mjs
-for suite in agent threads anchor workflow guide chunks integration; do
+for suite in agent anchor workflow guide chunks integration tui; do
   nvim --headless -u NONE -i NONE -l "nvim/.config/nvim/tests/diffview_review_${suite}.lua"
 done
 git diff --check

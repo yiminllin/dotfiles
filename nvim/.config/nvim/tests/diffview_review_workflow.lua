@@ -225,7 +225,6 @@ original_systemlist({ "true" })
 
 -- SETUP: Keep distinct review controls, not retired views or duplicate action shortcuts.
 local retired = {
-  "<leader>gdV",
   "<leader>gdC",
   "<leader>gdn",
   "<leader>gdN",
@@ -233,11 +232,8 @@ local retired = {
   "<leader>gdj",
   "<leader>gdk",
   "<leader>gdS",
-  "<leader>gds",
   "<leader>gdP",
   "<leader>gdG",
-  "<leader>gdR",
-  "<leader>gdd",
 }
 for name, maps in pairs(review.diffview_keymaps()) do
   local refresh = false
@@ -253,7 +249,8 @@ for name, maps in pairs(review.diffview_keymaps()) do
       question_modes[map[1]] = true
     end
     assert(not vim.tbl_contains(retired, map[2]), "retired review shortcuts must stay removed: " .. map[2])
-    assert(type(map[3]) == "function")
+    assert(type(map[3]) == "function" or (name == "view" and map[3] == false
+      and (map[2] == "<tab>" or map[2] == "<s-tab>")))
   end
   assert(refresh)
   if name == "view" then

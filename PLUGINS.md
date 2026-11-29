@@ -56,6 +56,7 @@
 | tokei | Line counter | [Cargofile](Cargofile) |
 | vivid | LS_COLORS generator | [Cargofile](Cargofile) |
 | td | Local task CLI/TUI with linked Pi agents and PR reviews in worktree tmux workspaces | [install.sh](install.sh), [td/README.md](td/README.md) |
+| review-tui | Docked Guide and Threads for Diffview reviews | [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
 
 ### Python Tools
 

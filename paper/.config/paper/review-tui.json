@@ -1,0 +1,22 @@
+{
+  "background": "#fdfcf6",
+  "panel": "#f4f1e6",
+  "text": "#293d52",
+  "muted": "#526174",
+  "accent": "#087a77",
+  "border": "#c6c4b6",
+  "selection": "#e8edfa",
+  "viewed": "#507615",
+  "error": "#b13e35",
+  "heading": "#314e9e",
+  "code": "#b05226",
+  "code_background": "#eeecdf",
+  "state_open": "#eeecdf",
+  "state_done": "#ecf2e0",
+  "state_unread": "#e2f0f2",
+  "state_replying": "#e8edfa",
+  "state_pending": "#f6eed6",
+  "state_attention": "#f8ebe6",
+  "severity_low": "#7b651f",
+  "severity_info": "#6b7785"
+}

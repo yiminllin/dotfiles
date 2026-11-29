@@ -6,28 +6,21 @@ local function notify(message)
   vim.notify(message, vim.log.levels.WARN, { title = "Review source" })
 end
 
-local function highlight(buffer, first, last, snapshot)
-  vim.api.nvim_buf_clear_namespace(buffer, NS, 0, -1)
-  if first then
-    vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
-      sign_text = "▎",
-      sign_hl_group = "Special",
-    })
-    if snapshot then
-      vim.api.nvim_set_hl(0, "DiffviewReviewSourceRange", { link = "DiffChange", default = true })
-      vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
-        end_row = last or first,
-        hl_group = "DiffviewReviewSourceRange",
-        hl_eol = true,
-        priority = 80,
-      })
-    elseif last and last > first then
-      vim.api.nvim_buf_set_extmark(buffer, NS, last - 1, 0, {
-        sign_text = "▎",
-        sign_hl_group = "Special",
-      })
-    end
+local function highlight_snapshot(buffer, first, last)
+  if not first then
+    return
   end
+  vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
+    sign_text = "▎",
+    sign_hl_group = "Special",
+  })
+  vim.api.nvim_set_hl(0, "DiffviewReviewSourceRange", { link = "DiffChange", default = true })
+  vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
+    end_row = last or first,
+    hl_group = "DiffviewReviewSourceRange",
+    hl_eol = true,
+    priority = 80,
+  })
 end
 
 local function snapshot_syntax(buffer, path)
@@ -121,7 +114,7 @@ function M.open(snapshot, target)
     or view.left.commit ~= snapshot.base
     or view.right.commit ~= snapshot.head
   then
-    notify("The review changed; reopen the source reference from the current panel")
+    notify("The review changed; reopen the source reference from the current review")
     return false
   end
   local tab = vim.api.nvim_get_current_tabpage()
@@ -145,20 +138,6 @@ function M.open(snapshot, target)
   end
   if item then
     local loaded = view.cur_entry == item.entry and item.entry.opened == true
-    if not loaded then
-      view.emitter:on("file_open_post", function(_, entry)
-        if entry == item.entry then
-          loaded = true
-          return true
-        end
-        if view._review_source_jump ~= generation then
-          return true
-        end
-      end)
-    end
-    if view.cur_entry ~= item.entry then
-      view:set_file(item.entry, false, true)
-    end
     local attempts = 0
     local function focus()
       if not current() then
@@ -178,13 +157,13 @@ function M.open(snapshot, target)
                 if not valid_range(target, vim.api.nvim_buf_line_count(file.bufnr)) then
                   return
                 end
-                highlight(file.bufnr, target.line, target.end_line)
                 if snapshot.before_open then
                   snapshot.before_open(win)
                 end
-                vim.api.nvim_set_current_win(win)
+                if not snapshot.keep_focus then vim.api.nvim_set_current_win(win) end
                 vim.api.nvim_win_set_cursor(win, { target.line or 1, 0 })
-                vim.cmd("normal! zvzz")
+                vim.api.nvim_win_call(win, function() vim.cmd("normal! zvzz") end)
+                view.review_source_win = win
                 if snapshot.on_open then
                   snapshot.on_open(win, file.bufnr)
                 end
@@ -201,7 +180,47 @@ function M.open(snapshot, target)
         notify("Timed out loading the source target")
       end
     end
-    focus()
+    local function open_file()
+      if not current() then return end
+      if loaded then
+        focus()
+        return
+      end
+      view.emitter:on("file_open_post", function(_, entry)
+        if entry == item.entry then
+          loaded = true
+          if snapshot.before_open then vim.schedule(focus) end
+          return true
+        end
+        if view._review_source_jump ~= generation then return true end
+      end)
+      if view.cur_entry ~= item.entry then
+        view:set_file(item.entry, false, true)
+      end
+      if snapshot.before_open then
+        vim.defer_fn(function()
+          if not loaded and current() then notify("Timed out loading the source target") end
+        end, 2000)
+      else
+        focus()
+      end
+    end
+    if snapshot.before_open and not item.entry.layout:is_files_loaded() then
+      -- Keep the old diff visible while Git loads the target buffers. Otherwise
+      -- Diffview replaces both panes with its null buffer during the load.
+      local async = require("diffview.async")
+      async.void(function()
+        for _, file in ipairs(item.entry.layout:files()) do
+          if not current() then return end
+          if not file:is_valid() then async.pawait(file.create_buffer, file) end
+        end
+        open_file()
+      end)()
+    else
+      open_file()
+    end
+  elseif snapshot.native_only then
+    return false, "No native Diffview file for " .. path .. " in this pinned review"
   else
     vim.system(
       { "git", "--no-pager", "show", "--no-ext-diff", "--no-textconv", revision .. ":" .. path },
@@ -246,16 +265,13 @@ function M.open(snapshot, target)
           .. path
           .. " · read-only snapshot · q return"
         ):gsub("%%", "%%%%")
-        highlight(buffer, target.line, target.end_line, true)
+        highlight_snapshot(buffer, target.line, target.end_line)
         vim.api.nvim_win_set_cursor(0, { target.line or 1, 0 })
         vim.cmd("normal! zz")
         if snapshot.on_open then
           snapshot.on_open(win, buffer)
         end
         local function close()
-          if snapshot.on_return then
-            snapshot.on_return()
-          end
           vim.api.nvim_win_close(win, true)
           if vim.api.nvim_win_is_valid(caller) then
             vim.api.nvim_set_current_win(caller)

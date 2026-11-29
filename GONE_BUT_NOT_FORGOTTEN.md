@@ -1,5 +1,6 @@
 | Name | Description |
 |---|---|
+| [Neovim Markdown review panels](nvim/.config/nvim/REVIEW.md) | Replaced by the docked Review TUI for Diffview Guide and Threads. |
 | [gruvbox.nvim](https://github.com/ellisonleao/gruvbox.nvim) | Neovim colorscheme; replaced by Paper. |
 | [vim-solarized8](https://github.com/lifepillar/vim-solarized8) | Diffview colorscheme; replaced by Paper. |
 | [wilder.nvim](https://github.com/gelguy/wilder.nvim) | Shows command-line suggestions; replaced by native completion in Neovim 0.12. |

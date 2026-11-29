@@ -46,12 +46,11 @@ Sources: <actual symbols and verified path:line ranges for each side, with revis
 <one-sentence summary of this chunk's purpose/change>
 - **Source** — `path:line-range` / `actual_symbol` (revision, LEFT/RIGHT) [🔎 read carefully]
   - Verify: <specific behavior or invariant>
-- **💬 Suggested review comments — Findings**
-  - **<severity> — Finding** — `path:lines` (LEFT/RIGHT)
-    - Proposed comment: "<concern; requested change/evidence where appropriate>"
+- **💬 Suggested review comments**
+  - **<category> · <severity if meaningful>** — `path:lines` (LEFT/RIGHT)
+    - Proposed comment: "<concern or question; requested change or evidence where appropriate>"
     - Evidence / why: <trigger, impact, source support, and uncertainty>
-- **💬 Suggested review comments — Open questions / validation gaps**
-  - <same anchored comment format, labeled Question or Verification gap>
+  - <use Finding, Needs a check, Question, Curiosity, or Nit as the label>
 <repeat chunks through wiring, core behavior, effects/errors, tests, and supporting details; do not invent comments for empty chunks>
 
 ## Review focus
@@ -111,20 +110,31 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
       "depends_on": [],
       "depth": "careful",
       "diagram": ["actual_entry -> [actual_config] -> actual_runtime"],
-      "core_code": [
+      "checks": ["Check that a missing input stops the worker before it starts the job."],
+      "hunks": ["<first exact ID>", "<second exact ID>"],
+      "related": [
         {
-          "id": "config-core",
-          "label": "Core pseudocode",
-          "title": "actual_symbol — comparable before/after",
-          "code": ["before: old mechanism", "after: changed mechanism"],
-          "sources": [
-            {"path": "source/path", "side": "LEFT", "line": 10, "revision": "exact base_oid"},
-            {"path": "source/path", "side": "RIGHT", "line": 15, "revision": "exact head_oid"}
+          "title": "Reuse the terrain lookup",
+          "hunks": ["<first exact ID>", "<second exact ID>"],
+          "motivation": "The caller and validator need the same ground elevation. Compute it once so both use the same result.",
+          "code": ["- validate(point)", "+ validate(point, ground_elevation)"],
+          "lines": [
+            {"hunk": "<first exact ID>", "side": "RIGHT", "line": 15, "label": "`ground_elevation`", "text": "Capture the lookup result at the caller."},
+            {"hunk": "<second exact ID>", "side": "RIGHT", "line": 42, "label": "`validate`", "text": "Use the supplied result instead of querying the terrain again."}
           ]
         }
       ],
-      "checks": ["Check that a missing input stops the worker before it starts the job."],
-      "hunks": ["<copy exact ID from review-hunks.json>"]
+      "file_summaries": {"path/from/diff": "Build the terrain profile from delivery points"},
+      "hunk_notes": {
+        "<same exact ID>": {
+          "title": "Reuse the cached ground elevation",
+          "motivation": "Why this code changes here, and the effect.",
+          "code": ["- before: old mechanism", "+ after: changed mechanism"],
+          "lines": [
+            {"side": "RIGHT", "line": 15, "label": "`ground_elevation`", "text": "Explain a consequence specific to this hunk."}
+          ]
+        }
+      }
     }
   ],
   "files": [
@@ -135,11 +145,12 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
       "suggestions": [
         {
           "id": "stable-observation-id",
+          "category": "verification_gap",
           "severity": "Medium",
           "side": "RIGHT",
           "line": 10,
           "end_line": 12,
-          "body": "Finding: proposed author-facing comment",
+          "body": "Could we test what happens when the worker starts without a required input?",
           "why": "source evidence, impact, and uncertainty"
         }
       ]
@@ -154,18 +165,26 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
 }
 ```
 
-For persistent Diffview reviews, read the host-owned `review-hunks.json` beside the guide. Check its pinned context. `chunks` defines the review route: partition every inventory hunk ID into exactly one nonempty semantic chunk, including the inventory's file-level units for renames, binary/mode changes, submodules, and empty files. Attributes accompanying code appear with the first hunk. Copy IDs exactly; do not invent IDs, truncate the partition, or edit the inventory. If it is unavailable, report that rather than fabricate a plan. Group by behavior and dependencies, not file size or line count. A chunk may span files, and different hunks in one file may belong to different chunks. `depends_on` names earlier chunk IDs. Preserve IDs across refinement. Give each chunk its purpose/change, relationship to the whole-PR diagram, local diagram/core code with actual symbols and pinned anchors, checks, and `depth` (`careful` or `skim`). These are slices of the original base/head, not intermediate commits or independently buildable PRs.
+For persistent Diffview reviews, read the host-owned `review-hunks.json` beside the guide. Check its pinned context. `chunks` defines the review route: partition every inventory hunk ID into exactly one nonempty semantic chunk, including the inventory's file-level units for renames, binary/mode changes, submodules, and empty files. Attributes accompanying code appear with the first hunk. Copy IDs exactly; do not invent IDs, truncate the partition, or edit the inventory. If it is unavailable, report that rather than fabricate a plan. Order the chunks by verified call flow: put the highest-level entry point first (link to it as context if unchanged). For each call in that flow, trace its changed implementation from caller to callee before returning to the next call. Explain a shared helper once and link back to it on later paths. Do not group all helpers into a separate low-level pass. A chunk may span files, and different hunks in one file may belong to different chunks. `depends_on` names earlier chunks the reader needs for context, not runtime dependencies that would put callees first. Preserve IDs across refinement. Leave numbers out of chunk titles; Diffview adds them. Give each chunk one concise summary and its own reading checks. Add a local diagram only when the whole-PR diagram does not explain that section. These are slices of the original base/head, not intermediate commits or independently buildable PRs. Use optional `related` groups when two or more hunks in the same section implement one behavior. A group may span files. Give it one short, action-oriented title, list its distinct hunk IDs, and keep its hunks together in the section's route. Do not group unrelated changes. In each chunk, use `file_summaries` for ungrouped files with several hunks: map the exact repository-relative path to one short, source-backed line describing their combined change. Omit an entry if a `related` title already covers it.
+
+Explain each `related` group once, in this order:
+
+1. **Motivation** (`motivation`): State the problem and why these hunks belong together. Do not repeat the section summary.
+2. **Core code change** (`code`): Show the shortest faithful before/after excerpt. Use actual identifiers and omit unrelated code.
+3. **Line-by-line explanation** (`lines`): Follow the excerpt or execution order. Explain each consequential changed line or step, not mechanical edits. Use a short code fragment or symbol as the visible `label`. Store the exact `hunk` ID, `side`, and `line` separately; Guide validates these against the pinned patch without displaying them. Use `LEFT` for deletions and `RIGHT` for additions. Omit uncertain anchors.
+
+Keep file paths and source line numbers out of all Guide titles, labels, and explanation prose. Use `hunk_notes` for the same three parts on standalone hunks; their map key supplies the hunk ID. For grouped hunks, add a distinct child title and only details not covered by the group. File-level hunks can have just a motivation. Leave source locations to the individual hunk details and the diff.
 
 Keep one `files` entry per changed path for file metadata and anchored suggestions. Its `reason` describes the file's role; `stage` remains a legacy fallback, not chunk ownership. Unchanged entry points belong in diagram/code references, not the changed-file list. Preserve the whole-PR overview at the top level; granular explanations belong in `chunks`. Neovim validates coverage, displays focused native hunks, and owns per-hunk read progress.
 
-Keep file-specific comments in `suggestions`; prefix `body` with `Finding:`, `Question:`, or `Verification gap:`. Use `why` for supporting evidence. Keep one or two short, concrete reading cues in each section's `checks`. Phrase each cue as an observable behavior or question. Place important cross-cutting concerns in the most relevant section, not only in `high_risk`. Keep audit details in `validation`; the viewer does not display either top-level audit field. Empty lists are valid. `end_line` and `why` are optional; use `null` for approximate lines. Anchor LEFT to `base_oid` and RIGHT to `head_oid`; preserve stable suggestion IDs.
+Keep file-specific comments in `suggestions`. Set `category` and `severity` separately using the [comment categories](../SKILL.md#review-comment-categories). Write `body` as the proposed author-facing comment, without a category prefix or icon. Use `why` for supporting evidence. Keep one or two short, concrete reading cues in each section's `checks`. Phrase each cue as an observable behavior or question. Place important cross-cutting concerns in the most relevant section, not only in `high_risk`. Keep audit details in `validation`; the viewer does not display either top-level audit field. Empty lists are valid. `end_line` and `why` are optional; use `null` for approximate lines. Anchor LEFT to `base_oid` and RIGHT to `head_oid`; preserve stable suggestion IDs.
 
 Keep core-code `id` values stable across refinements. Put actual source symbol names in code and block titles; do not replace them with conceptual aliases alone. Use repository-relative source paths, verified numeric ranges, and the exact pinned revision. Sources may reference unchanged context files. Do not invent approximate source targets; leave unverified references as plain strings.
 
-## Viewer compatibility
+## Review TUI
 
 Guide starts with a short plain-English PR summary, followed by the before/after explanation, source-backed diagram, core code, and section list. Each active section starts with its purpose and `checks` (“What to look for”), followed by code, hunks, and anchored discussions. The viewer does not show a bottom-of-guide audit appendix. The JSON schema still uses `chunks` for semantic sections; preserve its keys and IDs.
 
-`O` collapses overview details while keeping the section list visible. Enter on a section opens its guide beside the focused diff. `Tab` inside the panel switches Guide/Threads; `z` expands it. Threads holds full discussion histories and local actions. GitHub discussion import is read-only; publishing is removed. Native source buffers keep pinned line numbers; unrelated regions are folded, not replaced with intermediate revisions. In code, Tab/Shift-Tab follows hunks across sections, ]r/[r changes sections, and gdv toggles a hunk read. In Guide, v on a section row or V for the selected/active section toggles all its hunks; progress survives regrouping. All changed files restores the full Diffview. There is no separate skim viewer or whole-file progress control. Existing guides, comments, and saved file flags remain readable; legacy guides need regeneration for a validated section plan.
+`go` selects Overview. Enter on Overview opens the full patch in Scrollview. Enter on a section or hunk jumps to pinned code. Tab switches Guide and Threads; both stay in the same dock. Threads shows full conversations and local actions. GitHub import is read-only. Native Diffview folds regions outside the active section without replacing pinned source. `]r`/`[r` cycles Overview and sections. Hunk progress survives regrouping.
 
-Guide `r` generates/updates and `u` requests refinement in the main Pi session. Enter/`o` opens verified source references or route files. Updates mark changed content and preserve reading positions. Existing string references remain readable; only unambiguous pinned anchors are navigable. These explicit queued model turns are not comment workers. Explain changes and uncertainty in the visible main session. Update the same JSON atomically; do not create a second Markdown artifact. Raw artifact requests still return only the artifact.
+Guide `r` updates the guide; `gu` sends refinement feedback to the main Pi session. These requests do not start comment workers. Explain changes and uncertainty in the main session. Update the same JSON atomically; do not create a Markdown artifact for Diffview.

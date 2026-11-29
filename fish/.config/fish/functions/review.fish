@@ -66,6 +66,16 @@ function __review_place_pi --argument-names agent caller
     return 0
 end
 
+function __review_zoom_diff --argument-names caller
+    set -l zoom (command tmux display-message -p -t "$caller" '#{window_zoomed_flag}:#{pane_active}')
+    or return 1
+    if test "$zoom" = '1:1'
+        return
+    end
+    command tmux select-pane -t "$caller"
+    and command tmux resize-pane -Z -t "$caller"
+end
+
 function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh
     command -q pi; or return 1
     set -l caller (__review_caller)
@@ -92,6 +102,7 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
         and command tmux send-keys -t "$existing" Enter
         or return 1
         command tmux set-option -pt "$existing" @pi_review_repo "$repo_root"
+        __review_zoom_diff "$caller"
         echo "review: reusing Pi session $title"
         return 0
     end
@@ -107,7 +118,8 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
     or return 1
     command tmux set-option -pt "$pane_id" @pi_review_repo "$repo_root"
     command tmux set-option -pt "$pane_id" @pi_review_boundary "$boundary"
-    echo "review: started Pi in this window"
+    __review_zoom_diff "$caller"
+    echo "review: started Pi in this window (prefix + z to show)"
 end
 
 function review --description "Open Diffview with a Pi review assistant in the same window"
@@ -142,7 +154,7 @@ function review --description "Open Diffview with a Pi review assistant in the s
     if test $no_agent = 0; and begin
             not set -q TMUX; or test -z "$TMUX"; or not command -q tmux; or not command -q pi
         end
-        echo "review: opening Diffview only; the review agent requires tmux and pi" >&2
+        echo "review: opening without the Pi agent; it requires tmux and pi" >&2
         set no_agent 1
     end
 
@@ -255,14 +267,14 @@ Read the pr-human-review-guide skill and its output templates. Review only git d
 
 Artifact write permission: the user invoked review and explicitly authorizes creating and updating $guide and $guide.tmp throughout this review session, even though their directory may be outside $root. This is the approved exception to the source-directory boundary, not permission for arbitrary external writes. Use $guide.tmp for atomic replacement of $guide. Do not ask for this permission again. Never edit $guide_dir/diffview-review.json.
 
-Follow the persistent code-centered Diffview contract in references/output-templates.md. Use code-explainer to coordinate source-backed code-diagram and core-code-extractor views of the same changed mechanism. Include goal, before/after behavior, ASCII PR flow, representative core code changes with source anchors, top-down review route, review focus, and validation gaps. Include context.base_oid=$base and context.head_oid=$head. Stay available for direct conversation and explicit Diffview guide refinements; iterate on this same guide as understanding changes. Neovim owns local comments, hunk/file read progress, and ownership scope. Read review-hunks.json and partition every exact inventory hunk ID into one ordered semantic chunk in guide.json chunks. Chunks can span files; separate hunks from one file can belong to different chunks. Give each chunk a stable id/title, summary, relationship to the overview, earlier dependencies, local diagram, source-backed core_code, checks, depth, and hunks. Include file-level changes. Never invent hunk IDs, edit the inventory, or treat the chunks as independent commits. A legacy guide without chunks needs this explicit upgrade; preserve its source-backed overview and discussions.
+Follow the persistent code-centered Diffview contract in references/output-templates.md. Use code-explainer to coordinate source-backed code-diagram and core-code-extractor views of the same changed mechanism. Start with the highest-level entry point and explain the goal, before/after behavior, and end-to-end flow. Order the chunks by verified call flow: put the highest-level entry point first (link to it as context if unchanged). For each call in that flow, trace its changed implementation from caller to callee before returning to the next call. Explain a shared helper once and link back to it on later paths. Do not group all helpers into a separate low-level pass. Within each group, explain the role and key decisions before implementation details. Use one full-PR diagram and keep overview code excerpts short and anchored. Include review focus and validation gaps. Include context.base_oid=$base and context.head_oid=$head. Stay available for direct conversation and explicit Diffview guide refinements; iterate on this same guide as understanding changes. Neovim owns local comments, hunk/file read progress, and ownership scope. Read review-hunks.json and partition every exact inventory hunk ID into one ordered semantic chunk in guide.json chunks. Chunks can span files; separate hunks from one file can belong to different chunks. Give each chunk a stable id/title, one concise summary, checks, and hunks. Add a local diagram only if it adds context the overview does not cover. Use related groups for hunks that implement one behavior. Explain each group once: motivation, compact before/after code, and line-by-line explanation in code order. Use short code labels in the viewer and keep exact hunk IDs and line anchors in JSON. Use hunk_notes to explain standalone hunks or add details specific to a grouped hunk. Include file-level changes. Never invent hunk IDs, edit the inventory, or treat the chunks as independent commits. A legacy guide without chunks needs this explicit upgrade; preserve its source-backed overview and discussions.
 
 The review-service extension runs each Diffview thread in a separate Pi session. Workers can edit tracked local files only when the reviewer asks. It records all questions and replies in your context without interrupting you. You own the shared guide; child sessions must not edit it. Use the shared review state and thread updates when answering follow-ups or updating the guide. Never edit diffview-review.json; Neovim owns it. Do not post or resolve anything on GitHub." >"$bootstrap"
     end
 
     set -l context_lua (__review_lua_string "$context")
     set -l diff_lua (__review_lua_string "$diff_json")
-    set -l startup "lua require('utils.diffview_review').set_active_guide_context(vim.json.decode($context_lua)); local args = vim.json.decode($diff_lua); table.insert(args, 1, '--imply-local=false'); vim.api.nvim_cmd({cmd='DiffviewOpen',args=args}, {})"
+    set -l startup "require('utils.diffview_review').set_active_guide_context(vim.json.decode($context_lua)); local args = vim.json.decode($diff_lua); table.insert(args, 1, '--imply-local=false'); vim.api.nvim_cmd({cmd='DiffviewOpen',args=args}, {})"
     set -l agent_command "lua vim.defer_fn(function() require('utils.diffview_review').jump_to_initial_guide_file() end, 200)"
     if test $no_agent = 0
         set -l command_json (command python3 -c 'import json,sys; print(json.dumps(["fish","-c","source \"$argv[1]\"; __review_start_pi $argv[2..-1]","--"]+sys.argv[1:]))' "$source_path" "$root" "$title" "$bootstrap" "$boundary" "$refresh")
@@ -275,5 +287,6 @@ The review-service extension runs each Diffview thread in a separate Pi session.
     if string match -q '*/bazel/tools/bazel_env/bin/cargo' -- "$cargo"; and test -x "$HOME/.cargo/bin/cargo"
         set -p nvim_path "$HOME/.cargo/bin"
     end
-    PATH=$nvim_path command nvim "+$startup" "+$agent_command"
+    set startup "vim.api.nvim_create_autocmd('User', {pattern='DiffviewViewPostLayout', once=true, callback=function() local view = require('diffview.lib').get_current_view(); view.emitter:on('files_updated', function() vim.schedule(function() if require('diffview.lib').get_current_view() == view then require('utils.diffview_review').open_review_tui('scrollview') end end); return true end) end}); $startup"
+    PATH=$nvim_path command nvim "+lua $startup" "+$agent_command"
 end

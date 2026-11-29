@@ -154,7 +154,7 @@ try {
   assert.equal(guidePrompts.length, 1, "guide updates are serialized in the main session");
   assert.equal(guideResult("guide-01").status, "queued");
   assert(guidePrompts[0].startsWith("/skill:pr-human-review-guide"));
-  for (const text of [base, head, "code-diagram", "core-code-extractor", "core_code", "agent-replies", "Do not edit review state", "guide.json.tmp", "review-hunks.json", "exactly one", "semantic chunk", "Neovim owns read progress"]) assert(guidePrompts[0].includes(text));
+  for (const text of [base, head, "code-diagram", "core-code-extractor", "core_code", "hunk_notes", "LEFT/RIGHT line numbers", "agent-replies", "Do not edit review state", "guide.json.tmp", "review-hunks.json", "exactly one", "semantic chunk", "Neovim owns read progress", "from caller to callee before returning to the next call"]) assert(guidePrompts[0].includes(text));
   guideService.startGuide("An unrelated main-session prompt");
   guideService.completeGuide();
   assert.equal(guideResult("guide-01").status, "queued", "an unrelated main turn cannot complete the guide request");
@@ -181,6 +181,7 @@ try {
   assert.match(guideResult("guide-04").error, /provider unavailable/, "an old valid guide cannot hide a failed model run");
   guideRequest("guide-05"); guideService.tick(); guideService.startGuide(guidePrompts.at(-1));
   guideService.completeGuide(true);
+  assert.equal(guideResult("guide-05").status, "cancelled");
   assert.match(guideResult("guide-05").error, /cancelled/);
   guideRequest("guide-06"); guideRequest("guide-07", "refine", "Keep the route top-down.");
   guideService.tick(); guideService.close();

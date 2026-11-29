@@ -219,31 +219,61 @@ function M.can_read(ctx, hunk)
   return false
 end
 
-function M.current(ctx)
+function M.current(ctx, any_section, win, changed_only)
   local workspace = ctx.view.review_chunks
-  local chunk = workspace and workspace.plan and workspace.plan.by_id[workspace.active]
-  if not chunk then
+  local plan = workspace and workspace.plan
+  local chunk = plan and plan.by_id[workspace.active]
+  local hunks = any_section and plan and workspace.catalog.hunks or (chunk and chunk.hunks)
+  if not hunks then
     return
   end
-  local buffer, row = vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1]
+  local current_win = win or vim.api.nvim_get_current_win()
+  local row = vim.api.nvim_win_get_cursor(current_win)[1]
   local result
-  source_windows(ctx, function(_, file, path)
-    if file.bufnr ~= buffer then
+  source_windows(ctx, function(win, file, path)
+    if win ~= current_win then
       return
     end
     local side = file.symbol == "a" and "LEFT" or "RIGHT"
-    for _, hunk in ipairs(chunk.hunks) do
-      local first = side == "LEFT" and hunk.left_start or hunk.right_start
-      local count = side == "LEFT" and hunk.left_count or hunk.right_count
-      if
-        hunk.path == path
-        and (hunk.kind == "file" or (row >= math.max(1, first) and row <= math.max(1, first) + math.max(count, 1) - 1))
-      then
-        result = hunk
+    for _, hunk in ipairs(hunks) do
+      if hunk.path == path then
+        local first = side == "LEFT" and hunk.left_start or hunk.right_start
+        local count = side == "LEFT" and hunk.left_count or hunk.right_count
+        local changed = workspace.catalog.changed_lines[hunk.id]
+        if hunk.kind == "file"
+          or (changed_only and changed and vim.tbl_contains(changed[side], row))
+          or (not changed_only and count > 0 and row >= first and row < first + count)
+        then
+          result = hunk
+          break
+        end
       end
     end
   end)
   return result
+end
+
+function M.guide_hunk(ctx)
+  local current = vim.api.nvim_get_current_win()
+  local previous = vim.fn.win_getid(vim.fn.winnr("#"))
+  local layout = ctx.view.cur_layout
+  local source, last
+  for _, win in ipairs(layout and layout.windows or {}) do
+    if win.id == current then
+      ctx.view.review_source_win = current
+      return M.current(ctx, true, current, true)
+    elseif win.id == previous then
+      source = previous
+    elseif win.id == ctx.view.review_source_win then
+      last = win.id
+    end
+  end
+  local main = layout and layout:get_main_win()
+  source = source or last or (main and main.id)
+  if source and vim.api.nvim_win_is_valid(source) then
+    ctx.view.review_source_win = source
+    return M.current(ctx, true, source, true)
+  end
 end
 
 capture = function(ctx, workspace)
@@ -258,8 +288,7 @@ capture = function(ctx, workspace)
   workspace.positions[workspace.active] = saved
 end
 
-function M.activate(ctx, id, hunk_id, state, source, opts)
-  opts = opts or {}
+function M.activate(ctx, id, hunk_id, state, source, keep_focus)
   local workspace = ctx.view.review_chunks
   local chunk = workspace and workspace.plan and workspace.plan.by_id[id]
   if not chunk then
@@ -290,30 +319,43 @@ function M.activate(ctx, id, hunk_id, state, source, opts)
     end
   end
   hunk = hunk or visible[1]
+  local entries = {}
+  if not source then
+    -- The file panel is only a filtered presentation of the native entries.
+    for _, set in ipairs(ctx.view.files.sets) do
+      for _, entry in ipairs(set) do
+        if entry.path == hunk.path then
+          table.insert(entries, { path = entry.path, entry = entry })
+        end
+      end
+    end
+    if #entries == 0 then
+      return false, "No native Diffview file for " .. hunk.path .. " in this pinned review"
+    end
+  end
   workspace.active, workspace.hunk = id, hunk.id
   restrict(ctx, workspace)
-  local entries = {}
-  for _, entry in ipairs(ctx.view.panel:ordered_file_list()) do
-    table.insert(entries, { path = entry.path, entry = entry })
+  if source then
+    for _, entry in ipairs(ctx.view.panel:ordered_file_list()) do
+      table.insert(entries, { path = entry.path, entry = entry })
+    end
   end
   local target = source or chunks.jump_source(hunk, workspace.catalog)
   if not source then
     target.revision = target.side == "LEFT" and workspace.base or workspace.head
   end
-  require("utils.diffview_review_navigation").open({
+  local opened, err = require("utils.diffview_review_navigation").open({
     root = ctx.root,
     view = ctx.view,
     base = workspace.base,
     head = workspace.head,
     entries = entries,
+    native_only = not source or keep_focus,
+    keep_focus = keep_focus,
     before_open = function()
       M.apply(ctx)
     end,
-    on_return = opts.on_return,
-    on_open = function(win, buf)
-      if opts.on_open then
-        opts.on_open(win, buf)
-      end
+    on_open = function()
       if not hunk_id and saved and saved.hunk == hunk.id then
         source_windows(ctx, function(win, file, path)
           local position = saved.views[path .. ":" .. file.symbol]
@@ -326,10 +368,13 @@ function M.activate(ctx, id, hunk_id, state, source, opts)
       end
     end,
   }, target)
+  if not opened then
+    return false, err or "Could not open this hunk in the pinned Diffview"
+  end
   return true
 end
 
-function M.next(ctx, direction, kind)
+function M.next(ctx, direction, kind, read_hunks)
   local workspace = ctx.view.review_chunks
   if not (workspace and workspace.plan) then
     return nil
@@ -356,8 +401,11 @@ function M.next(ctx, direction, kind)
       break
     end
   end
-  if #route > 0 then
-    return route[(start - 1 + direction) % #route + 1]
+  for step = 1, #route do
+    local item = route[(start - 1 + direction * step) % #route + 1]
+    if kind ~= "unviewed" or not read_hunks[item.hunk_id] then
+      return item
+    end
   end
 end
 
