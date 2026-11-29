@@ -47,11 +47,12 @@ def paper_sgr(name, fallback, channel=38):
 
 COLORS = {"RUN": "31", "WAIT": "32", "BLOCKED": "33", "ERR": "31", "UNKNOWN": "33"}
 DIMMED_STYLE = "2;" + paper_sgr("muted", "90")
-HEADING_STYLE = "1;" + paper_sgr("ink", "38;5;235") + ";" + paper_sgr("amber_wash", "48;2;238;220;182", 48)
-GOAL_STYLE = "1;4;" + paper_sgr("blue", "38;5;24")
-SELECTED_STYLE = "1;7"
+HEADING_STYLE = paper_sgr("ink", "39")
+HEADING_BG = paper_sgr("surface", "49", 48)
+SELECTED_BOX_BG = paper_sgr("blue_wash", "48;2;232;237;250", 48)
+GOAL_STYLE = "4;" + paper_sgr("blue", "38;5;24")
 ACCENT_STYLE = "1;" + paper_sgr("blue", "36")
-BORDER_STYLE = paper_sgr("border_strong", "1;38;5;136")
+BORDER_STYLE = paper_sgr("disabled", "38;5;245")
 PI_COMMAND = re.compile(r"(?:^|[\s;|&])(?:exec\s+)?(?:[^\s;|&]*/)?pi(?:[\s;|&]|$)")
 WORKER = re.compile(r"--review-worker(?:\s|$)")
 
@@ -294,7 +295,7 @@ def collect_agents():
 
 
 def progress_color(line):
-    return {"✓": "1;32", "▶": "1;33", "○": "1;90", "!": "31"}.get(line.lstrip()[:1], "39")
+    return {"✓": "32", "▶": "33", "○": "90", "!": "31"}.get(line.lstrip()[:1], "39")
 
 
 def render_grid(agents, columns, selected, current_window):
@@ -316,10 +317,15 @@ def render_grid(agents, columns, selected, current_window):
     block_height = title_height + pin_height + 4
     blocks = {}
     for agent in agents:
-        heading_style = DIMMED_STYLE if agent.dimmed else HEADING_STYLE
+        focused = agent.slot == selected
+        box_bg = f";{SELECTED_BOX_BG}" if focused and not agent.dimmed else ""
+        heading_bg = SELECTED_BOX_BG if focused else HEADING_BG
+        heading_style = DIMMED_STYLE if agent.dimmed else f"{HEADING_STYLE};{heading_bg}"
+        if focused and not agent.dimmed:
+            heading_style = "1;" + heading_style
         if agent.window == current_window:
             heading_style += ";4"
-        border_style = DIMMED_STYLE if agent.dimmed else ACCENT_STYLE if agent.slot == selected else BORDER_STYLE
+        border_style = (ACCENT_STYLE if focused else DIMMED_STYLE if agent.dimmed else BORDER_STYLE) + box_bg
 
         def edge(left, right):
             return style(left + "━" * (block_width - 2) + right, border_style)
@@ -328,6 +334,8 @@ def render_grid(agents, columns, selected, current_window):
             padding = " " * (content_width - used)
             if heading and not agent.dimmed:
                 padding = style(padding, heading_style)
+            elif box_bg:
+                padding = style(padding, f"39{box_bg}")
             return style("┃ ", border_style) + text + padding + style(" ┃", border_style)
 
         block = [edge("┏", "┓")]
@@ -336,16 +344,19 @@ def render_grid(agents, columns, selected, current_window):
             painted = style(line, heading_style)
             if i == 0:
                 number = f"[{agent.slot}]"
-                number_style = SELECTED_STYLE if agent.slot == selected else DIMMED_STYLE if agent.dimmed else ACCENT_STYLE
+                number_style = ACCENT_STYLE if focused else heading_style
+                if focused and not agent.dimmed:
+                    number_style += f";{heading_bg}"
                 tail = line[len(number):]
                 if not agent.dimmed:
-                    tail = tail.replace(agent.state, style(agent.state, "1;" + COLORS[agent.state]) + f"\033[{heading_style}m", 1)
+                    tail = tail.replace(agent.state, style(agent.state, COLORS[agent.state]) + f"\033[{heading_style}m", 1)
                 painted = style(number, number_style) + style(tail, heading_style)
             block.append(body(painted, width(line), heading=True))
         block.append(edge("┣", "┫"))
         for i in range(pin_height):
             line, color = pins[agent.slot][i] if i < len(pins[agent.slot]) else ("", "")
-            block.append(body(style(line, DIMMED_STYLE if agent.dimmed else color), width(line)))
+            progress_style = DIMMED_STYLE if agent.dimmed else (color or "39") + box_bg
+            block.append(body(style(line, progress_style), width(line)))
         block.extend([edge("┗", "┛"), " " * block_width])
         blocks[agent.slot] = block
     output = []
@@ -372,7 +383,7 @@ def open_popup(pane, client, columns, rows):
     subprocess.run([
         "tmux", "display-popup", "-E", "-c", client, "-t", pane,
         "-w", str(columns), "-h", str(rows), "-b", "heavy",
-        "-T", f"#[fg={PAPER.get('orange', 'colour130')},bold] Pi Agent Board ", command,
+        "-T", f"#[fg={PAPER.get('orange', 'default')},bold] Pi Agent Board ", command,
     ], check=True)
 
 

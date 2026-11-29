@@ -11,8 +11,6 @@ fish_add_path $HOME/.fzf/bin $HOME/.local/bin
 ################################################################################
 if test -r ~/.config/paper/fish.fish
     source ~/.config/paper/fish.fish
-else if test -f ~/.config/fish/themes/solarized.fish
-    source ~/.config/fish/themes/solarized.fish
 end
 
 ################################################################################

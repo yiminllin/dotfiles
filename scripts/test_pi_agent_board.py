@@ -74,7 +74,7 @@ class StatusTests(unittest.TestCase):
 class GridTests(unittest.TestCase):
     def test_equal_blocks_fill_four_columns_then_rows(self):
         for count in (1, 4, 5, 8, 9, 12):
-            agents = [agent(i) for i in range(1, count + 1)]
+            agents = [agent(i, window=f"@{i - 1}") for i in range(1, count + 1)]
             agents[0].pin.append("! Blocked: Input")
             agents[-1].pin += ["An extra long milestone that needs wrapping " * 3]
             lines, height = board.render_grid(agents, 126, 1, "@0")
@@ -86,11 +86,16 @@ class GridTests(unittest.TestCase):
                 self.assertTrue(plain[row * height + 1][column * 32:].startswith(f"┃ [{i}] RUN Named agent {i}"))
                 self.assertTrue(plain[row * height][column * 32:].startswith("┏"))
                 self.assertIn("▶ Current task", "\n".join(plain[row * height:row * height + height]))
-            self.assertIn("\x1b[1;7m[1]", lines[1])
-            self.assertIn(f"\x1b[{board.HEADING_STYLE};4m", lines[1])
-            self.assertIn(f"\x1b[{board.GOAL_STYLE}mGoal 1", lines[3])
-            for code, text in (("1;32", "✓ Inspect"), ("1;33", "▶ Implement"), ("1;90", "○ Verify"), ("31", "! Blocked: Input")):
-                self.assertIn(f"\x1b[{code}m{text}", "\n".join(lines))
+            self.assertIn(f"\x1b[{board.ACCENT_STYLE};{board.SELECTED_BOX_BG}m[1]", lines[1])
+            self.assertIn(f"\x1b[1;{board.HEADING_STYLE};{board.SELECTED_BOX_BG};4m", lines[1])
+            self.assertNotIn("\x1b[1;7m", lines[1])
+            if count > 1:
+                self.assertIn(f"\x1b[{board.HEADING_STYLE};{board.HEADING_BG}m[2]", lines[1])
+            self.assertIn(f"\x1b[{board.ACCENT_STYLE};{board.SELECTED_BOX_BG}m┏", lines[0])
+            self.assertIn(f"\x1b[{board.GOAL_STYLE};{board.SELECTED_BOX_BG}mGoal 1", lines[3])
+            self.assertIn(f"\x1b[39;{board.SELECTED_BOX_BG}m ", lines[3])
+            for code, text in (("32", "✓ Inspect"), ("33", "▶ Implement"), ("90", "○ Verify"), ("31", "! Blocked: Input")):
+                self.assertIn(f"\x1b[{code};{board.SELECTED_BOX_BG}m{text}", "\n".join(lines))
             self.assertIn("┗", plain[height - 2])
 
     def test_popup_height_fits_grid_rows_and_caps_long_content(self):
@@ -110,11 +115,11 @@ class GridTests(unittest.TestCase):
         for columns in (54, 80, 121, 180):
             lines, _ = board.render_grid([agent(1, name="检查 👩‍💻 long title", dimmed=True)], columns, 1, "@0")
             self.assertTrue(all(board.width(ANSI.sub("", line)) <= columns for line in lines))
-            self.assertIn("\x1b[1;7m[1]", lines[1])
-            self.assertNotIn("\x1b[1;31m", "\n".join(lines))
-            self.assertNotIn("\x1b[1;4;38;5;24m", "\n".join(lines))
-            self.assertNotIn("48;2;238;220;182", "\n".join(lines))
-            for code in ("1;32", "1;33", "1;90", "31"):
+            self.assertIn(f"\x1b[{board.ACCENT_STYLE}m[1]", lines[1])
+            self.assertNotIn("\x1b[31m", "\n".join(lines))
+            self.assertNotIn(f"\x1b[{board.GOAL_STYLE}m", "\n".join(lines))
+            self.assertNotIn(board.SELECTED_BOX_BG, "\n".join(lines))
+            for code in ("32", "33", "90"):
                 self.assertNotIn(f"\x1b[{code}m", "\n".join(lines))
         self.assertTrue(all(board.width(line) <= 8 for line in board.wrap("检查 👩‍💻 e\u0301 " * 8, 8)))
         self.assertTrue(board.wrap("  ▶ Nested task", 12)[0].startswith("  ▶"))
