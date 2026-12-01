@@ -94,6 +94,8 @@ def clusters(text):
 
 
 def cell_width(group):
+    if group.isascii():
+        return len(group)
     widths = [2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
               for c in group if not unicodedata.category(c).startswith("M") and c != "\u200d"]
     if "\u200d" in group or "\ufe0f" in group or any("\U0001f3fb" <= c <= "\U0001f3ff" for c in group) or (group and "\U0001f1e6" <= group[0] <= "\U0001f1ff"):
@@ -102,7 +104,7 @@ def cell_width(group):
 
 
 def width(text):
-    return sum(cell_width(group) for group in clusters(text))
+    return len(text) if text.isascii() else sum(cell_width(group) for group in clusters(text))
 
 
 def wrap(text, columns):
@@ -115,7 +117,7 @@ def wrap(text, columns):
                 line, used = " " * indent, indent
             else:
                 line, used = line + " ", used + 1
-        for group in clusters(word):
+        for group in word if word.isascii() else clusters(word):
             size = cell_width(group)
             if size > columns - indent:
                 group, size = "…", 1
@@ -400,8 +402,8 @@ def jump(agent, client):
     subprocess.run([str(Path.home() / ".tmux/pi-pane-focus-main"), agent.window, agent.pane], check=False)
 
 
-def read_key():
-    if not select.select([sys.stdin], [], [], 1)[0]:
+def read_key(timeout=1):
+    if not select.select([sys.stdin], [], [], timeout)[0]:
         return ""
     key = os.read(sys.stdin.fileno(), 1).decode(errors="ignore")
     if key == "\033" and select.select([sys.stdin], [], [], 0.02)[0]:
@@ -429,20 +431,25 @@ def main(select_session=False):
     help_text += " · j/k scroll · Esc/q cancel" if select_session else " · A dim · j/k/PgUp/PgDn scroll · q close"
     output = sys.stderr if select_session else sys.stdout
     by_slot = {}
+    refresh_at, grid_key = 0, None
     saved_tty = termios.tcgetattr(sys.stdin) if sys.stdin.isatty() else None
     try:
         if saved_tty:
             tty.setcbreak(sys.stdin)
         output.write("\033[?25l\033[?7l")
         while True:
-            selected_pane = by_slot[selected].pane if selected in by_slot else pane
-            agents = collect_agents()
-            by_slot = {agent.slot: agent for agent in agents}
-            selected = next((a.slot for a in agents if a.pane == selected_pane),
-                            next((a.slot for a in agents if a.pane == pane),
-                                 next((a.slot for a in agents if a.window == current_window), None)))
+            if time.monotonic() >= refresh_at:
+                selected_pane = by_slot[selected].pane if selected in by_slot else pane
+                agents = collect_agents()
+                by_slot = {agent.slot: agent for agent in agents}
+                selected = next((a.slot for a in agents if a.pane == selected_pane),
+                                next((a.slot for a in agents if a.pane == pane),
+                                     next((a.slot for a in agents if a.window == current_window), None)))
+                refresh_at = time.monotonic() + 1
             columns, rows = os.get_terminal_size(output.fileno())
-            lines, block_height = render_grid(agents, columns, selected, current_window)
+            if (agents, columns, selected) != grid_key:
+                lines, block_height = render_grid(agents, columns, selected, current_window)
+                grid_key = agents, columns, selected
             available = max(1, rows - 1)
             offset = max(0, min(offset, max(0, len(lines) - available)))
             footer = (f"{action.capitalize()} to slot: {slot_input} · Enter confirm · Esc cancel"
@@ -455,9 +462,10 @@ def main(select_session=False):
                 output.write("\033[H\033[J" + content)
                 output.flush()
                 previous = (columns, rows, content)
-            key = read_key()
-            if key:
-                notice = ""
+            key = read_key(max(0, refresh_at - time.monotonic()))
+            if not key:
+                continue
+            notice = ""
             target = None
             if slot_input is not None and key not in ("q", "\x04"):
                 if key == "\033":
@@ -493,6 +501,7 @@ def main(select_session=False):
             elif not select_session and selected and key == "A":
                 agent = by_slot[selected]
                 toggle_dim(agent.pane, agent.dimmed, agent.stale)
+                refresh_at = 0
             elif key in ("\r", "\n"):
                 target = selected
             elif len(key) == 1 and key in "123456789":

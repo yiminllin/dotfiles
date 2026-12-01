@@ -152,12 +152,23 @@ class GridTests(unittest.TestCase):
         snapshots = [
             [agent(1), agent(2), agent(3)],
             [agent(1, pane="%2"), agent(2, pane="%3")],
-            [agent(1, pane="%2"), agent(2, pane="%3")],
+            [agent(1, pane="%2"), agent(2, pane="%3", dimmed=True)],
         ]
+        keys = iter(["j", "k", "", "A", "q"])
+        now = 0
+
+        def read_key(timeout):
+            nonlocal now
+            key = next(keys)
+            if not key:
+                now += timeout
+            return key
+
         with patch.dict(os.environ, TMUX_PANE="%3"), \
                 patch.object(board, "context", return_value=("client", "@0")), \
                 patch.object(board, "collect_agents", side_effect=snapshots), \
-                patch.object(board, "read_key", side_effect=["", "A", "q"]), \
+                patch.object(board.time, "monotonic", side_effect=lambda: now), \
+                patch.object(board, "read_key", side_effect=read_key), \
                 patch.object(board, "render_grid", return_value=([], 1)) as render, \
                 patch.object(board, "tmux") as tmux, \
                 patch.object(board.os, "get_terminal_size", return_value=(126, 35)), \
