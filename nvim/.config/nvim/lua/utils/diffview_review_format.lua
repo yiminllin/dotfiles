@@ -52,8 +52,14 @@ function M.code_winbar(win)
 	local bar = code_bar(win)
 	if not bar then return "" end
 	if tonumber(vim.g.actual_curwin) ~= win then return bar.text end
-	-- Preserve escaped percent signs while replacing the decorative spans with one focus color.
-	local text = bar.text:gsub("%%%%", "\1"):gsub("%%#[^#]+#", ""):gsub("%%%*", ""):gsub("\1", "%%%%")
+	-- Keep completed progress cells colored in the focused header.
+	local text = bar.text
+		:gsub("%%%%", "\1")
+		:gsub("%%#DiagnosticOk#(.-)%%%*", "\2%1\3")
+		:gsub("%%#[^#]+#", "")
+		:gsub("%%%*", "")
+		:gsub("\1", "%%%%")
+		:gsub("\2(.-)\3", "%%#DiagnosticOk#%1%%#DiffviewReviewFocusedWinbar#")
 	return "%#DiffviewReviewFocusedWinbar# ◆ " .. text .. "%="
 end
 

@@ -93,16 +93,57 @@ local function split_anchor(server, tab)
     local view = require("diffview.lib").tabpage_to_view(tab)
     local layout = view and view.cur_layout
     local before = layout and layout.a and layout.a.id
-    if before and vim.api.nvim_win_is_valid(before) then return before end
+    if before and vim.api.nvim_win_is_valid(before) then
+      if vim.api.nvim_win_get_config(before).hide then
+        return layout.b.id, "left"
+      end
+      return before, "right"
+    end
   end
   local before = server.scroll_before
   if before and vim.api.nvim_win_is_valid(before) and vim.api.nvim_win_get_tabpage(before) == tab then
-    return before
+    if vim.api.nvim_win_get_config(before).hide then
+      local after = vim.w[before].review_after_win
+      if after and vim.api.nvim_win_is_valid(after) then
+        return after, "left"
+      end
+    end
+    return before, "right"
   end
-  return vim.api.nvim_tabpage_get_win(tab)
+  return vim.api.nvim_tabpage_get_win(tab), "right"
+end
+
+function M.after_only(left, right, enabled)
+  local hidden = vim.api.nvim_win_get_config(left).hide == true
+  if enabled and vim.api.nvim_get_current_win() == left then
+    vim.api.nvim_set_current_win(right)
+  end
+  if hidden == enabled then
+    return
+  end
+  if enabled then
+    vim.w[left].review_after_win = right
+    vim.api.nvim_win_set_config(left, {
+      relative = "editor",
+      row = 0,
+      col = 0,
+      width = vim.api.nvim_win_get_width(left),
+      height = math.max(2, vim.api.nvim_win_get_height(left)),
+      hide = true,
+      focusable = false,
+    })
+  else
+    local anchor = vim.iter(vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(right))):find(function(win)
+      return vim.w[win].review_dock and vim.api.nvim_win_get_config(win).relative == ""
+    end) or right
+    vim.api.nvim_win_set_config(left, { split = "left", win = anchor })
+  end
 end
 
 function M.balance_horizontal(left, right)
+  if vim.api.nvim_win_get_config(left).hide then
+    return
+  end
   local delta = math.floor((vim.api.nvim_win_get_width(left) + vim.api.nvim_win_get_width(right)) / 2)
     - vim.api.nvim_win_get_width(left)
   if delta == 0 then return end
@@ -132,8 +173,8 @@ local function resize_dock(server)
     return
   end
   if vim.api.nvim_win_get_config(win).relative ~= "" then
-    local anchor = split_anchor(server, vim.api.nvim_win_get_tabpage(win))
-    vim.api.nvim_win_set_config(win, { split = "right", win = anchor, width = dock_width() })
+    local anchor, side = split_anchor(server, vim.api.nvim_win_get_tabpage(win))
+    vim.api.nvim_win_set_config(win, { split = side, win = anchor, width = dock_width() })
   end
   local width = dock_width()
   if vim.api.nvim_win_get_width(win) ~= width then vim.api.nvim_win_set_width(win, width) end
@@ -150,9 +191,8 @@ local function move_dock(owner, target, scroll_before)
   if scroll_before then server.scroll_before = scroll_before end
   local win = server.win
   if not win or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_tabpage(win) == target then return false end
-  vim.api.nvim_win_set_config(win, {
-    split = "right", win = split_anchor(server, target), width = dock_width(),
-  })
+  local anchor, side = split_anchor(server, target)
+  vim.api.nvim_win_set_config(win, { split = side, win = anchor, width = dock_width() })
   resize_dock(server)
   return true
 end
@@ -180,8 +220,9 @@ local function dock(server, tab, route)
   end
   local buf = vim.api.nvim_create_buf(false, true)
   local width = dock_width()
+  local anchor, side = split_anchor(server, tab)
   local win = vim.api.nvim_open_win(buf, not route.stay_in_code, {
-    split = "right", win = split_anchor(server, tab), width = width,
+    split = side, win = anchor, width = width,
   })
   server.win = win
   vim.w[win].review_dock = true
@@ -271,11 +312,11 @@ function M.open(tab, handler, dispose, route, balance)
       request.op = "snapshot"
     end
     local data, reason = handler(request)
-    if data and server.wide and (request.op == "jump" or request.op == "continuous") then
+    if data and server.wide and (request.op == "jump" or request.op == "continuous" or request.op == "thread_actions" or request.op == "step_section") then
       server.wide = false
       resize_dock(server)
     end
-    if data then
+    if type(data) == "table" then
       data.dock_wide, data.dock_route = server.wide == true, server.route
       data.dock_focused = vim.api.nvim_get_current_win() == server.win
     end
@@ -326,7 +367,9 @@ function M.session(ctx, actions)
   local key = ctx.base_oid .. ".." .. ctx.head_oid
   local tab = ctx.view.tabpage
   local commits, patch, range_patch, workspace, selection
+  local range_views = {}
   local targets, conversations, scroll_folds = {}, {}, {}
+  local pending_preview
   local handle
   local function review_action(op)
     local ok, err = handle({ op = op })
@@ -540,17 +583,18 @@ function M.session(ctx, actions)
     for _, chunk in ipairs(semantic and semantic.plan and semantic.plan.chunks or {}) do
       local hunks = semantic.visible(chunk)
       local read, total = chunks.read_count(chunk.hunks, state)
-      local detail = { "## " .. chunk.title, "", chunk.summary, "", ("%d of %d viewed"):format(read, total) }
+      local detail = { "## " .. chunk.title, "", chunk.summary }
       if chunk.relationship ~= "" then
         vim.list_extend(detail, { "", chunk.relationship })
       end
+      markdown_group(detail, "Section flow", chunk.diagram, true)
+      markdown_group(detail, "Review checks", chunk.checks)
+      vim.list_extend(detail, { "", ("%d of %d viewed"):format(read, total) })
       if #hunks == 0 then
         vim.list_extend(detail, { "", "Outside current ownership scope. `Enter` opens this section in Scrollview." })
       elseif #hunks ~= total then
         vim.list_extend(detail, { "", "Switch to All scope (`f`) to mark the entire section." })
       end
-      markdown_group(detail, "Review checks", chunk.checks)
-      markdown_group(detail, "Section flow", chunk.diagram, true)
       local section_id = "section:"
         .. chunk.id
         .. ":"
@@ -835,6 +879,17 @@ function M.session(ctx, actions)
     return commits ~= nil, err
   end
 
+  local function save_range_view()
+    if not workspace or workspace.patch ~= range_patch or not vim.api.nvim_tabpage_is_valid(workspace.tab) then
+      return
+    end
+    local views = { side = workspace.side }
+    for side, win in pairs(workspace.wins) do
+      views[side] = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+    end
+    range_views[workspace.range_section or "overview"] = views
+  end
+
   local function open_range(section)
     if not range_patch then
       local err
@@ -843,9 +898,23 @@ function M.session(ctx, actions)
     end
     local row = not section and 1 or range_patch.hunk_landing[section.hunks[1].id]
     if not row then return nil, "This section is not in the pinned patch" end
-    workspace = first.open(ctx.view, workspace, range_patch, row, nil, note, load_patch_marks)
+    save_range_view()
+    local key = section and section.id or "overview"
+    local saved = range_views[key]
+    workspace = first.open(ctx.view, workspace, range_patch, row, saved and saved.side, note, load_patch_marks)
+    workspace.range_section = key
+    if saved then
+      for side, win in pairs(workspace.wins) do
+        if saved[side] then
+          vim.api.nvim_win_call(win, function()
+            vim.fn.winrestview(saved[side])
+          end)
+        end
+      end
+    end
     workspace.review_action = review_action
     workspace.before_close = function()
+      save_range_view()
       if vim.api.nvim_tabpage_is_valid(tab) then
         move_dock(tab, tab)
         vim.schedule(function()
@@ -855,22 +924,28 @@ function M.session(ctx, actions)
       end
     end
     move_dock(tab, workspace.tab, workspace.wins.LEFT)
+    first.balance(workspace)
     return true
   end
 
-  local function open_section(semantic, section, state)
+  local function open_section(semantic, section, state, on_open)
     if #semantic.visible(section) == 0 then
-      return open_range(section)
+      local ok, err = open_range(section)
+      if ok and on_open then
+        on_open()
+      end
+      return ok, err
     end
     if vim.api.nvim_get_current_tabpage() ~= tab then
+      save_range_view()
       vim.api.nvim_set_current_tabpage(tab)
       move_dock(tab, tab)
     end
-    return actions.jump({ chunk_id = section.id }, state)
+    return actions.jump({ chunk_id = section.id }, state, nil, on_open)
   end
 
-  local function step_section(direction)
-    local count = vim.v.count1
+  local function step_section(direction, count)
+    count = count or vim.v.count1
     local state = actions.load()
     local semantic = ctx.view.review_chunks
     local plan = semantic and semantic.plan
@@ -879,7 +954,7 @@ function M.session(ctx, actions)
       return
     end
     local in_scroll = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
-    local current = not in_scroll and semantic.active
+    local current = in_scroll and workspace.range_section or semantic.active
     local sections, index = {}, 0
     for _, section in ipairs(plan.chunks) do
       if #semantic.visible(section) > 0 then
@@ -892,11 +967,18 @@ function M.session(ctx, actions)
       return
     end
     local target = (index + direction * count) % (#sections + 1)
+    local function focus_guide()
+      local data = snapshot(actions.load())
+      M.reopen(tab, { mode = "guide", id = target == 0 and "overview" or data.section_cursor })
+    end
     local ok, err
     if target == 0 then
       ok, err = open_range()
+      if ok then
+        focus_guide()
+      end
     else
-      ok, err = open_section(semantic, sections[target], state)
+      ok, err = open_section(semantic, sections[target], state, focus_guide)
     end
     if not ok then vim.notify(err or "Could not open this section", vim.log.levels.WARN) end
   end
@@ -911,17 +993,47 @@ function M.session(ctx, actions)
       return nil, "This pinned Diffview review is no longer open"
     end
     ctx.view.review_step_section = step_section
+    if request.op == "preview" then
+      local ticket, caller = {}, vim.api.nvim_get_current_win()
+      pending_preview = ticket
+      -- A more recent selection must also cancel jumps whose buffers are still loading.
+      ctx.view._review_source_jump = (ctx.view._review_source_jump or 0) + 1
+      vim.defer_fn(function()
+        if pending_preview ~= ticket or vim.api.nvim_get_current_win() ~= caller then return end
+        local target = targets[request.id]
+        if not target then return end
+        local current_tab = vim.api.nvim_get_current_tabpage()
+        if target.file_row and workspace and current_tab == workspace.tab then
+          first.focus(workspace, workspace.side or "RIGHT", target.file_row, true)
+        elseif target.chunk_id and current_tab == tab then
+          local state = actions.load()
+          actions.jump(target, state, true)
+        end
+      end, 40)
+      return true
+    elseif request.op ~= "snapshot" then
+      pending_preview = nil
+    end
     if request.op == "first_pass" then
       local ok, err = load_commits()
       if not ok then
         return nil, err
       end
     end
-    if request.op == "balance_scroll" then
-      if workspace then first.balance(workspace) end
+    if request.op == "balance_scroll" or request.op == "after_only" then
+      if workspace then
+        if request.op == "after_only" then
+          ctx.view.review_after_only = not ctx.view.review_after_only
+        end
+        first.balance(workspace)
+      end
       return true
     end
     local state, guide = actions.load()
+    if request.op == "step_section" then
+      step_section(request.id == "previous" and -1 or 1, 1)
+      return snapshot(actions.load())
+    end
     if request.op == "viewed" then
       local side = workspace.side or "RIGHT"
       local row = vim.api.nvim_win_get_cursor(workspace.wins[side])[1]
@@ -1086,6 +1198,7 @@ function M.session(ctx, actions)
   end
 
   return handle, function()
+    pending_preview = nil
     if ctx.view.review_step_section == step_section then
       ctx.view.review_step_section = nil
     end

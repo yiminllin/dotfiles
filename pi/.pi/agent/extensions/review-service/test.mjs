@@ -28,6 +28,7 @@ const service = new ReviewService({
     const child = new EventEmitter();
     child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
     child.commands = [];
+    child.session = args[args.indexOf("--session") + 1];
     child.stdin.on("data", (value) => child.commands.push(JSON.parse(String(value))));
     child.kill = () => {};
     child.event = (event) => child.stdout.write(JSON.stringify(event) + "\n");
@@ -40,8 +41,8 @@ const service = new ReviewService({
     return child;
   },
 });
-const request = (comment, id) => {
-  const value = { comment_id: comment, request_id: id, prompt: `Question ${id}` };
+const request = (comment, id, batch_id) => {
+  const value = { comment_id: comment, request_id: id, prompt: `Question ${id}`, batch_id };
   atomicJson(join(directory, "agent-requests", `${id}.json`), value);
   return value;
 };
@@ -123,6 +124,18 @@ try {
   assert.equal(children.length, count, "cancelling queued work must not launch a model");
   assert.equal(artifact(cancelled).status, "cancelled");
   assert.equal(JSON.parse(readFileSync(join(directory, "review-service.json"))).cwd, directory);
+  const batchA = request("batch-note-a", "request-8a", "batch-1");
+  const batchB = request("batch-note-b", "request-8b", "batch-1");
+  service.tick();
+  assert.equal(children.length, count + 1, "one batch runs one note at a time");
+  const batchWorker = children.at(-1);
+  batchWorker.done("First batch answer");
+  service.tick();
+  assert.equal(children.length, count + 2);
+  assert.equal(children.at(-1).session, batchWorker.session, "the batch shares one Pi session");
+  children.at(-1).done("Second batch answer");
+  assert.equal(artifact(batchA).body, "First batch answer");
+  assert.equal(artifact(batchB).body, "Second batch answer");
   const closing = [request("g", "request-8"), request("h", "request-9"), request("i", "request-10")];
   service.tick();
   service.close();
@@ -271,11 +284,16 @@ for (const handler of extension.handlers.get("tool_call")) assert.equal(await ha
 const mainDirectory = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "review-main-"));
 const mainCalls = [];
 loaded.runtime.sendUserMessage = (content, options) => mainCalls.push({ content, options });
-const mainContext = { mode: "tui", cwd: mainDirectory, isIdle: () => false, ui: { setStatus() {}, notify() {} } };
+const mainSession = join(mainDirectory, "main.jsonl");
+const mainContext = {
+  mode: "tui", cwd: mainDirectory, isIdle: () => false,
+  sessionManager: { getSessionFile: () => mainSession }, ui: { setStatus() {}, notify() {} },
+};
 try {
   const requests = join(mainDirectory, "guide-requests");
   // Start the service before publishing, just as Neovim connects to the review.
   await extension.commands.get("review-service").handler(mainDirectory, mainContext);
+  assert.equal(readJson(join(mainDirectory, "review-service.json")).session, mainSession);
   atomicJson(join(requests, "guide-main.json"), { request_id: "guide-main", root: mainDirectory, action: "generate", base_oid: base, head_oid: head });
   await new Promise((resolve) => setTimeout(resolve, 600));
   assert.equal(mainCalls.length, 1);

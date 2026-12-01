@@ -78,6 +78,7 @@ export default function (pi: ExtensionAPI) {
       directory,
       cwd: ctx.cwd,
       ready: () => contextReady,
+      sessionFile: () => ctx.sessionManager.getSessionFile(),
       sendGuide: (prompt: string) => pi.sendUserMessage(prompt, { deliverAs: "followUp", expandPromptTemplates: true }),
       forkSession: (sessionDirectory: string) => {
         const source = ctx.sessionManager.getSessionFile();

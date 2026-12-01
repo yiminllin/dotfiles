@@ -298,7 +298,7 @@ assert(empty_reply.error == "Reply is empty")
 local select = vim.ui.select
 local picked = false
 vim.ui.select = function(items, opts, done)
-  picked = opts.prompt == "Review thread" and items[1].label == "Resolve locally"
+  picked = opts.prompt == "Review thread" and items[1].label == "Edit private note"
   done(nil)
 end
 result(server, "thread_actions", whole.id)
@@ -361,6 +361,12 @@ assert_focused_header(before, true)
 assert_focused_header(after, false)
 assert(vim.wo[before].winhighlight:find("WinSeparator:DiagnosticHint", 1, true))
 api.nvim_set_current_win(after)
+local after_only_key = (vim.g.mapleader or "\\") .. "gdo"
+press(after_only_key)
+assert(api.nvim_win_get_config(before).hide and api.nvim_get_current_win() == after)
+press(after_only_key)
+assert(not api.nvim_win_get_config(before).hide)
+assert_balanced()
 local function assert_native_section(id, text)
   assert(vim.wait(3000, function()
     local view = lib.get_current_view()
@@ -374,16 +380,22 @@ press("<Tab>")
 assert_banner("new.lua")
 press("]r")
 assert_native_section("behavior", "return 'two'")
+assert(route.mode == "guide" and route.id:match("^section:behavior:") and not route.stay_in_code)
+local native_before = lib.get_current_view().cur_layout.a.id
+press(after_only_key)
+assert(api.nvim_win_get_config(native_before).hide)
+press(after_only_key)
+assert(not api.nvim_win_get_config(native_before).hide)
 press("]r")
 assert_native_section("rename", "return 'rename'")
 press("]r")
-assert_banner("a.lua")
+assert_banner("new.lua")
 press("[r")
 assert_native_section("rename", "return 'rename'")
 press("[r")
 assert_native_section("behavior", "return 'two'")
 press("[r")
-assert_banner("a.lua")
+assert_banner("new.lua")
 local overview_tab, overview_win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
 assert(result(server, "continuous"))
 assert(api.nvim_get_current_tabpage() == overview_tab and api.nvim_get_current_win() == overview_win,
@@ -564,9 +576,35 @@ assert(vim.wait(2000, function() return api.nvim_get_current_line():find("return
 press("]c")
 assert(vim.wait(2000, function() return api.nvim_get_current_line():find("return 'rename'", 1, true) end))
 press("[c")
-assert(result(grouped, "snapshot").guide_cursor == rows[4].id, "Viewed hunks are skipped within the section")
+assert(
+  vim.wait(2000, function()
+    return result(grouped, "snapshot").guide_cursor == rows[3].id
+  end, 20),
+  "Viewed hunks remain in the route"
+)
+assert(result(grouped, "snapshot").guide[3].viewed, "Navigation preserves viewed status")
 local cleared = result(grouped, "set_viewed", rows[3].id, false).guide
 assert(not cleared[3].viewed and not cleared[4].viewed)
+local preview_view = lib.get_current_view()
+local guide_focus = api.nvim_open_win(api.nvim_create_buf(false, true), true, {
+  relative = "editor", row = 1, col = 1, width = 15, height = 2,
+})
+local function preview(id)
+  assert(result(grouped, "preview", id) == true)
+end
+preview(rows[4].id)
+assert(vim.wait(2000, function() return preview_view.cur_entry.path == "new.lua" end, 20))
+assert(api.nvim_get_current_win() == guide_focus, "Preview must not focus pinned code")
+preview(rows[3].id)
+preview("overview")
+vim.wait(100, function() return preview_view.cur_entry.path == "a.lua" end, 10)
+assert(preview_view.cur_entry.path == "new.lua", "Overview cancels a pending code preview")
+preview(rows[3].id)
+assert(vim.wait(2000, function()
+  return result(grouped, "snapshot").guide_cursor == rows[3].id
+end, 20), "Preview follows the Guide to the exact hunk")
+assert(api.nvim_get_current_win() == guide_focus)
+api.nvim_win_close(guide_focus, true)
 grouped.dispose()
 grouped.close()
 local _, related = open(base, two, "Grouped change", "related")
@@ -703,7 +741,7 @@ assert(vim.wait(3000, function()
   return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "return 2"
 end, 20), "Switching back to All restores the native diff")
 local overlap = vim.deepcopy(saved_file_note)
-overlap.local_id, overlap.body, overlap.review_status = "overlap-pending", "Pending overlap", "Pending"
+overlap.local_id, overlap.body, overlap.review_status = "overlap-unread", "Unread overlap", "Unread"
 local overlap_state = vim.json.decode(table.concat(vim.fn.readfile(tree_state), "\n"))
 overlap_state.comments[1].review_status = "Done"
 table.insert(overlap_state.comments, overlap)
@@ -712,15 +750,25 @@ review.refresh_visible()
 local native_win = lib.get_current_view().cur_layout:get_main_win().id
 api.nvim_set_current_win(native_win)
 api.nvim_win_set_cursor(native_win, { 1, 0 })
+local pick_overlap = false
+vim.ui.select = function(items, opts, done)
+  assert(opts.prompt == "Review threads at cursor" and #items == 2)
+  assert(items[1].local_id == overlap.local_id, "Unread matches come first")
+  pick_overlap = true
+  done(nil)
+end
 press("C")
-assert(route.id == "thread:overlap-pending", "Native C skips a Done conversation at the same location")
+assert(pick_overlap and api.nvim_get_current_win() == native_win, "Cancel keeps native focus")
 assert(result(tree, "continuous"))
 assert(result(tree, "jump", file_note.id))
+vim.ui.select = function(items, opts, done)
+  assert(opts.prompt == "Review threads at cursor" and #items == 2)
+  assert(items[1].local_id == overlap.local_id, "Cancel did not acknowledge the unread match")
+  done(items[2])
+end
 press("C")
-assert(route.id == "thread:overlap-pending", "Scrollview C skips a Done conversation at the same location")
-assert(result(tree, "cycle_thread", route.id))
-press("C")
-assert(route.id == file_note.id, "C can still open Done conversations when all matches are Done")
+assert(route.id == file_note.id, "Scrollview C can select the Done match")
+vim.ui.select = select
 press("q")
 tree.dispose()
 tree.close()
@@ -730,4 +778,28 @@ server.close()
 other.dispose()
 other.close()
 assert(api.nvim_tabpage_is_valid(tab) and api.nvim_tabpage_is_valid(other_tab))
+
+local before_deletion = git("rev-parse", "HEAD")
+local content = vim.fn.readfile(root .. "/a.lua")
+vim.fn.writefile(vim.list_slice(content, 1, #content - 1), root .. "/a.lua")
+local deletion = commit("Remove one line")
+local _, removal = open(before_deletion, deletion, "Deletion-only")
+local deletion_hunk = result(removal, "snapshot").guide[3].id
+assert(result(removal, "jump", deletion_hunk))
+assert(vim.wait(2000, function()
+  local view = lib.get_current_view()
+  return view.cur_layout.a.id == api.nvim_get_current_win()
+end, 20), "The normal deletion hunk opens on Before")
+press(after_only_key)
+press("]c")
+local deletion_view = lib.get_current_view()
+assert(vim.wait(2000, function() return deletion_view.cur_layout.b.id == api.nvim_get_current_win() end, 20))
+local marks = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("DiffviewReviewAfterLabels"), 0, -1, { details = true })
+assert(vim.iter(marks):any(function(mark)
+  return mark[4].virt_text and mark[4].virt_text[1][1]:find("Removed lines", 1, true)
+end), "A deletion-only hunk is visible as a marker on After")
+press((vim.g.mapleader or "\\") .. "gdv")
+assert(result(removal, "snapshot").guide[3].viewed, "The deletion marker is a navigable hunk")
+removal.dispose()
+removal.close()
 print("diffview_review_tui: socket isolation, native guide actions, commit patch and comment round trip passed")

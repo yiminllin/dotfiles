@@ -8,6 +8,7 @@ local ownership_scope = require("utils.diffview_review_scope")
 local chunk_workspace = require("utils.diffview_review_chunk_workspace")
 
 local NS = vim.api.nvim_create_namespace("diffview_review")
+local AFTER_LABELS = vim.api.nvim_create_namespace("DiffviewReviewAfterLabels")
 local SIGN_GROUP = "diffview_review"
 local active_guide_context = nil
 local auto_imported_github_contexts = {}
@@ -1183,7 +1184,6 @@ local function find_comment(state, file, line, opts)
 		if
 			comment.file == file
 			and not is_hidden_comment(comment)
-			and (not opts or not opts.skip_done or review_format.thread_state(comment) ~= "Done")
 			and (matches_file_level or (start_line and start_line <= line and line <= end_line))
 			and (not opts or not opts.side or review_format.is_file_level_comment(comment)
 				or (comment.side or "RIGHT") == opts.side)
@@ -1775,11 +1775,14 @@ function M.refresh_visible()
 		local prefix = ""
 		if catalog then
 			local cells = width >= 62 and 5 or (width >= 39 and 3 or 0)
-			local hunks = cells > 0 and chunks.progress_bar(done, total, cells, nil, hunk_pos) or ("%d/%d"):format(done, total)
-			prefix = "Hunks " .. hunks .. " · "
+			local number = section_pos and section_pos > 0 and (" s%d"):format(section_pos) or ""
+			local hunks = cells > 0 and chunks.progress_bar(done, total, cells, nil, hunk_pos, true)
+				or ("%d/%d"):format(done, total)
+			prefix = "Hunks" .. number .. " " .. hunks .. " · "
 			if plan then
-				local bar = cells > 0 and chunks.progress_bar(complete, sections, cells, nil, section_pos) or ("%d/%d"):format(complete, sections)
-				prefix = (width < 52 and "Sec " or "Sections ") .. bar .. " · " .. prefix
+				local bar = cells > 0 and chunks.progress_bar(complete, sections, cells, nil, section_pos, true)
+					or ("%d/%d"):format(complete, sections)
+				prefix = (width < 52 and "Sec" or "Sections") .. number .. " " .. bar .. " · " .. prefix
 			end
 		end
 		if workspace and workspace.active then
@@ -1965,7 +1968,7 @@ function M.start_agent_reply_polling(ctx)
 	M.agent_reply_poll_timer = vim.fn.timer_start(1000, M.process_agent_reply_artifacts, { ["repeat"] = -1 })
 end
 
-function M.dispatch_agent_reply(ctx, state, comment, request_body)
+function M.dispatch_agent_reply(ctx, state, comment, request_body, batch_id)
 	local review_agent = require("utils.diffview_review_agent")
 	comment.local_id = comment.local_id or review_agent.new_id("local")
 	comment.agent_requests = comment.agent_requests or {}
@@ -2017,6 +2020,7 @@ function M.dispatch_agent_reply(ctx, state, comment, request_body)
 		root = ctx.root,
 		comment_id = comment.local_id,
 		request_id = comment.agent_request_id,
+		batch_id = batch_id,
 		prompt = prompt,
 		base_oid = assistant.base_oid,
 		head_oid = assistant.head_oid,
@@ -2274,7 +2278,16 @@ local function change_thread(ctx, original, action, status)
 	end
 end
 
-local function thread_at_cursor(ctx, state, prefer_open)
+local function threads_at_cursor(ctx, state)
+	local location = { side = side_from_current_buffer(ctx.view), file_level_line = 1 }
+	local line = vim.api.nvim_win_get_cursor(0)[1]
+	local file = file_for_buffer(vim.api.nvim_get_current_buf(), ctx, ctx.view) or ctx.file
+	return vim.tbl_filter(function(comment)
+		return find_comment({ comments = { comment } }, file, line, location) ~= nil
+	end, state.comments)
+end
+
+local function thread_at_cursor(ctx, state)
 	local preferred = {}
 	for _, comment in ipairs(state.comments) do
 		if comment.source ~= "guide" or comment.agent_request_id or #(comment.replies or {}) > 0 then
@@ -2289,16 +2302,6 @@ local function thread_at_cursor(ctx, state, prefer_open)
 	if not active or not find_comment({ comments = { active } }, file, line, location) then
 		active = nil
 		ctx.view.review_selected_thread = nil
-	end
-	if active and (not prefer_open or review_format.thread_state(active) ~= "Done") then
-		return active
-	end
-	if prefer_open then
-		location.skip_done = true
-		local open = find_comment({ comments = preferred }, file, line, location)
-			or find_comment(state, file, line, location)
-		if open then return open end
-		location.skip_done = nil
 	end
 	local marker = (vim.b.diffview_review_previews or {})[tostring(line)]
 	return active or find_comment({ comments = preferred }, file, line, location)
@@ -2457,8 +2460,6 @@ function M.chunk_step(direction, kind)
 	local target = chunk_workspace.next(ctx, direction, kind, state.read_hunks)
 	if target then
 		open_review_hunk(ctx, target, state)
-	elseif kind == "unviewed" then
-		notify("No unviewed hunks in this section")
 	end
 	return true
 end
@@ -2932,6 +2933,30 @@ local function balance_diff_panes()
 	local layout = view and view.cur_layout
 	local left, right = layout and layout.a and layout.a.id, layout and layout.b and layout.b.id
 	if not valid_tab_winid(left) or not valid_tab_winid(right) then return end
+	local tui = require("utils.diffview_review_tui")
+	local enabled = view.review_after_only == true
+	tui.after_only(left, right, enabled)
+	local buf = vim.api.nvim_win_get_buf(right)
+	local catalog = view.review_chunks and view.review_chunks.catalog
+	vim.api.nvim_buf_clear_namespace(buf, AFTER_LABELS, 0, -1)
+	local entry = view.cur_entry
+	if enabled and catalog and entry then
+		local chunks = require("utils.diffview_review_chunks")
+		local last = vim.api.nvim_buf_line_count(buf)
+		for _, hunk in ipairs(catalog.hunks) do
+			local starts = catalog.change_starts[hunk.id]
+			local deleted = starts and starts.LEFT and not starts.RIGHT or hunk.status:sub(1, 1) == "D"
+			if hunk.path == entry.path and deleted then
+				local row = chunks.deletion_line(hunk, catalog, last)
+				vim.api.nvim_buf_set_extmark(buf, AFTER_LABELS, row - 1, 0, {
+					virt_text = { { "− Removed lines · show Before to inspect", "DiffviewReviewStatusMuted" } },
+				})
+			end
+		end
+	end
+	if enabled then
+		return
+	end
 	local a, b = vim.api.nvim_win_get_position(left), vim.api.nvim_win_get_position(right)
 	local horizontal = a[1] == b[1]
 	local axis = horizontal and 2 or 1
@@ -2995,6 +3020,15 @@ function M.diffview_keymaps()
 	local view = vim.deepcopy(shared)
 	vim.list_extend(view, {
 		{ "n", "<tab>", false },
+		{ "n", "<leader>gdo", function()
+				local view = current_view()
+				if not view then
+					return
+				end
+				view.review_after_only = not view.review_after_only
+				balance_diff_panes()
+				M.refresh_visible()
+		end, { desc = "Toggle After-only review" } },
 		{ "n", "<s-tab>", false },
 		{ "n", "<leader>gdV", function()
 			local ctx = current_file_context()
@@ -3012,30 +3046,31 @@ function M.diffview_keymaps()
 			"n",
 			"]c",
 			function()
-				if not M.chunk_step(1, "unviewed") then
+				if not M.chunk_step(1, "hunk") then
 					vim.cmd("normal! ]c")
 				end
 			end,
-			{ desc = "Next unviewed section hunk / diff change" },
+			{ desc = "Next section hunk / diff change" },
 		},
 		{
 			"n",
 			"[c",
 			function()
-				if not M.chunk_step(-1, "unviewed") then
+				if not M.chunk_step(-1, "hunk") then
 					vim.cmd("normal! [c")
 				end
 			end,
-			{ desc = "Previous unviewed section hunk / diff change" },
+			{ desc = "Previous section hunk / diff change" },
 		},
 		{ "n", "C", function()
 			local ctx = current_file_context()
-			local comment = ctx.file and thread_at_cursor(ctx, load_state_with_guide(ctx), true)
-			if comment then
+				local comments = ctx.file and threads_at_cursor(ctx, load_state_with_guide(ctx)) or {}
+				if #comments == 0 then
+					return review_format.change_to_line_end()
+				end
+			review_threads.pick(comments, function(comment)
 				M.open_review_tui("read_thread", review_threads.identity(comment))
-			else
-				review_format.change_to_line_end()
-			end
+			end)
 		end, { desc = "Read review comment or change to end of line" } },
 		{ "n", "<leader>gda", M.add_comment, { desc = "Add review comment" } },
 		{ "x", "<leader>gda", M.add_comment_visual, { desc = "Add range review comment" } },
@@ -3125,9 +3160,9 @@ function M.open_review_tui(mode, thread_id, stay_in_code)
 		end,
 		label = pinned and (pinned.pr_number and ("PR #" .. pinned.pr_number) or pinned.review_label)
 			or vim.fn.fnamemodify(ctx.root, ":t"),
-		jump = function(target, state, keep_focus)
+		jump = function(target, state, keep_focus, on_open)
 			if target.chunk_id then
-				return chunk_workspace.activate(ctx, target.chunk_id, target.hunk_id, state, nil, keep_focus)
+				return chunk_workspace.activate(ctx, target.chunk_id, target.hunk_id, state, nil, keep_focus, on_open)
 			end
 			return jump_review_source(ctx, target, state, keep_focus)
 		end,
@@ -3164,9 +3199,65 @@ function M.open_review_tui(mode, thread_id, stay_in_code)
 			local function add(label, run)
 				table.insert(choices, { label = label, run = run })
 			end
+			if is_local_manual_comment(comment) then
+				add("Edit private note", function()
+					require("utils.diffview_review_editor").open(
+						"Edit private note · " .. vim.fs.basename(comment.file),
+						comment.body,
+						function(input)
+							if not input or vim.trim(input) == "" then
+								return
+							end
+							local latest = load_state_with_guide(ctx)
+							local current = find_comment_by_identity(latest, comment)
+							if not current then
+								return
+							end
+							current.local_id = current.local_id or require("utils.diffview_review_agent").new_id("local")
+							current.body = vim.trim(input)
+							current.updated_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
+							if save_state(ctx, latest) then
+								M.refresh_visible()
+							end
+						end
+					)
+				end)
+			end
 			local status = comment.agent_status
-			if status == "blocked" and comment.agent_input then
-				add("Answer Pi's question", function() review_threads.respond(ctx.state_path, comment) end)
+			local state = load_state_with_guide(ctx)
+			local waiting = vim.tbl_filter(function(item)
+				return item.agent_status == "blocked" and item.agent_input and not is_hidden_comment(item)
+			end, state.comments)
+			if #waiting > 0 then
+				add(("Show waiting prompt (%d)"):format(#waiting), function()
+					review_threads.pick(waiting, function(item)
+						review_threads.respond(ctx.state_path, item)
+					end, "Waiting Pi prompts")
+				end)
+			end
+			local function unreplied(current)
+				return vim.tbl_filter(function(item)
+					return is_local_manual_comment(item)
+						and not item.commit
+						and not is_hidden_comment(item)
+						and review_format.thread_state(item) ~= "Done"
+						and not item.agent_request_id
+						and #(item.replies or {}) == 0
+				end, current.comments)
+			end
+			local count = #unreplied(state)
+			if pinned and pinned.assistant_name and count > 0 then
+				add(("Reply to all (%d unreplied notes)"):format(count), function()
+					local latest = load_state_with_guide(ctx)
+					local notes = unreplied(latest)
+					if #notes ~= count then
+						return notify("The note count changed; reopen Review thread")
+					end
+					local batch = agent.new_id("batch")
+					for _, item in ipairs(notes) do
+						M.dispatch_agent_reply(ctx, latest, item, nil, batch)
+					end
+				end)
 			end
 			if comment.agent_request_id then
 				if status == "pending" or status == "running" or status == "blocked" then
@@ -3274,6 +3365,9 @@ function M.setup()
 				if pending.startup then M.apply_highlights() end
 				if current_view() ~= view then return end
 				M.refresh_visible()
+				if view.review_after_only then
+					balance_diff_panes()
+				end
 				if pending.startup then
 					balance_diff_panes()
 					M.jump_to_initial_guide_file()

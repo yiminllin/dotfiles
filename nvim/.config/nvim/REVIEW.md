@@ -4,11 +4,12 @@ From the dotfiles root, run `cargo install --locked --path review-tui`. Then run
 
 ## Guide and Threads
 
-`Tab` switches Guide and Threads. Move with `j`/`k`, `gg`/`G`, or `Ctrl-d`/`Ctrl-u`. Press `?` for shortcuts. `Z` toggles full screen. Use `Ctrl-j`/`Ctrl-k` for stacked details/list in the dock, or `Ctrl-h`/`Ctrl-l` side by side in full screen. `Ctrl-h` from the wide list or balanced dock returns to code. `z` expands details; use `←`/`→` to pan and `Esc` to return. A blue `◆` marks the focused pane.
+`Tab` switches Guide and Threads. Move with `j`/`k`, `gg`/`G`, or `Ctrl-d`/`Ctrl-u`. Press `?` for shortcuts. `Z` toggles full screen. Use `Ctrl-j`/`Ctrl-k` for stacked details/list, or `Ctrl-h`/`Ctrl-l` side by side in full screen. `Ctrl-h` from the wide list or balanced dock returns to code. `z` expands Guide details; use `←`/`→` to pan and `Esc` to return. A blue `◆` marks the focused pane.
 
-- **Guide:** `go` selects Overview; `gs` selects the current section; `=` selects the current hunk. `Space` folds sections and groups. Browsing Guide does not move the code cursor. In code, only changed lines select a specific hunk. `Enter` jumps into pinned code. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff. Press `r` to update the guide or `gu` to give Pi feedback.
-- **Threads:** Browsing threads leaves the code cursor alone; `Enter` jumps to the selected thread. The conversation border shows the comment type and severity. `z` expands the conversation and marks it Pending. `Space` acknowledges Unread without expanding. `S` cycles Pending, Unread, and Done. New replies make the thread Unread. Pi job status and comment severity are separate. `gm` opens local thread actions, including answering Pi, cancelling or retrying a request, and resolving or dismissing the thread.
-- **Replies:** Press `r` in Threads. `Enter` adds a line; `Ctrl-u`/`Ctrl-d` scrolls the conversation without editing the draft. Insert mode shows a bar cursor. Press `Esc` for Normal mode and a block cursor, then `:wq` to save or `:q!` to discard.
+- **Guide:** `go` selects Overview; `gs` selects the current section; `=` selects the current hunk. `Space` folds sections and groups. `j`/`k` preview the selected section, hunk, or file in code without leaving Guide. Overview and folder rows do not move the code cursor. `Enter` moves focus into pinned code. In code, only changed lines select a specific hunk. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff. Press `r` to update the guide or `gu` to give Pi feedback.
+- **Threads:** `]t`/`[t` wrap through unread threads without moving the code cursor or marking them read. `j`/`k` browse all threads; `Enter` jumps to code. `Space` marks a thread read. `C` expands the conversation and marks it read; `h`/`l` pan and `Ctrl-j` returns to the list. Red means unread, yellow means queued or replying, and green means read or done. `S` cycles local state.
+- **Thread actions:** `gm` opens **Review thread**. Edit a private note, answer a waiting Pi prompt, or queue all open unreplied private notes in one Pi session. The menu shows the note count before you start.
+- **Replies:** Press `r` in Threads, with or without zoom. The editor starts in Insert mode. `Enter` adds a line, and `Ctrl-u`/`Ctrl-d` scroll the conversation. In Normal mode, `dd` deletes a line and `dw` deletes a word. `:wq` saves without switching threads; `:q!` discards. New replies scroll into view only if you were at the bottom.
 
 The dock sits between Before and After in both views. The focused code pane has a colored header and adjacent separator. Both code headers return to their normal style when you focus the dock. From Before press `Ctrl-l` to enter it; from After press `Ctrl-h`. In the stacked dock, `Ctrl-l` moves to After and `Ctrl-h` moves to Before. The dock follows the code cursor and moves with you between Diffview and Scrollview. `:DiffviewClose` stops the dock client but leaves Pi running. `:q` closes only the current Neovim window.
 
@@ -18,9 +19,9 @@ From native Diffview, select Guide Overview and press `Enter` to return to the f
 
 | Keys | Diffview code | Scrollview code | Review TUI |
 | --- | --- | --- | --- |
-| `]r` / `[r` | Cycle Overview and in-scope sections | Same | — |
-| `]c` / `[c` | Next / previous unviewed hunk in the active section; regular diff jumps outside section focus | Move across all hunks | Guide: select hunk |
-| `]t` / `[t` | Next / previous unread comment in the active section | Next / previous comment across the patch | Threads: next / previous thread |
+| `]r` / `[r` | Cycle Overview and in-scope sections; focus Guide | Same | Same |
+| `]c` / `[c` | Move across all hunks in the active section without marking them; regular diff jumps outside section focus | Move across all hunks | Select the hunk in Guide and show its group details |
+| `]t` / `[t` | Next / previous unread comment in the active section | Next / previous comment across the patch | Threads: next / previous unread thread |
 | `Tab` / `Shift-Tab` | Cycle files in the Files panel only | Cycle files | Switch Guide and Threads |
 
 The Scrollview file tree opens fully expanded. Folder folds last until you close the review.
@@ -30,28 +31,28 @@ Native section focus folds unrelated lines without changing the source buffers. 
 | Key in code | Action |
 | --- | --- |
 | `<leader>gde` | Toggle the native Diffview Files panel |
+| `<leader>gdo` | Toggle After-only in either view. Deletion-only hunks show a marker instead of removed text. |
 | `<leader>gdf` | Toggle All/Phoenix scope |
 | `<leader>gdv` / `<leader>gdV` | Toggle the current hunk viewed in either view / toggle the whole active section in native Diffview |
 | `<leader>gda` / `<leader>gdA` | Add a private note / ask Pi about a line or range |
 | `<leader>gdr` | Refresh the diff and saved review data without regenerating |
-| `C` | Focus the conversation at the cursor and mark it Pending only if Unread. With no comment, change to end of line. |
+| `C` | Open the conversation at the cursor. For overlaps, select from an unread-first picker. With no comment, change to end of line. |
 
-In Threads, `C` opens the selected conversation or returns to the thread list. Press `S` in the thread list or an open conversation to cycle local status. In an open conversation, `r` opens the reply editor. The conversation border shows its status. `]t`/`[t` leave focus in code.
+Diffview restores the last code position in each section. Scrollview restores its last patch position when you return. Code-pane `]t`/`[t` leave focus in code.
 
 In the note editor, press `Esc` then `:wq` to save or `:q!` to discard. Use `:DiffviewReviewReanchor` to relocate a stale comment, with a range for a multi-line anchor. `K` remains available for LSP. Use `:DiffviewReviewAllChanges` to leave native section focus. Normal Diffview commands remain available.
 
 ## Main Pi and guide updates
 
-Pi runs beside Neovim in tmux. Press tmux `prefix` + `z` to reveal its pane. If you reuse a Pi session after updating the integration, run `/reload` and reopen `review`.
+Pi runs beside Neovim in tmux. Press tmux `prefix` + `z` to reveal its pane. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
 
-Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code flow. Its sections partition the exact pinned hunks from Neovim's `review-hunks.json`. Invalid updates keep the last valid plan. Regrouping does not change hunk progress. Guide shows update status and any error without taking focus. You can also ask Pi directly to refine the same guide.
+Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code flow. Its sections partition the exact pinned hunks from Neovim's `review-hunks.json`. Invalid updates keep the last valid plan. Regrouping does not change hunk progress. Guide shows update status and errors without taking focus. Regeneration updates the existing guide. Sections lead with the schema and flow, then use concrete examples to explain structures and review comments. You can also ask Pi directly to refine the guide.
 
 ## Ownership and safety
 
-- Children inherit the main session's most recent complete turn at their first
-  launch. Initial questions wait until that context exists. Each question points
-  them to the shared guide and current comments. They are not live copies of the
-  main conversation.
+- Children inherit the main session's most recent complete turn at first launch.
+  Initial questions wait for that context. A batch processes its notes in order in one
+  session and saves each answer in its own thread. Workers do not mirror the main conversation.
 - The main session receives questions and completed replies as background
   context. These updates do not interrupt it or start an extra model turn.
 - Workers read pinned Git source through `review_source`, even when the checkout

@@ -85,12 +85,17 @@ impl Progress {
         position: Option<usize>,
         width: usize,
         viewed: Style,
+        pending: Style,
         accent: Style,
     ) -> Vec<Span<'static>> {
-        let filled = (self.done * width / self.total.max(1)).min(width);
+        let filled =
+            (self.done * width / self.total.max(1)).clamp(usize::from(self.done > 0), width);
         let cells = |start: usize, end: usize| {
-            let viewed = end.min(filled).saturating_sub(start);
-            "█".repeat(viewed) + &"░".repeat(end - start - viewed)
+            let complete = end.min(filled).saturating_sub(start);
+            [
+                Span::styled("█".repeat(complete), viewed),
+                Span::styled("░".repeat(end - start - complete), pending),
+            ]
         };
         let mut spans = vec![Span::raw("[")];
         if let Some(pos) = position {
@@ -100,11 +105,11 @@ impl Progress {
                 1 + (pos.min(self.total.max(1)) - 1) * (width - 1)
                     / self.total.saturating_sub(1).max(1)
             };
-            spans.push(Span::styled(cells(0, gap), viewed));
+            spans.extend(cells(0, gap));
             spans.push(Span::styled("|", accent));
-            spans.push(Span::styled(cells(gap, width), viewed));
+            spans.extend(cells(gap, width));
         } else {
-            spans.push(Span::styled(cells(0, width), viewed));
+            spans.extend(cells(0, width));
         }
         spans.push(Span::raw(format!("] {}/{}  ", self.done, self.total)));
         spans
@@ -135,8 +140,6 @@ struct Row {
     section_pos: Option<usize>,
     hunk_pos: Option<usize>,
     #[serde(default)]
-    attention: bool,
-    #[serde(default)]
     replyable: bool,
     #[serde(default)]
     current: bool,
@@ -151,8 +154,8 @@ struct Request<'a> {
 }
 
 #[derive(Deserialize)]
-struct Reply {
-    result: Option<Snapshot>,
+struct Reply<T> {
+    result: Option<T>,
     error: Option<String>,
 }
 
@@ -168,7 +171,7 @@ fn request(path: &Path, op: &str, id: Option<&str>, viewed: Option<bool>) -> Res
     )
 }
 
-fn send(path: &Path, request: Request<'_>) -> Result<Snapshot> {
+fn send<T: serde::de::DeserializeOwned>(path: &Path, request: Request<'_>) -> Result<T> {
     let mut socket = UnixStream::connect(path).context("Diffview disconnected")?;
     socket.set_read_timeout(Some(Duration::from_secs(10)))?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -178,7 +181,7 @@ fn send(path: &Path, request: Request<'_>) -> Result<Snapshot> {
     if BufReader::new(socket).read_line(&mut response)? == 0 {
         bail!("Diffview closed the connection");
     }
-    let reply: Reply = serde_json::from_str(&response)?;
+    let reply: Reply<T> = serde_json::from_str(&response)?;
     reply
         .result
         .context(reply.error.unwrap_or_else(|| "Missing review data".into()))
@@ -192,6 +195,9 @@ struct App {
     draft_insert: bool,
     draft_cursor: usize,
     draft_command: Option<String>,
+    draft_delete: bool,
+    at_bottom: bool,
+    new_reply: bool,
     tab: usize,
     lists: [ListState; 2],
     expanded: Option<String>,
@@ -334,6 +340,21 @@ impl App {
             || (self.snapshot.dock_focused && !snapshot.dock_focused);
         let thread_moved = self.snapshot.thread_cursor != snapshot.thread_cursor
             || (self.snapshot.dock_focused && !snapshot.dock_focused);
+        if self.tab == 1 {
+            if let Some(before) = self.selected() {
+                let grew = snapshot.thread_tree.iter().any(|row| {
+                    row.id == before.id
+                        && (row.messages.len() > before.messages.len()
+                            || (row.messages.len() > 1
+                                && row.messages.last() != before.messages.last()))
+                });
+                if grew && self.at_bottom {
+                    self.scroll = u16::MAX;
+                } else if grew {
+                    self.new_reply = true;
+                }
+            }
+        }
         self.snapshot = snapshot;
         for (tab, id) in ids.iter().enumerate() {
             let rows = self.rows(tab);
@@ -426,17 +447,20 @@ impl App {
             self.draft_insert = true;
             self.draft_cursor = 0;
             self.draft_command = None;
+            self.draft_delete = false;
             self.detail = true;
+            self.scroll = u16::MAX;
+            self.message_jump = None;
         }
     }
 
     fn thread_state_style(&self, state: &str) -> (&'static str, Style) {
         let (marker, ink, wash) = match state {
             "Done" => ("✓", "viewed", "state_done"),
-            "Unread" => ("●", "accent", "state_unread"),
-            "Replying" => ("▶", "heading", "state_replying"),
-            "Queued" => ("…", "heading", "state_replying"),
-            "Pending" => ("◷", "code", "state_pending"),
+            "Unread" => ("●", "error", "state_attention"),
+            "Replying" => ("▶", "severity_low", "state_pending"),
+            "Queued" => ("…", "severity_low", "state_pending"),
+            "Pending" => ("◷", "viewed", "state_done"),
             "Needs input" => ("!", "error", "state_attention"),
             _ => ("○", "muted", "state_open"),
         };
@@ -444,6 +468,10 @@ impl App {
             marker,
             Style::new().fg(self.color(ink)).bg(self.color(wash)),
         )
+    }
+
+    fn zoomed_thread(&self) -> bool {
+        self.tab == 1 && self.detail && (self.wide || self.snapshot.dock_wide)
     }
 
     fn vertical(&self) -> bool {
@@ -480,6 +508,8 @@ impl App {
             self.lists[self.tab].select(Some(index));
             self.message_jump = None;
             self.scroll = if self.tab == 1 { u16::MAX } else { 0 };
+            self.at_bottom = self.tab == 1;
+            self.new_reply = false;
             self.horizontal = 0;
         }
     }
@@ -498,8 +528,26 @@ impl App {
                 .map_or(0, |current| current.saturating_add_signed(delta))
                 .min(visible.len().saturating_sub(1));
             if let Some(&index) = visible.get(position) {
-                self.select(index);
+                if self.lists[self.tab].selected() != Some(index) {
+                    self.select(index);
+                }
             }
+        }
+    }
+
+    fn move_and_preview(&mut self, path: &Path, delta: isize) {
+        let before = self.lists[self.tab].selected();
+        self.move_by(delta);
+        if self.tab == 0 && self.lists[0].selected() != before {
+            let _: Result<bool> = send(
+                path,
+                Request {
+                    op: "preview",
+                    id: self.selected().map(|row| row.id.as_str()),
+                    viewed: None,
+                    body: None,
+                },
+            );
         }
     }
 
@@ -534,14 +582,15 @@ impl App {
         let current = self.lists[self.tab].selected().unwrap_or(0);
         let matching = |row: &Row| match kind {
             'c' => !self.snapshot.scrollview && row.id.starts_with("hunk:"),
-            't' => row.id.starts_with("thread:"),
-            'a' => row.attention,
+            't' => row.state.as_deref() == Some("Unread"),
             _ => false,
         };
         let indexes = (1..rows.len())
             .map(|step| (current + if forward { step } else { rows.len() - step }) % rows.len());
         if let Some(index) = indexes.into_iter().find(|&i| matching(&rows[i])) {
             self.select(index);
+        } else if kind == 't' && !rows.iter().any(matching) {
+            self.status = "No unread threads".into();
         }
     }
 
@@ -593,8 +642,19 @@ impl App {
         };
         frame.render_widget(Clear, frame.area());
         frame.render_widget(Block::default().style(base), frame.area());
-        let [header, body, footer] = Layout::vertical([
+        let progress_height = if self.snapshot.sections.is_some()
+            && self.snapshot.progress.is_some()
+            && frame.area().width < 45
+        {
+            2
+        } else if self.snapshot.progress.is_some() || self.snapshot.sections.is_some() {
+            1
+        } else {
+            0
+        };
+        let [header, progress_area, body, footer] = Layout::vertical([
             Constraint::Length(1),
+            Constraint::Length(progress_height),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
@@ -611,7 +671,7 @@ impl App {
         } else {
             Layout::vertical(sizes).areas(body)
         };
-        let draft_area = if self.draft.is_some() {
+        let draft_area = if self.draft.is_some() && detail.height > 0 {
             let height = (detail.height / 3).clamp(1, 9);
             detail.height -= height;
             Rect::new(detail.x, detail.bottom(), detail.width, height)
@@ -649,10 +709,11 @@ impl App {
             };
             bar.push(Span::styled(format!(" {label} "), style));
         }
-        let section_label = if width >= 55 { "Sections" } else { "Sec" };
+        let mut progress_lines = Vec::new();
+        let mut progress_spans = Vec::new();
         for (label, progress, selection) in [
             (
-                section_label,
+                "Sections",
                 &self.snapshot.sections,
                 guide.and_then(|row| row.section_pos),
             ),
@@ -664,15 +725,34 @@ impl App {
         ] {
             if let Some(progress) = progress {
                 let position = selection.or(progress.position);
-                bar.push(Span::raw(format!(" {label} ")));
-                bar.extend(progress.bar(
+                let section = self
+                    .snapshot
+                    .sections
+                    .as_ref()
+                    .and_then(|sections| sections.position);
+                let number = section
+                    .filter(|&pos| pos > 0)
+                    .map_or(String::new(), |pos| format!(" s{pos}"));
+                progress_spans.push(Span::raw(format!(" {label}{number} ")));
+                progress_spans.extend(progress.bar(
                     position,
                     if width >= 55 { 4 } else { 2 },
                     Style::new().fg(self.color("viewed")),
+                    muted,
                     accent,
                 ));
+                if progress_height == 2 {
+                    progress_lines.push(Line::from(std::mem::take(&mut progress_spans)));
+                }
             }
         }
+        if !progress_spans.is_empty() {
+            progress_lines.push(Line::from(progress_spans));
+        }
+        frame.render_widget(
+            Paragraph::new(progress_lines).style(base.bg(surface)),
+            progress_area,
+        );
         if self.snapshot.scope.as_deref() == Some("Phoenix") {
             bar.push(Span::styled(" Phoenix ", accent));
         }
@@ -801,8 +881,11 @@ impl App {
                             row.label.clone(),
                             if row.id.starts_with("section:") {
                                 heading
-                            } else if row.id.starts_with("file:") {
+                            } else if row.id.starts_with("related:") || row.id.starts_with("file:")
+                            {
                                 Style::new().fg(self.color("code"))
+                            } else if row.id.starts_with("hunk:") {
+                                accent
                             } else if row.id.starts_with("folder:") {
                                 Style::new()
                                     .fg(self.color("accent"))
@@ -829,7 +912,18 @@ impl App {
         self.list_height = usize::from(self.list_area.height);
         let context = self
             .selected()
-            .map(|row| row.detail.join("\n"))
+            .map(|row| {
+                let detail = row.detail.join("\n");
+                if self.tab == 0 && row.id.starts_with("hunk:") {
+                    if let Some(group) = self
+                        .guide_parents(row)
+                        .find(|parent| parent.id.starts_with("related:"))
+                    {
+                        return format!("{}\n\n{detail}", group.detail.join("\n"));
+                    }
+                }
+                detail
+            })
             .unwrap_or_else(|| match self.tab {
                 0 => String::new(),
                 _ => "No comments yet. Add one with <leader>gda in Diffview.".into(),
@@ -867,6 +961,10 @@ impl App {
         self.scroll = self
             .scroll
             .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+        self.at_bottom = usize::from(self.scroll) == max_scroll;
+        if self.at_bottom {
+            self.new_reply = false;
+        }
         let thread = (self.tab == 1).then(|| self.selected()).flatten();
         let severity = thread.and_then(|row| row.severity.as_deref());
         let thread_color = Style::new().fg(self.color(match severity {
@@ -895,7 +993,15 @@ impl App {
             suffix += &format!(" · {}–{}/{total}", first + 1, (first + height).min(total));
         }
         if horizontal_limit > 0 {
-            suffix += &format!(" · ←/→ {}/{}", self.horizontal, horizontal_limit);
+            let keys = if self.zoomed_thread() {
+                "h/l"
+            } else {
+                "←/→"
+            };
+            suffix += &format!(" · {keys} {}/{}", self.horizontal, horizontal_limit);
+        }
+        if self.new_reply && thread.is_some() {
+            suffix += " · New reply below";
         }
         suffix.push(' ');
         let block = panel(
@@ -984,12 +1090,14 @@ impl App {
                 &[("Enter", "Code"), (detail_key, "Details")]
             }
         } else {
-            &[("C", "Conversation"), ("S", "State"), ("Enter", "Code")]
+            &[("C", "Conversation"), ("r", "Reply"), ("gm", "Actions")]
         };
-        let footer_line = if self.status.is_empty() {
-            help::hints(hints, footer.width, accent)
-        } else {
+        let footer_line = if !self.status.is_empty() {
             Line::styled(self.status.as_str(), Style::new().fg(self.color("error")))
+        } else if self.draft.is_some() {
+            Line::default()
+        } else {
+            help::hints(hints, footer.width, accent)
         };
         frame.render_widget(Paragraph::new(footer_line).style(base), footer);
 
@@ -998,11 +1106,11 @@ impl App {
             let area = draft_area;
             frame.render_widget(Clear, area);
             let label = if self.draft_insert {
-                " Reply · INSERT · Esc for Normal ".into()
+                " Reply · INSERT ".into()
             } else if let Some(command) = &self.draft_command {
                 format!(" Reply · :{command} ")
             } else {
-                " Reply · NORMAL · :wq save · :q! discard · i edit ".into()
+                " Reply · NORMAL ".into()
             };
             let block = panel(label, focused, surface);
             let cursor = self.draft_cursor;
@@ -1152,6 +1260,13 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         continue;
                     }
                     if let Some((id, body)) = &mut app.draft {
+                        // The terminal can encode Esc followed by a Normal command as Alt+key.
+                        if app.draft_insert
+                            && key.modifiers.contains(KeyModifiers::ALT)
+                            && matches!(key.code, KeyCode::Char(':' | 'd' | 'h' | 'l' | 'i' | 'a'))
+                        {
+                            app.draft_insert = false;
+                        }
                         let cursor = &mut app.draft_cursor;
                         let left = body[..*cursor]
                             .char_indices()
@@ -1162,11 +1277,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         if app.draft_insert {
                             match key.code {
                                 KeyCode::Esc => app.draft_insert = false,
-                                KeyCode::Char(':') if key.modifiers.contains(KeyModifiers::ALT) => {
-                                    // A quick Esc followed by ':' can arrive as one Alt key.
-                                    app.draft_insert = false;
-                                    app.draft_command = Some(String::new());
-                                }
                                 KeyCode::Enter => {
                                     body.insert(*cursor, '\n');
                                     *cursor += 1;
@@ -1207,11 +1317,13 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                                     body: Some(body),
                                                 },
                                             );
-                                            if result.is_ok() {
+                                            let saved = result.is_ok();
+                                            app.update(result);
+                                            if saved {
                                                 app.draft = None;
+                                                app.message_jump = None;
                                                 app.scroll = u16::MAX;
                                             }
-                                            app.update(result);
                                         }
                                         "q!" => app.draft = None,
                                         _ => {
@@ -1222,7 +1334,42 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                 _ => {}
                             }
                         } else {
+                            let deleting = std::mem::take(&mut app.draft_delete);
                             match key.code {
+                                KeyCode::Char('d') if deleting => {
+                                    let start = body[..*cursor].rfind('\n').map_or(0, |i| i + 1);
+                                    let end = body[*cursor..]
+                                        .find('\n')
+                                        .map_or(body.len(), |i| *cursor + i + 1);
+                                    body.drain(start..end);
+                                    *cursor = start;
+                                }
+                                KeyCode::Char('w') if deleting => {
+                                    let tail = &body[*cursor..];
+                                    let class = |ch: char| {
+                                        if ch.is_whitespace() {
+                                            0
+                                        } else if ch.is_alphanumeric() || ch == '_' {
+                                            1
+                                        } else {
+                                            2
+                                        }
+                                    };
+                                    if let Some(first) = tail.chars().next().map(class) {
+                                        let end = tail
+                                            .char_indices()
+                                            .find(|&(_, ch)| class(ch) != first)
+                                            .map_or(tail.len(), |(i, _)| i);
+                                        let end = if first == 0 {
+                                            end
+                                        } else {
+                                            tail.len()
+                                                - tail[end..].trim_start_matches([' ', '\t']).len()
+                                        };
+                                        body.drain(*cursor..*cursor + end);
+                                    }
+                                }
+                                KeyCode::Char('d') => app.draft_delete = true,
                                 KeyCode::Char(':') => app.draft_command = Some(String::new()),
                                 KeyCode::Left | KeyCode::Char('h') => *cursor = left,
                                 KeyCode::Right | KeyCode::Char('l') => *cursor = right,
@@ -1272,6 +1419,10 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                 app.update(request(&path, "focus_right", None, None));
                             }
                             KeyCode::Char('l') => app.detail = true,
+                            KeyCode::Char('j') if app.zoomed_thread() => {
+                                app.wide = false;
+                                app.detail = false;
+                            }
                             KeyCode::Char('j') if app.vertical() => app.detail = true,
                             KeyCode::Char('h') if app.vertical() || !app.detail => {
                                 app.update(request(&path, "focus_left", None, None));
@@ -1290,6 +1441,14 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                     }
                     let prefix = app.prefix.take();
                     if let (Some(bracket @ ('[' | ']')), KeyCode::Char(kind)) = (prefix, key.code) {
+                        if kind == 'r' {
+                            let id = if bracket == ']' { "next" } else { "previous" };
+                            app.update(request(&path, "step_section", Some(id), None));
+                            continue;
+                        }
+                        if kind == 'c' && app.tab == 1 {
+                            app.switch(0);
+                        }
                         if matches!((app.tab, kind), (0, 'c') | (1, 't')) {
                             app.detail = false;
                             app.wide = false;
@@ -1307,6 +1466,12 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         KeyCode::Char('?') => app.help = Some(0),
                         KeyCode::Tab => app.switch((app.tab + 1) % TABS.len()),
                         KeyCode::BackTab => app.switch((app.tab + TABS.len() - 1) % TABS.len()),
+                        KeyCode::Char('h') if app.zoomed_thread() => {
+                            app.horizontal = app.horizontal.saturating_sub(8);
+                        }
+                        KeyCode::Char('l') if app.zoomed_thread() => {
+                            app.horizontal = app.horizontal.saturating_add(8);
+                        }
                         KeyCode::Left if app.detail => {
                             app.horizontal = app.horizontal.saturating_sub(8);
                         }
@@ -1348,8 +1513,8 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                 app.scroll = u16::MAX;
                             }
                         }
-                        KeyCode::Down | KeyCode::Char('j') => app.move_by(1),
-                        KeyCode::Up | KeyCode::Char('k') => app.move_by(-1),
+                        KeyCode::Down | KeyCode::Char('j') => app.move_and_preview(&path, 1),
+                        KeyCode::Up | KeyCode::Char('k') => app.move_and_preview(&path, -1),
                         KeyCode::Char('o' | 's') if app.tab == 0 && prefix == Some('g') => {
                             let id = if key.code == KeyCode::Char('o') {
                                 "overview"
@@ -1408,11 +1573,27 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         KeyCode::Char('=') if app.tab == 0 => {
                             app.follow_diffview();
                         }
+                        KeyCode::Char(' ') if app.tab == 1 => {
+                            if let Some(row) = app
+                                .selected()
+                                .filter(|row| row.state.as_deref() == Some("Unread"))
+                            {
+                                app.update(request(&path, "read", Some(&row.id), None));
+                            }
+                        }
                         KeyCode::Char(' ') => app.detail = true,
                         KeyCode::Char('r') if app.tab == 0 => {
                             app.update(request(&path, "generate", None, None));
                         }
-                        KeyCode::Char('r') if app.tab == 1 && app.wide => app.start_reply(),
+                        KeyCode::Char('r') if app.tab == 1 => app.start_reply(),
+                        KeyCode::Char('m') if app.tab == 1 && prefix == Some('g') => {
+                            if let Some(row) = app.selected().filter(|row| row.replyable) {
+                                app.update(request(&path, "thread_actions", Some(&row.id), None));
+                            }
+                        }
+                        KeyCode::Char('u') if app.tab == 0 && prefix == Some('g') => {
+                            app.update(request(&path, "refine", None, None));
+                        }
                         _ => {}
                     }
                 }
@@ -1470,13 +1651,14 @@ mod tests {
     #[test]
     fn thread_navigation_skips_folder_and_file_headings() {
         let rows = [
-            "thread-tree:src/",
-            "thread-tree:a.rs",
-            "thread:1",
-            "thread-tree:b.rs",
-            "thread:2",
+            ("thread-tree:src/", None),
+            ("thread-tree:a.rs", None),
+            ("thread:1", Some("Unread")),
+            ("thread-tree:b.rs", None),
+            ("thread:2", Some("Done")),
+            ("thread:3", Some("Unread")),
         ]
-        .map(|id| serde_json::json!({"id": id, "label": id, "detail": [], "jumpable": false}));
+        .map(|(id, state)| serde_json::json!({"id": id, "label": id, "detail": [], "jumpable": false, "state": state}));
         let snapshot = serde_json::from_value(serde_json::json!({
             "label": "Fixture", "guide": [], "thread_tree": rows,
         }))
@@ -1491,6 +1673,11 @@ mod tests {
         assert_eq!(app.selected().unwrap().id, "thread:2");
         app.move_by(-1);
         assert_eq!(app.selected().unwrap().id, "thread:1");
+        app.step('t', false);
+        assert_eq!(app.selected().unwrap().id, "thread:3");
+        app.step('t', true);
+        assert_eq!(app.selected().unwrap().id, "thread:1");
+        assert_eq!(app.selected().unwrap().state.as_deref(), Some("Unread"));
     }
 }
 

@@ -35,6 +35,35 @@ local function author_name(author, fallback)
   return author:lower() == "pi" and "Pi" or author
 end
 
+function M.pick(comments, open, prompt)
+  if #comments == 1 then
+    return open(comments[1])
+  end
+  local ordered = {}
+  for _, unread in ipairs({ true, false }) do
+    for _, comment in ipairs(comments) do
+      if format.thread_unread(comment) == unread then
+        ordered[#ordered + 1] = comment
+      end
+    end
+  end
+  vim.ui.select(ordered, {
+    prompt = prompt or "Review threads at cursor",
+    snacks = { focus = "list", win = { list = { keys = { ["<esc>"] = "cancel" } } } },
+    format_item = function(comment)
+      local range = comment.file_level and "file" or tostring(comment.line or "?")
+      if comment.end_line and comment.end_line ~= comment.line then
+        range = range .. "–" .. comment.end_line
+      end
+      return ("%s · %s · %s"):format(format.thread_state(comment), range, format.thread_summary(comment, 80))
+    end,
+  }, function(comment)
+    if comment then
+      open(comment)
+    end
+  end)
+end
+
 function M.messages(comment)
   local username = vim.env.USER or vim.env.LOGNAME or "You"
   local guide = format.is_guide_comment(comment)

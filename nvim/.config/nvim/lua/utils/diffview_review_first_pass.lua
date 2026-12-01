@@ -8,6 +8,7 @@ local signs = vim.api.nvim_create_namespace("DiffviewReviewFirstPassComments")
 local hunk_signs = vim.api.nvim_create_namespace("DiffviewReviewFirstPassHunks")
 local syntax = vim.api.nvim_create_namespace("DiffviewReviewFirstPassSyntax")
 local landing = vim.api.nvim_create_namespace("DiffviewReviewFileLanding")
+local after_labels = vim.api.nvim_create_namespace("DiffviewReviewAfterLabels")
 local status_highlight = {
   A = "DiagnosticOk", D = "DiagnosticError", M = "DiagnosticWarn", R = "DiagnosticInfo", C = "DiagnosticInfo",
 }
@@ -288,7 +289,9 @@ function M.build(ctx, commit)
   local total_files = vim.tbl_count(by_path)
   local function row(label, left, right, kind)
     for side, item in pairs({ LEFT = left or false, RIGHT = right or false }) do
-      patch.sides[side][#patch.sides[side] + 1] = item or { text = label or "", kind = kind }
+      local opposite = side == "LEFT" and right or left
+      patch.sides[side][#patch.sides[side] + 1] = item
+        or { text = label or "", kind = kind, hunk = opposite and opposite.hunk }
     end
   end
   local file, ranges, symbols
@@ -492,9 +495,7 @@ function M.mark(workspace, comments, read_hunks)
             local icon = comment.file_level and "▤" or preview.icon
             local id = threads.identity(comment)
             workspace.notes_by_id[id] = comment
-            if not comment.file_level or side == "RIGHT" then
-              anchors[#anchors + 1] = { row = row, side = side, id = id }
-            end
+            anchors[#anchors + 1] = { row = row, last = last, side = side, id = id, file_level = comment.file_level }
             local show_sign = format.thread_state(comment) ~= "Done"
             for i = row, last do
               local key = tostring(i)
@@ -613,11 +614,11 @@ sync_file = function(workspace, row, force)
       if semantic and semantic.catalog and cells > 0 then
         local state = { read_hunks = workspace.read_hunks or {} }
         local done, total = chunks.read_count(semantic.catalog.hunks, state)
-        overview = "Hunks " .. chunks.progress_bar(done, total, cells, nil, 0)
+        overview = "Hunks " .. chunks.progress_bar(done, total, cells, nil, 0, true)
         if semantic.plan then
           local complete, sections = chunks.section_count(semantic.plan, state)
           overview = (width >= 55 and "Sections " or "Sec ")
-            .. chunks.progress_bar(complete, sections, cells, nil, 0) .. " · " .. overview
+            .. chunks.progress_bar(complete, sections, cells, nil, 0, true) .. " · " .. overview
         end
       end
     end
@@ -643,14 +644,19 @@ local function next_item(items, direction, compare)
 end
 
 local function focus(workspace, side, row, keep_focus)
+  if workspace.view.review_after_only then
+    side = "RIGHT"
+  end
   workspace.side = side
   if not keep_focus then vim.api.nvim_set_current_win(workspace.wins[side]) end
   for _, win in pairs(workspace.wins) do
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_set_cursor(win, { row, 0 })
-      vim.api.nvim_win_call(win, function()
-        vim.cmd("normal! zz")
-      end)
+      if not keep_focus then
+        vim.api.nvim_win_call(win, function()
+          vim.cmd("normal! zz")
+        end)
+      end
     end
   end
   vim.api.nvim_win_call(workspace.wins[side], vim.cmd.syncbind)
@@ -662,7 +668,41 @@ end
 local function balance_code_panes(workspace)
   local left, right = workspace.wins.LEFT, workspace.wins.RIGHT
   if vim.api.nvim_win_is_valid(left) and vim.api.nvim_win_is_valid(right) then
-    require("utils.diffview_review_tui").balance_horizontal(left, right)
+    local tui = require("utils.diffview_review_tui")
+    local enabled = workspace.view.review_after_only == true
+    tui.after_only(left, right, enabled)
+    if enabled then
+      workspace.side = "RIGHT"
+    end
+    if workspace.after_labels ~= enabled then
+      workspace.after_labels = enabled
+      local buf = vim.api.nvim_win_get_buf(right)
+      vim.api.nvim_buf_clear_namespace(buf, after_labels, 0, -1)
+      if enabled then
+        local function label(row, text)
+          vim.api.nvim_buf_set_extmark(buf, after_labels, row - 1, 0, {
+            virt_text = { { text, "DiffviewReviewStatusMuted" } },
+          })
+        end
+        for _, file in ipairs(workspace.patch.files) do
+          label(file.row, file.label)
+        end
+        local sides = workspace.patch.sides
+        local additions = {}
+        for _, item in ipairs(sides.RIGHT) do
+          if item.kind == "+" then
+            additions[item.hunk] = true
+          end
+        end
+        for _, row in ipairs(workspace.patch.hunk_rows) do
+          if sides.LEFT[row].kind == "-" and not additions[sides.LEFT[row].hunk] then
+            label(row, "− Removed lines · show Before to inspect")
+          end
+        end
+      end
+    end
+    tui.balance_horizontal(left, right)
+    sync_file(workspace, vim.api.nvim_win_get_cursor(right)[1], true)
   end
 end
 
@@ -819,7 +859,9 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
         end, { buffer = buf, desc = "Cycle hunks across all files" })
         vim.keymap.set("n", prefix .. "t", function()
           local current = vim.api.nvim_win_get_cursor(win)[1]
-          local anchors = workspace.note_anchors
+          local anchors = vim.tbl_filter(function(item)
+            return not item.file_level or item.side == "RIGHT"
+          end, workspace.note_anchors)
           local index
           for i, item in ipairs(anchors) do
             if item.row == current and item.side == half and item.id == workspace.selected_note then
@@ -839,7 +881,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
           end
         end, { buffer = buf, desc = "Cycle review comments on either side" })
       end
-      for key, action in pairs({ gdf = "scope", gdv = "viewed" }) do
+      for key, action in pairs({ gdf = "scope", gdv = "viewed", gdo = "after_only" }) do
         vim.keymap.set("n", "<leader>" .. key, function()
           workspace.review_action(action)
         end, { buffer = buf, desc = "Change review " .. action })
@@ -847,18 +889,21 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
       vim.keymap.set("n", "<leader>gde", "<Nop>", { buffer = buf })
       vim.keymap.set("n", "C", function()
         local row = vim.api.nvim_win_get_cursor(win)[1]
-        local selected = vim.iter(workspace.note_anchors):find(function(item)
-          return item.row == row and item.side == half and item.id == workspace.selected_note
+        local comments = vim
+          .iter(workspace.note_anchors)
+          :filter(function(item)
+            return item.side == half and item.row <= row and row <= item.last
+          end)
+          :map(function(item)
+            return workspace.notes_by_id[item.id]
+          end)
+          :totable()
+        if #comments == 0 then
+          return format.change_to_line_end()
+        end
+        threads.pick(comments, function(comment)
+          require("utils.diffview_review").open_review_tui("read_thread", threads.identity(comment))
         end)
-        local id = (vim.b[buf].review_note_rows or {})[tostring(row)]
-        if selected and format.thread_state(workspace.notes_by_id[selected.id]) ~= "Done" then
-          id = selected.id
-        end
-        if id then
-          require("utils.diffview_review").open_review_tui("read_thread", id)
-        else
-          format.change_to_line_end()
-        end
       end, { buffer = buf, desc = "Focus review conversation or change to end of line" })
       vim.keymap.set({ "n", "x" }, "q", function()
         quit(workspace)

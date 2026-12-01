@@ -321,16 +321,29 @@ function M.positions(plan, section_id, hunk_id, overview)
   return section and section.number, plan and plan.hunk_index[hunk_id]
 end
 
-function M.progress_bar(done, total, width, empty, position)
+function M.progress_bar(done, total, width, empty, position, highlight)
   width = width or 8
   local filled = total == 0 and 0 or math.floor(done / total * width)
-  local cells = string.rep("█", filled) .. string.rep(empty or "-", width - filled)
+  if highlight and done > 0 then
+    filled = math.max(1, filled)
+  end
+  local function cells(start, finish)
+    local complete = math.max(0, math.min(finish, filled) - start)
+    local text = string.rep("█", complete)
+    if highlight and complete > 0 then
+      text = "%#DiagnosticOk#" .. text .. "%*"
+    end
+    return text .. string.rep(empty or "-", finish - start - complete)
+  end
+  local bar
   if position then
     -- Overview is position 0. Reserve the first gap for it without adding to viewed totals.
     local gap = position == 0 and 0 or 1 + math.floor((position - 1) * (width - 1) / math.max(1, total - 1))
-    cells = vim.fn.strcharpart(cells, 0, gap) .. "|" .. vim.fn.strcharpart(cells, gap)
+    bar = cells(0, gap) .. "|" .. cells(gap, width)
+  else
+    bar = cells(0, width)
   end
-  return ("[%s] %d/%d"):format(cells, done, total)
+  return ("[%s] %d/%d"):format(bar, done, total)
 end
 
 function M.overall_progress(workspace, state, width)
@@ -361,6 +374,12 @@ function M.jump_source(hunk, catalog)
   local target = M.source(hunk, side)
   target.line = starts[side] or target.line
   return target
+end
+
+function M.deletion_line(hunk, catalog, line_count)
+  local starts = catalog.change_starts[hunk.id]
+  local offset = starts and starts.LEFT and starts.LEFT - hunk.left_start or 0
+  return math.min(line_count, math.max(1, (hunk.right_start or 1) + offset))
 end
 
 local function comment_matches(hunk, comment)

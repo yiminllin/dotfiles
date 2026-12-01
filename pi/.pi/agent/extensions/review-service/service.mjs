@@ -57,7 +57,8 @@ export function guidePrompt(directory, request) {
     "Write the same guide.json with summary, behavior_change, diagram, core_code, chunks, files (with reason/suggestions), high_risk, and validation. Read the guide skill's JSON template. Do not substitute a chat-only JSON reply for the file update. Keep full-PR context even when Diffview filters files. Start at the highest-level entry point and explain the end-to-end flow before introducing review groups. Order the chunks by verified call flow: put the highest-level entry point first (link to it as context if unchanged). For each call in that flow, trace its changed implementation from caller to callee before returning to the next call. Explain a shared helper once and link back to it on later paths. Do not group all helpers into a separate low-level pass. Explain each group's role before its implementation details. Show the full system change in one PR overview diagram. Keep whole-PR code excerpts short.",
     `Read ${join(directory, "review-hunks.json")} as the canonical, read-only hunk inventory. Its context must match the pinned comparison. Partition every listed hunk ID into exactly one ordered semantic chunk, including file-level changes. A chunk may span files; separate hunks in a file may belong to different chunks. Do not invent IDs or edit the inventory. Each chunk needs a stable id/title, a concise summary, checks, and hunks. Add a local diagram only if it explains something the PR diagram does not. When several hunks in the same section implement one change, use optional related entries with a short action-oriented title and two or more distinct hunk IDs from that section. They can span files. Keep their hunks together in route order and omit groups that add no meaning. For ungrouped files with several hunks in the section, use file_summaries to map exact repository-relative paths to short, source-backed descriptions of their combined changes. In each chunk's hunk_notes, use exact hunk IDs as keys. Give standalone hunks a short source-backed title describing what changes. Give grouped hunks titles only to distinguish their roles; do not repeat the group title. Keep line numbers out of titles. Explain the motivation for each hunk, show compact before/after core code when useful, and explain individual changed lines with verified pinned LEFT/RIGHT line numbers and text. Explain consequences and reasons rather than restating code. Do not copy the section summary into hunk notes. Preserve hunk IDs and chunk IDs when refining; Neovim owns read progress. If the inventory is unavailable, report that instead of fabricating a plan.`,
 
-    `Read the existing guide, ${join(directory, "diffview-review.json")}, and completed answers in ${join(directory, "agent-replies")} before refining. Fold in substantive discussion conclusions only after checking them against pinned source. Keep detailed back-and-forth in threads.`,
+    `If guide.json exists, read it before generating or refining. Update it in place: preserve accurate sections, examples, titles, IDs, and ordering unless the current source or feedback requires changes. Recheck old anchors against the current inventory. Read ${join(directory, "diffview-review.json")} and completed answers in ${join(directory, "agent-replies")} when available. Fold in substantive conclusions only after checking them against pinned source. Keep detailed back-and-forth in threads.`,
+    "Start each section with its role, schema or types, and data flow before low-level details. Illustrate an important struct with a small example instance and explain what its values mean. Use concrete input/output or before/after examples in guide suggestions when they make a claim easier to verify.",
     `Preserve context.base_oid=${request.base_oid} and context.head_oid=${request.head_oid}, plus still-relevant suggestion IDs. Never change the pinned boundary to a moving branch or remote tip.`,
     "Only this main session owns guide updates. Do not edit review state, source files, Git state, or GitHub. Explain your changes and uncertainty in this visible main session.",
     request.body ? `User feedback:\n${request.body}` : "",
@@ -66,8 +67,8 @@ export function guidePrompt(directory, request) {
 
 // One service belongs to one main review session. Workers never own review state.
 export class ReviewService {
-  constructor({ directory, cwd, forkSession, publish, spawnWorker = spawn, limit = 3, now = () => Date.now(), ready = () => true, sendGuide }) {
-    Object.assign(this, { directory, cwd, forkSession, publish, spawnWorker, limit, now, ready, sendGuide });
+  constructor({ directory, cwd, forkSession, publish, spawnWorker = spawn, limit = 3, now = () => Date.now(), ready = () => true, sendGuide, sessionFile }) {
+    Object.assign(this, { directory, cwd, forkSession, publish, spawnWorker, limit, now, ready, sendGuide, sessionFile });
     this.active = new Map();
     this.closed = false;
     for (const name of ["agent-requests", "agent-replies", "agent-controls", "agent-threads", "guide-requests", "guide-replies"]) mkdirSync(join(directory, name), { recursive: true });
@@ -84,13 +85,14 @@ export class ReviewService {
   }
   tick() {
     if (this.closed) return;
-    atomicJson(join(this.directory, "review-service.json"), { pid: process.pid, cwd: this.cwd, updated_at: this.now() });
+    atomicJson(join(this.directory, "review-service.json"), { pid: process.pid, cwd: this.cwd, updated_at: this.now(), session: this.sessionFile?.() });
     this.dispatchGuide();
     for (const run of this.active.values()) this.control(run);
     const files = readdirSync(join(this.directory, "agent-requests")).filter((name) => name.endsWith(".json")).sort();
     for (const filename of files) {
       const request = readJson(join(this.directory, "agent-requests", filename));
-      if (!request || !safeId(request.comment_id) || !safeId(request.request_id) || typeof request.prompt !== "string") continue;
+      if (!request || !safeId(request.comment_id) || !safeId(request.request_id) || typeof request.prompt !== "string"
+        || (request.batch_id !== undefined && !safeId(request.batch_id))) continue;
       const previous = readJson(this.artifact(request));
       if (THREAD_TERMINAL.includes(previous?.status)) continue;
       if (!previous) {
@@ -103,7 +105,8 @@ export class ReviewService {
         this.status({ request }, "cancelled");
         continue;
       }
-      if (active || this.active.size >= this.limit || !this.ready()) continue;
+      const batchBusy = request.batch_id && [...this.active.values()].some((run) => run.request.batch_id === request.batch_id);
+      if (active || batchBusy || this.active.size >= this.limit || !this.ready()) continue;
       this.start(request);
     }
   }
@@ -174,7 +177,9 @@ export class ReviewService {
         this.active.delete(request.comment_id);
         return;
       }
-      const threadDirectory = join(this.directory, "agent-threads", request.comment_id);
+      const threadDirectory = request.batch_id
+        ? join(this.directory, "agent-threads", "batches", request.batch_id)
+        : join(this.directory, "agent-threads", request.comment_id);
       mkdirSync(threadDirectory, { recursive: true });
       const manifestPath = join(threadDirectory, "thread.json");
       let session = readJson(manifestPath)?.session;

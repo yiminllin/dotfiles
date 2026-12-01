@@ -137,13 +137,12 @@ function M.open(snapshot, target)
     end
   end
   if item then
-    local loaded = view.cur_entry == item.entry and item.entry.opened == true
     local attempts = 0
     local function focus()
       if not current() then
         return
       end
-      if loaded and view.cur_entry == item.entry then
+      if view.cur_entry == item.entry then
         for _, file in ipairs(item.entry.layout:files()) do
           local file_side = file.symbol == "a" and "LEFT" or "RIGHT"
           if
@@ -160,9 +159,15 @@ function M.open(snapshot, target)
                 if snapshot.before_open then
                   snapshot.before_open(win)
                 end
+                local line = target.line or 1
                 if not snapshot.keep_focus then vim.api.nvim_set_current_win(win) end
-                vim.api.nvim_win_set_cursor(win, { target.line or 1, 0 })
-                vim.api.nvim_win_call(win, function() vim.cmd("normal! zvzz") end)
+                local cursor = vim.api.nvim_win_get_cursor(win)
+                if not snapshot.keep_focus or cursor[1] ~= line or cursor[2] ~= 0 then
+                  vim.api.nvim_win_set_cursor(win, { line, 0 })
+                  vim.api.nvim_win_call(win, function()
+                    vim.cmd(snapshot.keep_focus and "normal! zv" or "normal! zvzz")
+                  end)
+                end
                 view.review_source_win = win
                 if snapshot.on_open then
                   snapshot.on_open(win, file.bufnr)
@@ -182,28 +187,10 @@ function M.open(snapshot, target)
     end
     local function open_file()
       if not current() then return end
-      if loaded then
-        focus()
-        return
-      end
-      view.emitter:on("file_open_post", function(_, entry)
-        if entry == item.entry then
-          loaded = true
-          if snapshot.before_open then vim.schedule(focus) end
-          return true
-        end
-        if view._review_source_jump ~= generation then return true end
-      end)
       if view.cur_entry ~= item.entry then
         view:set_file(item.entry, false, true)
       end
-      if snapshot.before_open then
-        vim.defer_fn(function()
-          if not loaded and current() then notify("Timed out loading the source target") end
-        end, 2000)
-      else
-        focus()
-      end
+      focus()
     end
     if snapshot.before_open and not item.entry.layout:is_files_loaded() then
       -- Keep the old diff visible while Git loads the target buffers. Otherwise

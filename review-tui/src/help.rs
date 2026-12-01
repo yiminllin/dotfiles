@@ -48,7 +48,8 @@ pub fn shortcuts(guide: bool, vertical: bool, accent: Style, heading: Style) -> 
                 if vertical { "Ctrl-k/j" } else { "Ctrl-h/l" },
                 "Focus list / details",
             ),
-            ("z", "Expand details, conversation, or Overview files"),
+            ("]r/[r", "Next or previous section; focus Guide"),
+            ("z", "Expand Guide details or show Overview files"),
             ("←/→ · 0/$", "Pan wide diagrams or code"),
             (
                 "Enter",
@@ -64,9 +65,10 @@ pub fn shortcuts(guide: bool, vertical: bool, accent: Style, heading: Style) -> 
         group(
             "Guide",
             &[
+                ("j/k", "Preview code without leaving Guide"),
                 ("Space", "Fold or unfold a section or group"),
                 ("]c/[c", "Next or previous hunk"),
-                ("r", "Update the guide"),
+                ("r / gu", "Update the guide / refine with feedback"),
                 ("z on Overview", "Show or hide the Scrollview file tree"),
                 (
                     "Enter on a file or folder",
@@ -84,9 +86,14 @@ pub fn shortcuts(guide: bool, vertical: bool, accent: Style, heading: Style) -> 
                     "Open conversation or return to Threads; mark Unread as Pending",
                 ),
                 ("j/k", "Move between threads, skipping folder headings"),
-                ("]t/[t", "Next or previous thread"),
-                ("S", "Cycle local state in the list or open conversation"),
-                ("r", "Reply in the open conversation; Esc then :wq saves"),
+                ("]t/[t", "Next or previous unread thread"),
+                ("]c/[c", "Open Guide at the next or previous hunk"),
+                ("Space / S", "Mark read / cycle state"),
+                ("r", "Reply; Esc then :wq saves, :q! discards"),
+                ("dd / dw", "Delete a line or word in reply Normal mode"),
+                ("gm", "Review thread actions"),
+                ("h/l", "Pan a zoomed conversation"),
+                ("Ctrl-j", "Return from an expanded conversation"),
                 ("Ctrl-u/d", "Scroll the conversation"),
             ],
         );

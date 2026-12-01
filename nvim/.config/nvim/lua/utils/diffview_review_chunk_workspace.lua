@@ -229,6 +229,17 @@ function M.current(ctx, any_section, win, changed_only)
   end
   local current_win = win or vim.api.nvim_get_current_win()
   local row = vim.api.nvim_win_get_cursor(current_win)[1]
+  local landing = workspace.after_landing
+  if
+    ctx.view.review_after_only
+    and landing
+    and landing.win == current_win
+    and landing.row == row
+    and workspace.hunk == landing.hunk
+    and landing.buf == vim.api.nvim_win_get_buf(current_win)
+  then
+    return workspace.catalog.by_id[landing.hunk]
+  end
   local result
   source_windows(ctx, function(win, file, path)
     if win ~= current_win then
@@ -269,7 +280,7 @@ function M.guide_hunk(ctx)
     end
   end
   local main = layout and layout:get_main_win()
-  source = source or last or (main and main.id)
+  source = last or source or (main and main.id)
   if source and vim.api.nvim_win_is_valid(source) then
     ctx.view.review_source_win = source
     return M.current(ctx, true, source, true)
@@ -280,7 +291,7 @@ capture = function(ctx, workspace)
   if not workspace.active then
     return
   end
-  local current = M.current(ctx)
+  local current = M.current(ctx) or M.guide_hunk(ctx)
   local saved = { hunk = current and current.id or workspace.hunk, views = {} }
   source_windows(ctx, function(win, file, path)
     saved.views[path .. ":" .. file.symbol] = vim.api.nvim_win_call(win, vim.fn.winsaveview)
@@ -288,7 +299,7 @@ capture = function(ctx, workspace)
   workspace.positions[workspace.active] = saved
 end
 
-function M.activate(ctx, id, hunk_id, state, source, keep_focus)
+function M.activate(ctx, id, hunk_id, state, source, keep_focus, on_open)
   local workspace = ctx.view.review_chunks
   local chunk = workspace and workspace.plan and workspace.plan.by_id[id]
   if not chunk then
@@ -298,7 +309,8 @@ function M.activate(ctx, id, hunk_id, state, source, keep_focus)
   if #visible == 0 then
     return false, "This section has no hunks in the current ownership scope"
   end
-  capture(ctx, workspace)
+  local same_section_preview = keep_focus and workspace.active == id
+  if not same_section_preview or not hunk_id then capture(ctx, workspace) end
   local saved = workspace.positions[id]
   local wanted = hunk_id or (saved and saved.hunk)
   local hunk
@@ -333,8 +345,8 @@ function M.activate(ctx, id, hunk_id, state, source, keep_focus)
       return false, "No native Diffview file for " .. hunk.path .. " in this pinned review"
     end
   end
-  workspace.active, workspace.hunk = id, hunk.id
-  restrict(ctx, workspace)
+  workspace.active, workspace.hunk, workspace.after_landing = id, hunk.id, nil
+  if not same_section_preview then restrict(ctx, workspace) end
   if source then
     for _, entry in ipairs(ctx.view.panel:ordered_file_list()) do
       table.insert(entries, { path = entry.path, entry = entry })
@@ -355,7 +367,7 @@ function M.activate(ctx, id, hunk_id, state, source, keep_focus)
     before_open = function()
       M.apply(ctx)
     end,
-    on_open = function()
+    on_open = function(win)
       if not hunk_id and saved and saved.hunk == hunk.id then
         source_windows(ctx, function(win, file, path)
           local position = saved.views[path .. ":" .. file.symbol]
@@ -365,6 +377,24 @@ function M.activate(ctx, id, hunk_id, state, source, keep_focus)
             end)
           end
         end)
+      end
+      if ctx.view.review_after_only and not source then
+        local layout = ctx.view.cur_layout
+        local left, right = layout.a.id, layout.b.id
+        if win == left then
+          local buf = vim.api.nvim_win_get_buf(right)
+          local row = chunks.deletion_line(hunk, workspace.catalog, vim.api.nvim_buf_line_count(buf))
+          vim.api.nvim_win_set_cursor(right, { row, 0 })
+          vim.api.nvim_win_call(right, function()
+            vim.cmd(keep_focus and "normal! zv" or "normal! zvzz")
+          end)
+          workspace.after_landing = { win = right, buf = buf, row = row, hunk = hunk.id }
+          ctx.view.review_source_win = right
+        end
+        require("utils.diffview_review_tui").after_only(left, right, true)
+      end
+      if on_open then
+        on_open()
       end
     end,
   }, target)

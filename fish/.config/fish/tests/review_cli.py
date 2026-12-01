@@ -196,6 +196,26 @@ class ReviewCLI(unittest.TestCase):
         self.assertTrue(any("/skill:pr-human-review-guide" in part for call in self.recorded() for part in call))
         self.assertFalse(any("split-window" in call for call in self.recorded()))
 
+    def test_resume_saved_review_session(self):
+        folder = self.directory / "persisted-review"
+        folder.mkdir()
+        session = folder / "review session.jsonl"
+        session.touch()
+        owner = folder / "review-service.json"
+        owner.write_text(json.dumps({"cwd": str(ROOT), "session": str(session)}))
+        (folder / "guide.json").write_text(json.dumps({"context": {"base_oid": BASE, "head_oid": HEAD}}))
+        args = (str(ROOT), "review-42", str(folder / "bootstrap.md"), BASE + ".." + HEAD, "0")
+        self.run_fish('__review_start_pi $argv[2..-1]', *args)
+        launch = next(call[-1] for call in self.recorded() if "split-window" in call)
+        self.assertIn(f"--session '{session}'", launch)
+        self.assertNotIn("/skill:pr-human-review-guide", launch)
+
+        self.calls.write_text("")
+        owner.write_text(json.dumps({"cwd": str(ROOT), "session": str(session), "pid": os.getpid(),
+                                     "updated_at": time.time() * 1000}))
+        self.run_fish('__review_start_pi $argv[2..-1]; test $status -eq 1', *args)
+        self.assertFalse(any("split-window" in call for call in self.recorded()))
+
     def test_reuse_from_another_invoking_pane(self):
         self.env["TMUX_PANE"] = "%7"
         self.env["PANES"] = "%9|review-42|" + str(ROOT) + "|pi|exec pi --name review-42"
