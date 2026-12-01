@@ -673,7 +673,7 @@ mod tests {
             worktree: dir.path().into(),
             name: String::new(),
         });
-        app.open_linked_task("linked-session").unwrap();
+        app.open_linked_task("linked-session");
         assert!(matches!(app.mode, Mode::Normal));
 
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
@@ -684,6 +684,27 @@ mod tests {
         let screen = terminal.backend().buffer();
         assert_eq!(screen[(0, 9)].symbol(), "┏");
         assert_eq!(screen[(0, 12)].symbol(), "┗");
+    }
+
+    #[test]
+    fn duplicate_session_links_leave_the_dashboard_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for name in ["First task", "Second task"] {
+            app.form.values = [name.into(), "work".into()];
+            save_form(&mut app, None).unwrap();
+        }
+        app.select_project(None);
+        for view in &mut app.tasks {
+            view.task.agent = Some(crate::agent::AgentSession {
+                session_id: "shared".into(),
+                worktree: dir.path().into(),
+                name: "Pi".into(),
+            });
+        }
+        app.open_linked_task("shared");
+        assert_eq!(app.project, None);
+        assert!(matches!(app.mode, Mode::Normal));
     }
 
     #[test]

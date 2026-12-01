@@ -63,6 +63,42 @@ fn edits_and_clears_fields_then_completes_a_task() {
 }
 
 #[test]
+fn rejects_linking_one_session_to_two_tasks() {
+    let dir = tempdir().unwrap();
+    let events = dir.path().join("events.jsonl");
+    let first = td(&events, &["add", "First task"]);
+    let second = td(&events, &["add", "Second task"]);
+    let link = |id: &str| {
+        Command::new(env!("CARGO_BIN_EXE_td"))
+            .arg("--events")
+            .arg(&events)
+            .args([
+                "agent",
+                id.trim(),
+                "--worktree",
+                dir.path().to_str().unwrap(),
+                "--session",
+                "shared",
+                "--name",
+                "Pi",
+                "--link-only",
+            ])
+            .output()
+            .unwrap()
+    };
+
+    assert!(link(&first).status.success());
+    let before = fs::read(&events).unwrap();
+    let conflict = link(&second);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains(first.trim()));
+    assert_eq!(fs::read(&events).unwrap(), before);
+
+    td(&events, &["agent", first.trim(), "--unlink"]);
+    assert!(link(&second).status.success());
+}
+
+#[test]
 fn scratch_paths_are_readable_stable_and_lazy() {
     let home = tempdir().unwrap();
     let events = home.path().join("events.jsonl");

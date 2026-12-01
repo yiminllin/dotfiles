@@ -64,7 +64,7 @@ pub fn run(path: PathBuf, pi_session: Option<&str>) -> Result<()> {
     });
     let mut app = App::new(path)?;
     if let Some(session) = pi_session {
-        app.open_linked_task(session)?;
+        app.open_linked_task(session);
     }
     if let Some(path) = pr_titles::default_path() {
         app.pr_titles = pr_titles::Cache::load(path);
@@ -781,11 +781,11 @@ impl App {
         Ok(app)
     }
 
-    fn open_linked_task(&mut self, session: &str) -> Result<()> {
-        let Some(task) =
-            crate::agent::linked_task(session, self.tasks.iter().map(|view| &view.task))?
+    fn open_linked_task(&mut self, session: &str) {
+        let Ok(Some(task)) =
+            crate::agent::linked_task(session, self.tasks.iter().map(|view| &view.task))
         else {
-            return Ok(());
+            return;
         };
         let id = task.id;
         let status = task.status;
@@ -798,7 +798,6 @@ impl App {
             .position(|view| view.task.id == id)
             .expect("linked task is visible");
         self.center_selected_task = true;
-        Ok(())
     }
 
     fn reload(&mut self) -> Result<()> {

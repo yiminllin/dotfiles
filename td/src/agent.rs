@@ -7,22 +7,28 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::data::{append_event, new_envelope, Event, Task, TaskStatus};
+use crate::data::{append_event, load_tasks, new_envelope, Event, Task, TaskStatus};
+
+fn has_session(task: &Task, session: &str) -> bool {
+    task.status != TaskStatus::Deleted
+        && task
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.session_id == session)
+}
 
 pub(crate) fn linked_task<'a>(
     session: &str,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> Result<Option<&'a Task>> {
-    let mut matches = tasks.into_iter().filter(|task| {
-        task.status != TaskStatus::Deleted
-            && task
-                .agent
-                .as_ref()
-                .is_some_and(|agent| agent.session_id == session)
-    });
+    let mut matches = tasks.into_iter().filter(|task| has_session(task, session));
     let task = matches.next();
-    if matches.next().is_some() {
-        bail!("Pi session is linked to more than one task; unlink the extra task first");
+    if let (Some(first), Some(second)) = (task, matches.next()) {
+        bail!(
+            "Pi session is linked to more than one task ({}, {}); unlink the extra task first",
+            first.id,
+            second.id
+        );
     }
     Ok(task)
 }
@@ -67,6 +73,18 @@ impl AgentSession {
 }
 
 pub fn save_link(path: &Path, id: Uuid, agent: Option<AgentSession>) -> Result<()> {
+    if let Some(agent) = &agent {
+        let tasks = load_tasks(path)?;
+        if let Some(other) = tasks
+            .values()
+            .find(|task| task.id != id && has_session(task, &agent.session_id))
+        {
+            bail!(
+                "Pi session is already linked to task {}; unlink it first",
+                other.id
+            );
+        }
+    }
     append_event(
         path,
         &new_envelope(id, "agent", Event::TaskAgentLinked { agent })?,

@@ -440,7 +440,7 @@ def main(select_session=False):
             by_slot = {agent.slot: agent for agent in agents}
             selected = next((a.slot for a in agents if a.pane == selected_pane),
                             next((a.slot for a in agents if a.pane == pane),
-                                 next((a.slot for a in agents if a.window == current_window), min(by_slot, default=None))))
+                                 next((a.slot for a in agents if a.window == current_window), None)))
             columns, rows = os.get_terminal_size(output.fileno())
             lines, block_height = render_grid(agents, columns, selected, current_window)
             available = max(1, rows - 1)
@@ -477,13 +477,16 @@ def main(select_session=False):
                 slot_input = ""
             elif key in ("j", "k", "\033[5~", "\033[6~"):
                 offset += {"j": 1, "k": -1, "\033[5~": -available, "\033[6~": available}[key]
-            elif selected and key in ("\033[A", "\033[B", "\033[C", "\033[D"):
-                step = {"\033[A": -4, "\033[B": 4, "\033[C": 1, "\033[D": -1}[key]
-                candidates = [slot for slot in by_slot if (slot - selected) * step > 0]
-                if abs(step) == 4:
-                    candidates = [slot for slot in candidates if slot % 4 == selected % 4]
+            elif key in ("\033[A", "\033[B", "\033[C", "\033[D"):
+                if selected is None:
+                    candidates = [min(by_slot)] if by_slot else []
+                else:
+                    step = {"\033[A": -4, "\033[B": 4, "\033[C": 1, "\033[D": -1}[key]
+                    candidates = [slot for slot in by_slot if (slot - selected) * step > 0]
+                    if abs(step) == 4:
+                        candidates = [slot for slot in candidates if slot % 4 == selected % 4]
                 if candidates:
-                    selected = min(candidates, key=lambda slot: abs(slot - selected))
+                    selected = min(candidates, key=lambda slot: abs(slot - (selected or 0)))
                     top = ((selected - 1) // 4) * block_height
                     if top < offset or top >= offset + available:
                         offset = top

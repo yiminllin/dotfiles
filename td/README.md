@@ -141,7 +141,9 @@ logs containing these events. Completion can close a confirmed live agent, but i
 never deletes session history.
 
 Press `tmux prefix + t` to open the linked task in a Pi pane. If the pane has
-no linked task, the popup opens the full task list.
+no linked task or has multiple linked tasks, the popup opens the full task list.
+A Pi session can only be linked to one task. For existing duplicates, unlink it
+from the extra task with `td agent <id> --unlink`.
 
 ## Scratch notes
 

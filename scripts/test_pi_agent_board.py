@@ -256,6 +256,19 @@ class SlotTests(unittest.TestCase):
                     drain(0.2)
                     os.kill(original_pid, 0)
 
+                shell = tmux("new-window", "-P", "-F", "#{pane_id}", "sleep 300")
+                os.write(fd, b"\x02a")
+                self.assertIn(b"g slot Enter", drain(1.0))
+                os.write(fd, b"A\r")
+                drain(0.4)
+                self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), shell)
+                self.assertEqual(tmux("show-options", "-pqv", "-t", first, "@pi_agent_dimmed"), "")
+                os.write(fd, b"\x1b[CA")
+                drain(0.4)
+                self.assertEqual(tmux("show-options", "-pqv", "-t", first, "@pi_agent_dimmed"), "1")
+                os.write(fd, b"Aq")
+                drain(0.2)
+
                 while len(panes) < 12:
                     panes.append(tmux("new-window", "-d", "-P", "-F", "#{pane_id}", command))
                 os.write(fd, b"\x02a")
