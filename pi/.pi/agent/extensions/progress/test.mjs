@@ -70,10 +70,10 @@ async function fixture() {
     await extension.shortcuts.get("alt+t").handler(ctx);
   };
   const lines = (ctx, width = 80, colors = theme) => ctx.ui.widget?.({}, colors).render(width) || [];
-  return { tool, makeContext, call, event, toggle, lines, extension };
+  return { tool, makeContext, call, event, toggle, lines, extension, runtime: loaded.runtime };
 }
 
-test("bookmarks inform an existing pin without changing or persisting it", async () => {
+test("bookmarks send one message only on explicit request", async () => {
   const f = await fixture();
   const ctx = f.makeContext();
   const message = (id, role, text) => ({ id, type: "message", message: {
@@ -83,22 +83,25 @@ test("bookmarks inform an existing pin without changing or persisting it", async
   ctx.branch.push(message("plan", "assistant", "Keep cancellation visible"), mark("plan"),
     message("prompt", "user", "Preserve the startup limit"), mark("prompt"));
   ctx.otherEntries.push(message("other", "assistant", "Different branch"), mark("other"));
-  const payload = { messages: [ctx.branch[2].message] };
-  assert.equal(await f.event("context", ctx, payload), undefined);
+  const sent = [];
+  f.runtime.sendMessage = (message, options) => sent.push({ message, options });
+  const useBookmarks = () => f.extension.commands.get("progress").handler("bookmarks", ctx);
+  await useBookmarks();
+  assert.equal(sent.length, 0);
 
   await f.call(ctx, plan);
-  const snapshot = await f.call(ctx, { action: "get" });
-  const count = ctx.branch.length;
-  const context = async () => (await f.event("context", ctx, payload))?.messages.at(-1);
-  const injected = await context();
+  assert.equal(f.extension.handlers.has("context"), false);
+  await useBookmarks();
+  assert.equal(sent.length, 1);
+  const { message: injected, options } = sent[0];
+  assert.deepEqual(options, { triggerTurn: true, deliverAs: "followUp" });
   assert.equal(injected.display, false);
   assert.match(injected.content, /Preserve the startup limit.*Keep cancellation visible/);
   assert.doesNotMatch(injected.content, /Different branch/);
-  assert.equal(ctx.branch.length, count);
-  assert.deepEqual(await f.call(ctx, { action: "get" }), snapshot);
 
   ctx.otherEntries.push(mark("prompt", false), mark("plan", false));
-  assert.equal(await context(), undefined);
+  await useBookmarks();
+  assert.equal(sent.length, 1);
 
   await f.call(ctx, { ...plan, milestones: [{ label: "Check bookmarks", status: "pending", tasks: [
     { label: "Mark the plan", status: "done" },

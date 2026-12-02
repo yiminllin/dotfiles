@@ -63,6 +63,7 @@ Each `progress set` supplies a complete snapshot; identical snapshots are ignore
 
 - **Alt+T** or **`/progress`**: collapse or expand. Blockers stay visible when collapsed.
 - **`/progress clear`**: dismiss the panel.
+- **`/progress bookmarks`**: ask Pi to update the roadmap from recent transcript bookmarks.
 - Completed plans stay visible until replaced or cleared.
 - **tmux prefix + a**: Agent Board shows equal-sized session blocks in four columns,
   filled left-to-right, then top-to-bottom. Each block has its own border and a
@@ -91,10 +92,10 @@ Each `progress set` supplies a complete snapshot; identical snapshots are ignore
 State lives in branch-local custom session entries, including updates made through
 Codemode. Reload, session resume, and compaction restore the latest snapshot on
 the selected branch. A hidden context message reminds the model of the current
-plan at the start of each run. Recent transcript bookmarks on the selected branch
-inform the existing pin on the next agent turn. Pi uses relevant details without
-copying the reply, replacing the pin, or changing status because of a bookmark.
-Unmarking removes the extra context. No separate data file or model call is used.
+plan at the start of each run. Marking a reply does not send it to the model.
+`/progress bookmarks` sends up to three marked excerpts from the selected branch
+as one message and starts a model turn. The message stays in the conversation;
+unmarking affects future uses of the command, not messages already sent.
 
 ## Activation
 
