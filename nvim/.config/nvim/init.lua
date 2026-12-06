@@ -6,13 +6,25 @@ end
 -- kitty-scrollback.nvim: minimal config (kitten sets KITTY_SCROLLBACK_NVIM=true)
 if vim.env.KITTY_SCROLLBACK_NVIM == "true" then
 	require("settings")
-	-- Apply visual highlight when the scrollback buffer is ready.
+	vim.api.nvim_create_autocmd("User", {
+		pattern = "KittyScrollbackLaunch",
+		once = true,
+		callback = function()
+			require("kitty-scrollback").setup({
+				ksb_builtin_get_text_all = { status_window = { enabled = false } },
+			})
+		end,
+	})
+
 	vim.api.nvim_create_autocmd("FileType", {
 		pattern = "kitty-scrollback",
 		callback = function()
 			pcall(vim.cmd.colorscheme, "paper")
 			vim.api.nvim_set_hl(0, "KittyScrollbackNvimVisual", { link = "Visual" })
 			vim.api.nvim_set_hl(0, "KittyScrollbackNvimNormal", { link = "Normal" })
+			vim.api.nvim_set_hl(0, "KittyScrollbackFooter", { fg = "#fdfcf6", bg = "#2563eb", bold = true })
+			vim.o.laststatus = 3
+			vim.o.statusline = "%#KittyScrollbackFooter# KITTY SCROLLBACK %="
 		end,
 	})
 	return
