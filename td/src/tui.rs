@@ -471,130 +471,148 @@ impl Form {
     }
 
     fn edit_description(&mut self, key: KeyCode) {
-        let text = &mut self.values[0];
-        if self.insert {
-            match key {
-                KeyCode::Char(ch) => {
-                    text.insert(self.cursor, ch);
-                    self.cursor += ch.len_utf8();
-                }
-                KeyCode::Enter => {
-                    text.insert(self.cursor, '\n');
-                    self.cursor += 1;
-                }
-                KeyCode::Left => self.cursor = previous(text, self.cursor),
-                KeyCode::Right => self.cursor = next(text, self.cursor),
-                KeyCode::Up | KeyCode::Down => {
-                    self.cursor = adjacent_line(text, self.cursor, key == KeyCode::Down);
-                }
-                KeyCode::Home => self.cursor = 0,
-                KeyCode::End => self.cursor = text.len(),
-                KeyCode::Backspace => {
-                    let start = previous(text, self.cursor);
-                    text.drain(start..self.cursor);
-                    self.cursor = start;
-                }
-                KeyCode::Delete => {
-                    text.drain(self.cursor..next(text, self.cursor));
-                }
-                _ => {}
-            }
-            return;
-        }
-        if std::mem::take(&mut self.delete_pending) {
-            let line_end = text[self.cursor..]
-                .find('\n')
-                .map_or(text.len(), |offset| self.cursor + offset);
-            match key {
-                KeyCode::Char('d') => {
-                    let start = line_start(text, self.cursor);
-                    if line_end < text.len() {
-                        text.drain(start..line_end + 1);
-                        self.cursor = start;
-                    } else if start > 0 {
-                        text.truncate(start - 1);
-                        self.cursor = line_start(text, text.len());
-                    } else {
-                        text.clear();
-                        self.cursor = 0;
-                    }
-                }
-                KeyCode::Char('w') => {
-                    let end = next_word(&text[..line_end], self.cursor);
-                    text.drain(self.cursor..end);
-                }
-                _ => {}
-            }
-            if matches!(key, KeyCode::Char('d' | 'w')) {
-                self.cursor = self.cursor.min(previous(text, text.len()));
-                return;
-            }
-        }
+        edit_text(
+            &mut self.values[0],
+            &mut self.cursor,
+            &mut self.insert,
+            &mut self.delete_pending,
+            key,
+            true,
+        );
+    }
+}
+
+fn edit_text(
+    text: &mut String,
+    cursor: &mut usize,
+    insert: &mut bool,
+    delete_pending: &mut bool,
+    key: KeyCode,
+    multiline: bool,
+) {
+    if *insert {
         match key {
-            KeyCode::Char('d') => self.delete_pending = true,
-            KeyCode::Char('o') => {
-                let end = text[self.cursor..]
-                    .find('\n')
-                    .map_or(text.len(), |offset| self.cursor + offset);
-                text.insert(end, '\n');
-                self.cursor = end + 1;
-                self.insert = true;
+            KeyCode::Char(ch) => {
+                text.insert(*cursor, ch);
+                *cursor += ch.len_utf8();
             }
-            KeyCode::Char('O') => {
-                self.cursor = line_start(text, self.cursor);
-                text.insert(self.cursor, '\n');
-                self.insert = true;
+            KeyCode::Enter if multiline => {
+                text.insert(*cursor, '\n');
+                *cursor += 1;
             }
-            KeyCode::Char('i') => self.insert = true,
-            KeyCode::Char('a') => {
-                self.cursor = next(text, self.cursor);
-                self.insert = true;
+            KeyCode::Left => *cursor = previous(text, *cursor),
+            KeyCode::Right => *cursor = next(text, *cursor),
+            KeyCode::Up | KeyCode::Down => {
+                *cursor = adjacent_line(text, *cursor, key == KeyCode::Down);
             }
-            KeyCode::Char('I') => {
-                self.cursor = 0;
-                self.insert = true;
+            KeyCode::Home => *cursor = 0,
+            KeyCode::End => *cursor = text.len(),
+            KeyCode::Backspace => {
+                let start = previous(text, *cursor);
+                text.drain(start..*cursor);
+                *cursor = start;
             }
-            KeyCode::Char('A') => {
-                self.cursor = text.len();
-                self.insert = true;
-            }
-            KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k') => {
-                self.cursor = adjacent_line(
-                    text,
-                    self.cursor,
-                    matches!(key, KeyCode::Down | KeyCode::Char('j')),
-                );
-                return;
-            }
-            KeyCode::Left | KeyCode::Char('h') => self.cursor = previous(text, self.cursor),
-            KeyCode::Right | KeyCode::Char('l') => self.cursor = next(text, self.cursor),
-            KeyCode::Home | KeyCode::Char('0') => self.cursor = 0,
-            KeyCode::End | KeyCode::Char('$') => self.cursor = previous(text, text.len()),
-            KeyCode::Char('w') => self.cursor = next_word(text, self.cursor),
-            KeyCode::Char('b') => {
-                self.cursor = previous(text, self.cursor);
-                while self.cursor > 0 && text[self.cursor..].starts_with(char::is_whitespace) {
-                    self.cursor = previous(text, self.cursor);
-                }
-                let kind = text[self.cursor..].chars().next().map(word_kind);
-                while self.cursor > 0
-                    && text[previous(text, self.cursor)..]
-                        .chars()
-                        .next()
-                        .map(word_kind)
-                        == kind
-                {
-                    self.cursor = previous(text, self.cursor);
-                }
-            }
-            KeyCode::Char('x') | KeyCode::Delete => {
-                text.drain(self.cursor..next(text, self.cursor));
+            KeyCode::Delete => {
+                text.drain(*cursor..next(text, *cursor));
             }
             _ => {}
         }
-        if !self.insert {
-            self.cursor = self.cursor.min(previous(text, text.len()));
+        return;
+    }
+    if std::mem::take(delete_pending) {
+        let line_end = text[*cursor..]
+            .find('\n')
+            .map_or(text.len(), |offset| *cursor + offset);
+        match key {
+            KeyCode::Char('d') => {
+                let start = line_start(text, *cursor);
+                if line_end < text.len() {
+                    text.drain(start..line_end + 1);
+                    *cursor = start;
+                } else if start > 0 {
+                    text.truncate(start - 1);
+                    *cursor = line_start(text, text.len());
+                } else {
+                    text.clear();
+                    *cursor = 0;
+                }
+            }
+            KeyCode::Char('w') => {
+                let end = next_word(&text[..line_end], *cursor);
+                text.drain(*cursor..end);
+            }
+            _ => {}
         }
+        if matches!(key, KeyCode::Char('d' | 'w')) {
+            *cursor = (*cursor).min(previous(text, text.len()));
+            return;
+        }
+    }
+    match key {
+        KeyCode::Char('d') => *delete_pending = true,
+        KeyCode::Char('o') if multiline => {
+            let end = text[*cursor..]
+                .find('\n')
+                .map_or(text.len(), |offset| *cursor + offset);
+            text.insert(end, '\n');
+            *cursor = end + 1;
+            *insert = true;
+        }
+        KeyCode::Char('O') if multiline => {
+            *cursor = line_start(text, *cursor);
+            text.insert(*cursor, '\n');
+            *insert = true;
+        }
+        KeyCode::Char('i') => *insert = true,
+        KeyCode::Char('a') => {
+            *cursor = next(text, *cursor);
+            *insert = true;
+        }
+        KeyCode::Char('I') => {
+            *cursor = 0;
+            *insert = true;
+        }
+        KeyCode::Char('A') => {
+            *cursor = text.len();
+            *insert = true;
+        }
+        KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k') => {
+            *cursor = adjacent_line(
+                text,
+                *cursor,
+                matches!(key, KeyCode::Down | KeyCode::Char('j')),
+            );
+            return;
+        }
+        KeyCode::Left | KeyCode::Char('h') => *cursor = previous(text, *cursor),
+        KeyCode::Right | KeyCode::Char('l') => *cursor = next(text, *cursor),
+        KeyCode::Home | KeyCode::Char('0') => *cursor = 0,
+        KeyCode::End | KeyCode::Char('$') => *cursor = previous(text, text.len()),
+        KeyCode::Char('w') => *cursor = next_word(text, *cursor),
+        KeyCode::Char('e') => *cursor = word_end(text, *cursor),
+        KeyCode::Char('b') => {
+            *cursor = previous(text, *cursor);
+            while *cursor > 0 && text[*cursor..].starts_with(char::is_whitespace) {
+                *cursor = previous(text, *cursor);
+            }
+            let kind = text[*cursor..].chars().next().map(word_kind);
+            while *cursor > 0
+                && text[previous(text, *cursor)..]
+                    .chars()
+                    .next()
+                    .map(word_kind)
+                    == kind
+            {
+                *cursor = previous(text, *cursor);
+            }
+        }
+        KeyCode::Char('x') | KeyCode::Delete => {
+            text.drain(*cursor..next(text, *cursor));
+        }
+        _ => {}
+    }
+    if !*insert {
+        *cursor = (*cursor).min(previous(text, text.len()));
     }
 }
 
@@ -669,6 +687,21 @@ fn next_word(text: &str, mut cursor: usize) -> usize {
     cursor
 }
 
+fn word_end(text: &str, cursor: usize) -> usize {
+    let mut cursor = next(text, cursor);
+    while text[cursor..].starts_with(char::is_whitespace) {
+        cursor = next(text, cursor);
+    }
+    let kind = text[cursor..].chars().next().map(word_kind);
+    while let Some(ch) = text[next(text, cursor)..].chars().next() {
+        if Some(word_kind(ch)) != kind {
+            break;
+        }
+        cursor = next(text, cursor);
+    }
+    cursor
+}
+
 fn word_kind(ch: char) -> u8 {
     if ch.is_whitespace() {
         0
@@ -718,7 +751,7 @@ impl App {
             return Some((
                 " Useful links shortcuts ",
                 references::SHORTCUTS,
-                editor.is_editing(),
+                editor.is_inserting(),
             ));
         }
         Some((
@@ -726,6 +759,7 @@ impl App {
             &[
                 ("Tab / Shift-Tab", "Move between fields"),
                 ("i / Esc", "Insert text / return to Normal mode"),
+                ("w / b / e", "Move by word in Normal mode"),
                 (
                     "j / k / o / O",
                     "Move between lines / open a line below or above",
@@ -3477,6 +3511,18 @@ mod tests {
     }
 
     #[test]
+    fn normal_e_moves_to_word_ends() {
+        let mut form = Form {
+            values: ["你好... test".into(), String::new()],
+            ..Form::default()
+        };
+        for prefix in ["你", "你好..", "你好... tes", "你好... tes"] {
+            form.edit_description(KeyCode::Char('e'));
+            assert_eq!(form.cursor, prefix.len());
+        }
+    }
+
+    #[test]
     fn text_cursor_respects_unicode_boundaries() {
         let mut form = Form {
             values: ["你好".to_string(), String::new()],
@@ -4320,8 +4366,12 @@ mod tests {
         handle_key(&mut app, KeyCode::F(1)).unwrap();
         assert!(matches!(app.mode, Mode::Help(0)));
         handle_key(&mut app, KeyCode::Esc).unwrap();
+        handle_key(&mut app, KeyCode::Esc).unwrap();
+        for ch in "$xA?ok".chars() {
+            handle_key(&mut app, KeyCode::Char(ch)).unwrap();
+        }
         handle_key(&mut app, KeyCode::Tab).unwrap();
-        assert_eq!(app.form.work.design_docs, "https://example.com/path?");
+        assert_eq!(app.form.work.design_docs, "https://example.com/path?ok");
     }
 
     #[test]

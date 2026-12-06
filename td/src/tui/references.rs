@@ -240,6 +240,8 @@ pub(super) struct ReferenceEditor {
     draft: String,
     cursor: usize,
     editing: bool,
+    insert: bool,
+    delete_pending: bool,
     error: bool,
 }
 
@@ -254,13 +256,16 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
         "Remove / move down or up within the same link type",
     ),
     ("Tab", "Accept links and return to the form"),
-    ("Esc", "Cancel the current input or return to the form"),
+    ("Esc", "Leave Insert mode, cancel draft, or return to form"),
+    ("i / a / I / A", "Start inserting in the draft"),
+    ("h / l / w / b / e / 0 / $", "Move in Normal mode"),
+    ("x / dw / dd", "Delete a character, word, or draft"),
     ("F1", "Show shortcuts while typing"),
 ];
 
 impl ReferenceEditor {
-    pub(super) fn is_editing(&self) -> bool {
-        self.editing
+    pub(super) fn is_inserting(&self) -> bool {
+        self.insert
     }
 
     pub(super) fn new(work: &WorkDetails) -> Self {
@@ -271,6 +276,8 @@ impl ReferenceEditor {
             draft: String::new(),
             cursor: 0,
             editing: false,
+            insert: false,
+            delete_pending: false,
             error: false,
         }
     }
@@ -321,11 +328,17 @@ impl ReferenceEditor {
             self.entries.splice(self.selected..end, entries);
             self.selected = self.entries.len();
         }
+        self.clear_draft();
+        true
+    }
+
+    fn clear_draft(&mut self) {
         self.draft.clear();
         self.cursor = 0;
         self.editing = false;
+        self.insert = false;
+        self.delete_pending = false;
         self.error = false;
-        true
     }
 
     // Changes remain a draft until the parent form saves.
@@ -335,33 +348,23 @@ impl ReferenceEditor {
         }
         if self.editing {
             match key {
-                KeyCode::Esc => {
-                    self.draft.clear();
-                    self.cursor = 0;
-                    self.editing = false;
-                    self.error = false;
+                KeyCode::Esc if self.insert => {
+                    self.insert = false;
+                    self.cursor = previous(&self.draft, self.cursor);
                 }
+                KeyCode::Esc if std::mem::take(&mut self.delete_pending) => {}
+                KeyCode::Esc => self.clear_draft(),
                 KeyCode::Enter => {
                     self.accept();
                 }
-                KeyCode::Char(ch) => {
-                    self.draft.insert(self.cursor, ch);
-                    self.cursor += ch.len_utf8();
-                }
-                KeyCode::Backspace => {
-                    let start = previous(&self.draft, self.cursor);
-                    self.draft.drain(start..self.cursor);
-                    self.cursor = start;
-                }
-                KeyCode::Delete => {
-                    self.draft
-                        .drain(self.cursor..next(&self.draft, self.cursor));
-                }
-                KeyCode::Left => self.cursor = previous(&self.draft, self.cursor),
-                KeyCode::Right => self.cursor = next(&self.draft, self.cursor),
-                KeyCode::Home => self.cursor = 0,
-                KeyCode::End => self.cursor = self.draft.len(),
-                _ => {}
+                _ => edit_text(
+                    &mut self.draft,
+                    &mut self.cursor,
+                    &mut self.insert,
+                    &mut self.delete_pending,
+                    key,
+                    false,
+                ),
             }
             return false;
         }
@@ -394,9 +397,11 @@ impl ReferenceEditor {
                 }
                 self.cursor = self.draft.len();
                 self.editing = true;
+                self.insert = true;
             }
             KeyCode::Char(ch) if index == self.entries.len() => {
                 self.editing = true;
+                self.insert = true;
                 self.draft.push(ch);
                 self.cursor = self.draft.len();
             }
@@ -406,10 +411,10 @@ impl ReferenceEditor {
     }
 
     pub(super) fn paste(&mut self, value: &str) {
-        if !self.editing {
-            self.editing = true;
-        }
-        let value = value.trim();
+        self.editing = true;
+        self.insert = true;
+        self.delete_pending = false;
+        let value = value.trim().replace(['\n', '\r'], " ");
         if !value.is_empty() {
             if self.cursor == self.draft.len()
                 && self
@@ -421,7 +426,7 @@ impl ReferenceEditor {
                 self.draft.push(' ');
                 self.cursor += 1;
             }
-            self.draft.insert_str(self.cursor, value);
+            self.draft.insert_str(self.cursor, &value);
             self.cursor += value.len();
             self.error = false;
         }
@@ -479,20 +484,18 @@ impl ReferenceEditor {
                 "Paste links"
             };
             frame.render_widget(
-                Paragraph::new(message).style(Style::default().fg(if self.error {
+                Paragraph::new(format!(
+                    "{}  {message}",
+                    if self.insert { "INSERT" } else { "NORMAL" },
+                ))
+                .style(Style::default().fg(if self.error {
                     paper_color("red", Color::Red)
                 } else {
                     accent()
                 })),
                 label,
             );
-            draw_input(
-                frame,
-                "> ",
-                &self.draft.replace(['\n', '\r'], " "),
-                self.cursor,
-                input,
-            );
+            draw_input(frame, "> ", &self.draft, self.cursor, input);
         }
     }
 }
@@ -588,6 +591,9 @@ mod tests {
         editor.paste("#1 not-a-link");
         assert!(!editor.key(KeyCode::Tab));
         editor.key(KeyCode::Esc);
+        assert_eq!(editor.draft, "#1 not-a-link");
+        editor.key(KeyCode::Esc);
+        assert!(editor.draft.is_empty());
         editor.apply(&mut work);
         assert_eq!(work.prs, "#42 > #43");
 

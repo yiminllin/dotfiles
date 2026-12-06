@@ -880,6 +880,7 @@ mod tests {
         paste(&mut app, "file:///invalid");
         assert!(app.quick_add.as_ref().unwrap().form.references.is_some());
         handle_key(&mut app, KeyCode::Esc).unwrap();
+        handle_key(&mut app, KeyCode::Esc).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
         run_command(&mut app, ":wq");
         assert!(

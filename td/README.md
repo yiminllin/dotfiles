@@ -482,10 +482,12 @@ insert mode, press Esc first; `:` remains ordinary text while inserting.
 Esc from the command prompt returns to the form without saving.
 
 Description uses a small set of Vim bindings. Add starts in insert mode; edit
-starts in normal mode:
+starts in normal mode. Useful links drafts start in insert mode and support the
+same single-line keys. Press Esc to switch to normal mode without losing the
+draft. Press Enter in either mode to accept it, or Esc in normal mode to discard it.
 
 - `h`/`l` or arrows: move left/right in normal mode
-- `0`/`$`: start/end; `w`/`b`: next/previous word
+- `0`/`$`: start/end; `w`/`b`: next/previous word; `e`: end of word
 - `i`/`a`: insert before/after the cursor; `I`/`A`: insert at start/end
 - `x`: delete the character under the cursor
 - `dw`: delete from the cursor to the next word on the same line
