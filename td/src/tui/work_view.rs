@@ -304,31 +304,39 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             style = style.add_modifier(Modifier::DIM);
         }
         let mut link_lines = Vec::new();
-        for (icon, kind, reference) in references::display_links(work) {
-            let label = reference.as_ref().map_or_else(
-                || icon.clone(),
-                |link| references::link_label(icon.trim(), &link.label),
-            );
-            let title = reference
-                .as_ref()
-                .filter(|link| !work.link_labels.contains_key(&link.url))
-                .and_then(|link| app.pr_titles.title(&link.url));
+        for (icon, kind, reference, tag) in references::display_links(work) {
             let width = usize::from(links_column.width);
-            let line =
-                if let Some(link) = reference.as_ref().filter(|_| kind == references::Kind::Pr) {
-                    pr_link(label, title, app.pr_titles.pr_status(&link.url), width)
+            let line = if let Some(link) = &reference {
+                let title = app
+                    .pr_titles
+                    .title(&link.url)
+                    .filter(|_| !work.link_labels.contains_key(&link.url));
+                if kind == references::Kind::Document {
+                    let name = title.unwrap_or(&link.label);
+                    let name = tag.map_or_else(|| name.to_owned(), |tag| format!("[{tag}] {name}"));
+                    compact_link(&references::link_label(&icon, &name), width)
                 } else {
-                    let summary = match title {
-                        Some(title) if kind == references::Kind::Document => {
-                            references::link_label(&icon, title)
-                        }
-                        Some(title) if width >= Line::from(label.as_str()).width() + 6 => {
-                            format!("{label}  {title}")
-                        }
-                        _ => label,
-                    };
-                    compact_link(&summary, width)
-                };
+                    let label = references::link_label(icon.trim(), &link.label);
+                    let detail = tag.map(|tag| match title {
+                        Some(title) => format!("[{tag}] {title}"),
+                        None => format!("[{tag}]"),
+                    });
+                    let title = detail.as_deref().or(title);
+                    if kind == references::Kind::Pr {
+                        pr_link(label, title, app.pr_titles.pr_status(&link.url), width)
+                    } else {
+                        let summary = match title {
+                            Some(title) if width >= Line::from(label.as_str()).width() + 6 => {
+                                format!("{label}  {title}")
+                            }
+                            _ => label,
+                        };
+                        compact_link(&summary, width)
+                    }
+                }
+            } else {
+                compact_link(&icon, width)
+            };
             if let Some(reference) = reference {
                 row_links.push((start + link_lines.len(), line.width(), reference.url));
             }
@@ -1336,6 +1344,53 @@ mod tests {
             .iter()
             .all(|link| link.area.right() <= 120 && link.area.bottom() <= 30));
         assert_eq!(std::fs::read_to_string(&app.path).unwrap(), before);
+    }
+
+    #[test]
+    fn buildkite_tag_survives_reload_and_keeps_fetched_title_and_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = dir.path().join("events.jsonl");
+        let url = "https://buildkite.com/org/integration/builds/42";
+        let mut app = App::new(events.clone()).unwrap();
+        app.form.values = ["Check build".into(), "work".into()];
+        app.form.focus(LINKS_FIELD);
+        open_reference_editor(&mut app.form);
+        app.form
+            .references
+            .as_mut()
+            .unwrap()
+            .paste(&format!("{url} | Nightly"));
+        handle_reference_key(&mut app.form, KeyCode::Tab);
+        save_form(&mut app, None).unwrap();
+
+        let mut app = App::new(events).unwrap();
+        app.select_project(Some("work"));
+        let work = &app.selected_task().unwrap().task.work;
+        assert_eq!(references::title_links(work).next().unwrap().url, url);
+        let cache = dir.path().join("titles.json");
+        let titles = serde_json::json!({(url): {"title": "Integration build", "fetched_at": 1000}});
+        std::fs::write(&cache, titles.to_string()).unwrap();
+        app.pr_titles = pr_titles::Cache::load(cache);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let link = app.hyperlinks.iter().find(|link| link.url == url).unwrap();
+        let buffer = terminal.backend().buffer();
+        let text: String = (link.area.x..link.area.right())
+            .map(|x| buffer[(x, link.area.y)].symbol())
+            .collect();
+        assert_eq!(text, " [Nightly] Integration build");
+
+        open_edit_form(&mut app);
+        open_reference_editor(&mut app.form);
+        let editor = app.form.references.as_mut().unwrap();
+        editor.key(KeyCode::Up);
+        editor.key(KeyCode::Enter);
+        for _ in " | Nightly".chars() {
+            editor.key(KeyCode::Backspace);
+        }
+        handle_reference_key(&mut app.form, KeyCode::Tab);
+        assert!(app.form.work.link_tags.is_empty());
+        assert_eq!(app.form.work.design_docs, url);
     }
 
     #[test]

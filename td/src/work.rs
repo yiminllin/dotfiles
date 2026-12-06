@@ -74,6 +74,8 @@ pub struct WorkDetails {
     pub design_docs: String,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub link_labels: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub link_tags: std::collections::BTreeMap<String, String>,
     pub notes: String,
     pub reviewed_at: Option<String>,
 }

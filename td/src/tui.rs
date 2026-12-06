@@ -2363,8 +2363,14 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
             LINKS_FIELD => {
                 reference_labels = references::display_links(&form.work)
                     .into_iter()
-                    .map(|(icon, _, reference)| match reference {
-                        Some(reference) => references::link_label(&icon, &reference.label),
+                    .map(|(icon, _, reference, tag)| match reference {
+                        Some(reference) => {
+                            let label = match tag {
+                                Some(tag) => format!("[{tag}] {}", reference.label),
+                                None => reference.label,
+                            };
+                            references::link_label(&icon, &label)
+                        }
                         None => icon,
                     })
                     .collect::<Vec<_>>()

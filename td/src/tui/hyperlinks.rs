@@ -126,7 +126,7 @@ fn web_path_label(url: &str) -> Option<String> {
         (host, [""]) if host.ends_with(".chatgpt.site") => host.split('.').next()?,
         ("figma.com" | "www.figma.com", ["board" | "design" | "file", _, name, ..]) => name,
         ("flyzipline.atlassian.net", ["wiki", "spaces", _, "pages", _, name]) => name,
-        ("buildkite.com", [_, pipeline, "builds", number, ..]) => {
+        ("buildkite.com" | "www.buildkite.com", [_, pipeline, "builds", number, ..]) => {
             let pipeline = readable_slug(pipeline)?;
             return Some(format!("{pipeline} #{number}"));
         }
@@ -269,6 +269,7 @@ pub(super) fn web_link_kind(url: &str) -> (&'static str, &'static str) {
         host if is_reddit_host(host) || host == "redd.it" => ("Reddit", ""),
         "app.slack.com" | "teams.microsoft.com" => ("Thread", ""),
         host if host.ends_with(".slack.com") => ("Thread", ""),
+        "buildkite.com" | "www.buildkite.com" => ("Buildkite", ""),
         "baraza.platform.flyzipline.com" | "baraza2.platform.flyzipline.com" => ("Baraza", ""),
         "notion.so" | "www.notion.so" => ("Notion", ""),
         host if host.ends_with(".notion.site") => ("Notion", ""),

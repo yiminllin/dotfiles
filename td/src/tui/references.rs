@@ -11,9 +11,14 @@ pub(super) enum Kind {
 struct Artifact {
     kind: Kind,
     urls: Vec<String>,
+    tag: Option<String>,
 }
 
 impl Artifact {
+    fn tag_key(&self) -> String {
+        link_key(self.kind, &self.urls[0])
+    }
+
     fn icon(&self) -> &'static str {
         match self.kind {
             Kind::Jira => "",
@@ -34,6 +39,14 @@ impl Artifact {
                 None => hyperlinks::document_links(&value),
             },
         }
+    }
+}
+
+fn link_key(kind: Kind, url: &str) -> String {
+    match kind {
+        Kind::Jira => hyperlinks::normalize_jira(url),
+        Kind::Pr => hyperlinks::normalize_prs(url),
+        Kind::Document => url.into(),
     }
 }
 
@@ -96,6 +109,7 @@ fn document_artifacts(value: &str) -> impl Iterator<Item = Artifact> + '_ {
             seen.insert(url.clone()).then_some(Artifact {
                 kind: Kind::Document,
                 urls: vec![url],
+                tag: None,
             })
         })
 }
@@ -109,6 +123,7 @@ fn artifacts(work: &WorkDetails) -> Vec<Artifact> {
         links.into_iter().map(move |link| Artifact {
             kind,
             urls: vec![link.url],
+            tag: None,
         })
     };
     entries(Kind::Jira, jira_links(&work.jira))
@@ -118,12 +133,19 @@ fn artifacts(work: &WorkDetails) -> Vec<Artifact> {
                 vec![Artifact {
                     kind: Kind::Pr,
                     urls: links.into_iter().map(|link| link.url).collect(),
+                    tag: None,
                 }]
             } else {
                 entries(Kind::Pr, links).collect()
             }
         }))
         .chain(document_artifacts(&work.design_docs))
+        .map(|mut entry| {
+            if !work.link_tags.is_empty() {
+                entry.tag = work.link_tags.get(&entry.tag_key()).cloned();
+            }
+            entry
+        })
         .collect()
 }
 
@@ -155,11 +177,13 @@ pub(super) fn title_links(work: &WorkDetails) -> impl Iterator<Item = Reference>
         })
 }
 
-pub(super) fn display_links(work: &WorkDetails) -> Vec<(String, Kind, Option<Reference>)> {
+pub(super) fn display_links(
+    work: &WorkDetails,
+) -> Vec<(String, Kind, Option<Reference>, Option<String>)> {
     let entries = artifacts(work);
     let documents = hyperlinks::document_links(&work.design_docs);
     let mut links = Vec::new();
-    for entry in entries {
+    for mut entry in entries {
         for (index, mut reference) in entry.references().into_iter().enumerate() {
             if entry.kind == Kind::Document {
                 if let Some(document) = documents.iter().find(|doc| doc.url == reference.url) {
@@ -171,7 +195,7 @@ pub(super) fn display_links(work: &WorkDetails) -> Vec<(String, Kind, Option<Ref
                 }
             }
             let icon = if index == 0 { entry.icon() } else { " ↳" };
-            links.push((icon.into(), entry.kind, Some(reference)));
+            links.push((icon.into(), entry.kind, Some(reference), entry.tag.take()));
         }
     }
     for (value, empty, icon, kind) in [
@@ -184,7 +208,7 @@ pub(super) fn display_links(work: &WorkDetails) -> Vec<(String, Kind, Option<Ref
         (&work.prs, pr_links(&work.prs).is_empty(), "", Kind::Pr),
     ] {
         if empty && !value.trim().is_empty() {
-            links.push((link_label(icon, value.trim()), kind, None));
+            links.push((link_label(icon, value.trim()), kind, None, None));
         }
     }
     links
@@ -210,13 +234,16 @@ fn parse_link(token: &str) -> Option<Artifact> {
     Some(Artifact {
         kind,
         urls: vec![url],
+        tag: None,
     })
 }
 
 fn parse_draft(draft: &str) -> Option<Vec<Artifact>> {
+    let (links, tag) = draft.split_once(" |").unwrap_or((draft, ""));
+    let tag = tag.trim();
     let mut entries: Vec<Artifact> = Vec::new();
     let mut pr_index: Option<usize> = None;
-    for token in draft.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';')) {
+    for token in links.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';')) {
         if token.is_empty() {
             continue;
         }
@@ -229,6 +256,12 @@ fn parse_draft(draft: &str) -> Option<Vec<Artifact>> {
             pr_index = Some(entries.len());
         }
         entries.push(entry);
+    }
+    if !tag.is_empty() {
+        if entries.len() != 1 || tag.chars().any(char::is_control) {
+            return None;
+        }
+        entries[0].tag = Some(tag.into());
     }
     Some(entries)
 }
@@ -250,6 +283,7 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
         "Enter",
         "Add a link, edit the selected link, or accept pasted links",
     ),
+    (" | tag", "Add an optional tag to one link or PR stack"),
     ("↑ / ↓ / j / k", "Select a link"),
     (
         "x / J / K",
@@ -291,13 +325,24 @@ impl ReferenceEditor {
         ] {
             let old = before.iter().filter(|entry| entry.kind == kind);
             let new = self.entries.iter().filter(|entry| entry.kind == kind);
-            if !old.eq(new.clone()) {
+            if !old
+                .map(|entry| &entry.urls)
+                .eq(new.clone().map(|entry| &entry.urls))
+            {
                 *field = new
                     .map(|entry| entry.urls.join(" > "))
                     .collect::<Vec<_>>()
                     .join(separator);
             }
         }
+        work.link_tags = self
+            .entries
+            .into_iter()
+            .filter_map(|mut entry| {
+                let tag = entry.tag.take()?;
+                Some((entry.tag_key(), tag))
+            })
+            .collect();
     }
 
     fn accept(&mut self) -> bool {
@@ -313,15 +358,13 @@ impl ReferenceEditor {
                 .chain(&self.entries[end..])
             {
                 for url in &entry.urls {
-                    let normalized = match entry.kind {
-                        Kind::Jira => hyperlinks::normalize_jira(url),
-                        Kind::Pr => hyperlinks::normalize_prs(url),
-                        Kind::Document => url.clone(),
-                    };
-                    seen.insert(normalized);
+                    seen.insert(link_key(entry.kind, url));
                 }
             }
             for entry in &mut entries {
+                if seen.contains(&entry.urls[0]) {
+                    entry.tag = None;
+                }
                 entry.urls.retain(|url| seen.insert(url.clone()));
             }
             entries.retain(|entry| !entry.urls.is_empty());
@@ -394,6 +437,10 @@ impl ReferenceEditor {
             KeyCode::Enter | KeyCode::Char('e') => {
                 if let Some(entry) = self.entries.get(index) {
                     self.draft = entry.urls.join(" ");
+                    if let Some(tag) = &entry.tag {
+                        self.draft.push_str(" | ");
+                        self.draft.push_str(tag);
+                    }
                 }
                 self.cursor = self.draft.len();
                 self.editing = true;
@@ -461,6 +508,10 @@ impl ReferenceEditor {
                             .collect::<Vec<_>>()
                             .join(" → ")
                     };
+                    let label = match &entry.tag {
+                        Some(tag) => format!("[{tag}] {label}"),
+                        None => label,
+                    };
                     link_label(entry.icon(), &label)
                 },
             );
@@ -478,17 +529,14 @@ impl ReferenceEditor {
         }
         frame.render_widget(Paragraph::new(form_divider(area.width as usize)), divider);
         if self.editing {
+            let mode = if self.insert { "INSERT" } else { "NORMAL" };
             let message = if self.error {
-                "Use a URL, Jira key, #PR, or notes:path"
+                format!("{mode}  Check links and use only one entry per tag")
             } else {
-                "Paste links"
+                mode.to_owned()
             };
             frame.render_widget(
-                Paragraph::new(format!(
-                    "{}  {message}",
-                    if self.insert { "INSERT" } else { "NORMAL" },
-                ))
-                .style(Style::default().fg(if self.error {
+                Paragraph::new(message).style(Style::default().fg(if self.error {
                     paper_color("red", Color::Red)
                 } else {
                     accent()
@@ -523,7 +571,7 @@ mod tests {
         assert_eq!(work.design_docs, "https://www.google.com");
         let icons: Vec<_> = display_links(&work)
             .into_iter()
-            .map(|(icon, _, _)| icon)
+            .map(|(icon, ..)| icon)
             .collect();
         assert_eq!(icons, ["", "", " ↳", " ↳", ""]);
     }
@@ -535,11 +583,11 @@ mod tests {
             ..Default::default()
         };
         let links = display_links(&work);
-        let icons: Vec<_> = links.iter().map(|(icon, _, _)| icon.as_str()).collect();
+        let icons: Vec<_> = links.iter().map(|(icon, ..)| icon.as_str()).collect();
         assert_eq!(icons, ["", "", "", ""]);
         let urls: Vec<_> = links
             .iter()
-            .map(|(_, _, link)| link.as_ref().unwrap().url.as_str())
+            .map(|(_, _, link, _)| link.as_ref().unwrap().url.as_str())
             .collect();
         assert_eq!(
             urls,
@@ -562,7 +610,7 @@ mod tests {
         assert_eq!(
             links
                 .iter()
-                .map(|(icon, _, _)| icon.as_str())
+                .map(|(icon, ..)| icon.as_str())
                 .collect::<Vec<_>>(),
             ["", "", "", ""]
         );

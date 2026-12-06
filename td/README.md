@@ -356,6 +356,7 @@ and state. Use the displayed number for a category. Use `s` / `n` / `i` / `w` fo
   td stores relative paths and shows icons for docs, reviews, tables, and images.
   Opening local links depends on the terminal.
 - Paste one or more links, then press Enter to add them. You can paste links one at a time or all at once. Multiple PRs in the same entry form a stack in input order; put the base PR first. `www.` links default to HTTPS.
+- To add a board tag, enter `link | tag`. For example, `https://buildkite.com/org/pipeline/builds/42 | Nightly` shows `[Nightly]` beside the title with a Buildkite icon. Submit tagged entries one at a time. For a PR stack, the tag appears on the first PR. To remove a tag, edit the entry and delete the ` | tag` suffix.
 - Use arrows or `j`/`k` to select an entry. Enter edits it; `x` deletes it.
   `J`/`K` reorders entries of the same type. Esc cancels the current input.
 - Tab accepts the input and advances to the next field. Esc from the list returns
