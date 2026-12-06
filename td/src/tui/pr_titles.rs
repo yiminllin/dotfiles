@@ -24,6 +24,8 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(600);
 struct Entry {
     title: String,
     fetched_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pr_status: Option<title_lookup::PrStatus>,
 }
 
 #[derive(Default)]
@@ -68,6 +70,10 @@ impl Cache {
         self.entries
             .get(&cache_key(url))
             .map(|entry| entry.title.as_str())
+    }
+
+    pub(super) fn pr_status(&self, url: &str) -> Option<title_lookup::PrStatus> {
+        self.entries.get(&cache_key(url))?.pr_status
     }
 
     pub(super) fn is_loading(&self) -> bool {
@@ -135,15 +141,17 @@ impl Cache {
         let worker_url = url.clone();
         let (sender, result) = mpsc::channel();
         thread::spawn(move || {
-            let title = if !hyperlinks::jira_links(&worker_url).is_empty() {
-                title_lookup::jira_title(&worker_url, &worker_request)
+            let metadata = if !hyperlinks::jira_links(&worker_url).is_empty() {
+                title_lookup::jira_title(&worker_url, &worker_request).map(|title| (title, None))
             } else if !hyperlinks::pr_links(&worker_url).is_empty() {
-                title_lookup::pr_title(&worker_url, &worker_request)
+                title_lookup::pr_metadata(&worker_url, &worker_request)
             } else {
                 title_lookup::document_title(&worker_url, &worker_request)
+                    .map(|title| (title, None))
             };
-            let entry = title.map(|title| Entry {
+            let entry = metadata.map(|(title, pr_status)| Entry {
                 title,
+                pr_status,
                 fetched_at: OffsetDateTime::now_utc().unix_timestamp(),
             });
             if let Some(entry) = &entry {
@@ -212,6 +220,7 @@ mod tests {
         Entry {
             title: title.into(),
             fetched_at,
+            pr_status: None,
         }
     }
 

@@ -1,4 +1,4 @@
-use super::*;
+use super::{title_lookup::PrStatus, *};
 
 pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     let searching = matches!(app.mode, Mode::Search);
@@ -307,24 +307,28 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         for (icon, kind, reference) in references::display_links(work) {
             let label = reference.as_ref().map_or_else(
                 || icon.clone(),
-                |link| references::link_label(&icon, &link.label),
+                |link| references::link_label(icon.trim(), &link.label),
             );
             let title = reference
                 .as_ref()
                 .filter(|link| !work.link_labels.contains_key(&link.url))
                 .and_then(|link| app.pr_titles.title(&link.url));
-            let summary = match title {
-                Some(title) if kind == references::Kind::Document => {
-                    references::link_label(&icon, title)
-                }
-                Some(title)
-                    if links_column.width as usize >= Line::from(label.as_str()).width() + 6 =>
-                {
-                    format!("{label}  {title}")
-                }
-                _ => label,
-            };
-            let line = compact_link(&summary, links_column.width as usize);
+            let width = usize::from(links_column.width);
+            let line =
+                if let Some(link) = reference.as_ref().filter(|_| kind == references::Kind::Pr) {
+                    pr_link(label, title, app.pr_titles.pr_status(&link.url), width)
+                } else {
+                    let summary = match title {
+                        Some(title) if kind == references::Kind::Document => {
+                            references::link_label(&icon, title)
+                        }
+                        Some(title) if width >= Line::from(label.as_str()).width() + 6 => {
+                            format!("{label}  {title}")
+                        }
+                        _ => label,
+                    };
+                    compact_link(&summary, width)
+                };
             if let Some(reference) = reference {
                 row_links.push((start + link_lines.len(), line.width(), reference.url));
             }
@@ -517,6 +521,34 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             }
         }
     }
+}
+
+fn pr_link(
+    label: String,
+    title: Option<&str>,
+    status: Option<PrStatus>,
+    width: usize,
+) -> Line<'static> {
+    let (icon, color) = match status {
+        Some(PrStatus::Open) => ("", paper_color("green", Color::Rgb(80, 118, 21))),
+        Some(PrStatus::Draft) => ("", paper_color("secondary", Color::Rgb(82, 97, 116))),
+        Some(PrStatus::Queued) => ("", paper_color("amber", Color::Rgb(123, 101, 31))),
+        Some(PrStatus::Merged) => ("", Color::Rgb(112, 69, 158)),
+        Some(PrStatus::Closed) => ("", paper_color("red", Color::Rgb(177, 62, 53))),
+        None => ("", paper_color("disabled", Color::Rgb(140, 149, 159))),
+    };
+    let badge = Span::styled(icon, Style::default().fg(color));
+    let heading_width = Line::from(label.as_str()).width() + 1 + badge.width();
+    if heading_width > width {
+        return compact_link(&label, width);
+    }
+    let mut line = Line::from(vec![Span::raw(label), Span::raw(" "), badge]);
+    let remaining = width - heading_width;
+    if let Some(title) = title.filter(|_| remaining >= 6) {
+        line.spans.push(Span::raw(" "));
+        line.spans.extend(compact_link(title, remaining - 1).spans);
+    }
+    line
 }
 
 fn compact_link(label: &str, width: usize) -> Line<'static> {
@@ -1153,7 +1185,7 @@ mod tests {
                 .unwrap();
             assert!(lines[first].contains(""));
             assert!(lines[first + 1].contains("↳") && lines[first + 1].contains("#64311"));
-            assert!(lines[first + 2].contains("") && lines[first + 2].contains("#64312"));
+            assert!(lines[first + 2].contains(" #64312 "));
             assert_eq!(app.row_heights, [4]);
             let header = lines
                 .iter()
@@ -1224,8 +1256,10 @@ mod tests {
                 .map(|x| small.backend().buffer()[(x, link.area.y)].symbol())
                 .collect::<String>();
             let number = label
-                .split_once('#')
-                .map_or(label.as_str(), |(_, number)| number);
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .trim_start_matches('#');
             assert!(link.url.ends_with(&format!("/{number}")));
         }
         assert_eq!(std::fs::read_to_string(&app.path).unwrap(), before);
@@ -1319,8 +1353,8 @@ mod tests {
         assert_eq!(app.row_heights, [2], "cold start still shows PR numbers");
         let path = dir.path().join("pr-titles.json");
         let cache = serde_json::json!({
-            "https://github.com/ZiplineTeam/FlightSystems/pull/64310": {"title": "Camera 改善 observation interfaces ".repeat(4), "fetched_at": 1000},
-            "https://github.com/ZiplineTeam/FlightSystems/pull/64311": {"title": "Final title", "fetched_at": 1000},
+            "https://github.com/ZiplineTeam/FlightSystems/pull/64310": {"title": "Camera 改善 observation interfaces ".repeat(4), "fetched_at": 1000, "pr_status": "merged"},
+            "https://github.com/ZiplineTeam/FlightSystems/pull/64311": {"title": "Final title", "fetched_at": 1000, "pr_status": "queued"},
         });
         std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
         app.pr_titles = pr_titles::Cache::load(path);
@@ -1337,7 +1371,7 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect();
-            assert!(text.contains("#64310"));
+            assert!(text.contains(" #64310 "));
             assert_eq!(app.row_heights[0], 2);
             if width == 45 {
                 assert!(!text.contains("Camera"));
@@ -1345,9 +1379,15 @@ mod tests {
                 assert!(text.contains("Camera"));
                 let link = &app.hyperlinks[0];
                 let buffer = terminal.backend().buffer();
-                let number = &buffer[(link.area.x, link.area.y)];
-                let title = &buffer[(link.area.x + 10, link.area.y)];
+                let marker = &buffer[(link.area.x, link.area.y)];
+                let number = &buffer[(link.area.x + 2, link.area.y)];
+                let badge = &buffer[(link.area.x + 9, link.area.y)];
+                let title = &buffer[(link.area.x + 11, link.area.y)];
+                assert_eq!(marker.fg, number.fg);
                 assert_eq!(number.fg, Color::Rgb(114, 125, 134));
+                assert_eq!(badge.symbol(), "");
+                assert_eq!(badge.fg, Color::Rgb(112, 69, 158));
+                assert_eq!(title.symbol(), "C");
                 assert_eq!(title.fg, Color::Rgb(114, 125, 134));
                 assert!(!number.modifier.contains(Modifier::BOLD));
                 assert!(!title.modifier.contains(Modifier::BOLD));
@@ -1389,6 +1429,15 @@ mod tests {
                 "second PR is not visible at width {width}: {:?}",
                 app.hyperlinks
             );
+            let second = app
+                .hyperlinks
+                .iter()
+                .find(|link| link.url.ends_with("/pull/64311"))
+                .unwrap();
+            let badge = &terminal.backend().buffer()[(second.area.x + 9, second.area.y)];
+            assert_eq!(badge.symbol(), "");
+            assert_eq!(badge.fg, Color::Rgb(123, 101, 31));
+            assert!(second.area.right() > second.area.x + 9);
             assert!(app
                 .hyperlinks
                 .iter()
@@ -1423,7 +1472,9 @@ mod tests {
             let label = (link.area.x..link.area.right())
                 .map(|x| terminal.backend().buffer()[(x, link.area.y)].symbol())
                 .collect::<String>();
-            assert!(label.ends_with(expected));
+            let mut parts = label.split_whitespace();
+            assert_eq!(parts.nth(1), Some(expected));
+            assert_eq!(parts.next(), Some(""));
             assert!(link.url.ends_with(&format!("/{}", &expected[1..])));
         }
         let link = &app.hyperlinks[0];

@@ -313,18 +313,23 @@ without downloading them. For arXiv links it fetches the abstract page title.
 To name an existing web link, run `td edit <id> --link-label '<url>' 'My label'`.
 This name takes priority over fetched titles. Pass `''` to clear it.
 
-### Cached link titles
+### Cached link titles and PR status
 
-Work, Read, and Improve refresh missing titles and titles at least 10 minutes old in the background.
+GitHub PR links start with ``, or `↳` for later PRs in a stack. After the PR
+number, a colored icon shows `` Open, `` Draft, `` Queued, `` Merged,
+`` Closed, or `` Unknown. The title appears when there is room.
+
+Work, Read, and Improve fetch uncached links in the background and refresh them
+when the cache is at least 10 minutes old.
 They check tasks in the current project list after applying its filters.
 Requests run one at a time with a five-second timeout. `r` refreshes the selected
 task's links without waiting for the 10-minute interval. Failed requests keep
-existing titles. Jira summaries use the configured `jira` CLI for tickets on
+cached titles and PR status. Jira summaries use the configured `jira` CLI for tickets on
 `flyzipline.atlassian.net`. If no summary is available, td shows the ticket key.
 
 The cache is `$XDG_CACHE_HOME/td/pr-titles.json`, or
-`~/.cache/td/pr-titles.json` by default. It stores titles and refresh times by full
-link URL, separately from the task event log. Cached titles appear immediately;
+`~/.cache/td/pr-titles.json` by default. It stores titles, PR status, and refresh times
+by full link URL, separately from the task event log. Cached titles appear immediately;
 first-time fetches do not block navigation, editing, saving, or quitting. Quitting
 cancels an active refresh. Missing, corrupt, or unwritable caches do not prevent
 task entry. Deleting the cache is safe. Task descriptions are never overwritten.

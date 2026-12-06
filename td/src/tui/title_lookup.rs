@@ -10,6 +10,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
 
 use super::hyperlinks::jira_links;
 
@@ -31,7 +32,49 @@ pub(super) fn start(source: Source, reference: String) -> Receiver<Option<String
     receiver
 }
 
-pub(super) fn pr_title(reference: &str, request: &Request) -> Option<String> {
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PrStatus {
+    Open,
+    Draft,
+    Queued,
+    Merged,
+    Closed,
+}
+
+pub(super) fn pr_metadata(
+    reference: &str,
+    request: &Request,
+) -> Option<(String, Option<PrStatus>)> {
+    if !reference.starts_with("https://github.com/") {
+        return pr_title(reference, request).map(|title| (title, None));
+    }
+    let mut command = Command::new("gh");
+    command
+        .args([
+            "api", "graphql", "--hostname", "github.com",
+            "-f", "query=query($url: URI!) { resource(url: $url) { ... on PullRequest { title state isDraft mergeQueueEntry { position } } } }",
+            "-f", &format!("url={reference}"),
+        ])
+        .env("GH_PROMPT_DISABLED", "1");
+    parse_pr_metadata(&request.output(command)?)
+}
+
+fn parse_pr_metadata(raw: &str) -> Option<(String, Option<PrStatus>)> {
+    let response: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let pr = &response["data"]["resource"];
+    let status = match pr["state"].as_str() {
+        Some("MERGED") => Some(PrStatus::Merged),
+        Some("CLOSED") => Some(PrStatus::Closed),
+        Some("OPEN") if pr["mergeQueueEntry"].is_object() => Some(PrStatus::Queued),
+        Some("OPEN") if pr["isDraft"].as_bool() == Some(true) => Some(PrStatus::Draft),
+        Some("OPEN") => Some(PrStatus::Open),
+        _ => None,
+    };
+    Some((clean_title(pr["title"].as_str()?)?, status))
+}
+
+fn pr_title(reference: &str, request: &Request) -> Option<String> {
     let mut command = Command::new("gh");
     command
         .args(["pr", "view", reference, "--json", "title", "--jq", ".title"])
@@ -269,6 +312,29 @@ fn html_title(html: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_pr_status_distinguishes_queue_membership_from_open() {
+        use PrStatus::*;
+        for (state, draft, queued, expected) in [
+            ("OPEN", false, false, Open),
+            ("OPEN", true, false, Draft),
+            ("OPEN", false, true, Queued),
+            ("MERGED", false, false, Merged),
+            ("CLOSED", true, false, Closed),
+        ] {
+            let raw = serde_json::json!({"data": {"resource": {
+                "title": "  Fix   rendering ",
+                "state": state,
+                "isDraft": draft,
+                "mergeQueueEntry": queued.then(|| serde_json::json!({"position": 1})),
+            }}});
+            assert_eq!(
+                parse_pr_metadata(&raw.to_string()),
+                Some(("Fix rendering".into(), Some(expected)))
+            );
+        }
+    }
 
     #[test]
     fn confluence_page_ids_require_the_approved_host_and_numeric_ids() {

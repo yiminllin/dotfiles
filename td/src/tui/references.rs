@@ -17,8 +17,7 @@ impl Artifact {
     fn icon(&self) -> &'static str {
         match self.kind {
             Kind::Jira => "",
-            Kind::Pr if self.urls.len() > 1 => "",
-            Kind::Pr => "",
+            Kind::Pr => "",
             Kind::Document => self.urls[0]
                 .strip_prefix("notes:")
                 .map_or_else(|| hyperlinks::web_link_kind(&self.urls[0]).1, note_icon),
@@ -182,7 +181,7 @@ pub(super) fn display_links(work: &WorkDetails) -> Vec<(String, Kind, Option<Ref
             "",
             Kind::Jira,
         ),
-        (&work.prs, pr_links(&work.prs).is_empty(), "", Kind::Pr),
+        (&work.prs, pr_links(&work.prs).is_empty(), "", Kind::Pr),
     ] {
         if empty && !value.trim().is_empty() {
             links.push((link_label(icon, value.trim()), kind, None));
@@ -599,6 +598,6 @@ mod tests {
         let links = display_links(&work);
         assert_eq!(links[0].0, "");
         assert_eq!(links[1].0, " ↳");
-        assert_eq!(links[2].0, "");
+        assert_eq!(links[2].0, "");
     }
 }
