@@ -238,7 +238,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
 
 #[test]
 fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
-    for owned in [true, false] {
+    for (owned, live) in [(true, true), (false, true), (true, false)] {
         let dir = tempdir().unwrap();
         let events = dir.path().join("events.jsonl");
         let killed = dir.path().join("killed");
@@ -257,7 +257,7 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
             ],
         ));
         let stub = dir.path().join("tmux");
-        fs::write(&stub, "#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%%7\\texisting\\t%s\\t%s\\n' \"$OWNER_PID\" \"$CWD\";;\ndisplay-message) printf '@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
+        fs::write(&stub, "#!/bin/sh\ncase \"$1\" in\nlist-panes) if [ \"$LIVE\" = 1 ]; then printf '%%7\\texisting\\t%s\\t%s\\n' \"$OWNER_PID\" \"$CWD\"; fi;;\nlist-windows) printf '@8\\tother\\n@9\\t%s\\n' \"$OWNED\";;\ndisplay-message) printf '@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
         let done = |answer: &[u8]| {
             let mut child = Command::new(env!("CARGO_BIN_EXE_td"))
@@ -268,6 +268,7 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
                 .env("OWNER_PID", std::process::id().to_string())
                 .env("CWD", dir.path())
                 .env("OWNED", if owned { "existing" } else { "" })
+                .env("LIVE", if live { "1" } else { "0" })
                 .env("KILLED", &killed)
                 .env(
                     "PATH",

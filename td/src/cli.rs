@@ -276,7 +276,7 @@ pub fn run() -> Result<()> {
             };
             if let Some(target) = &target {
                 eprint!(
-                    "Complete {:?} and close {}? This interrupts Pi; unsaved work may be lost. [y/N] ",
+                    "Complete {:?} and close {}? Unsaved work may be lost. [y/N] ",
                     task.description,
                     target.label()
                 );

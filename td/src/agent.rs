@@ -298,11 +298,30 @@ pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
     if std::env::var_os("TMUX").is_none() {
         return Ok(None);
     }
-    let Some(session) = live_sessions()?
-        .into_iter()
-        .find(|session| session.matches(agent))
-    else {
-        return Ok(None);
+    let sessions = live_sessions()?;
+    let Some(session) = sessions.iter().find(|session| session.matches(agent)) else {
+        if sessions
+            .iter()
+            .any(|session| session.session_id == agent.session_id)
+        {
+            return Ok(None);
+        }
+        // A review window can still contain Diffview after its Pi pane exits.
+        let windows = tmux(&[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id}\t#{@td_agent_session}",
+        ])?;
+        let mut owned = windows.lines().filter_map(|line| {
+            let (window, owner) = line.split_once('\t')?;
+            (owner == agent.session_id).then_some(window)
+        });
+        return Ok(owned.next().and_then(|window| {
+            owned
+                .all(|other| other == window)
+                .then(|| CloseTarget::Window(window.to_owned()))
+        }));
     };
     let window = tmux(&[
         "display-message",
@@ -314,7 +333,7 @@ pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
     Ok(Some(if owner == agent.session_id {
         CloseTarget::Window(window.to_owned())
     } else {
-        CloseTarget::Pane(session.pane)
+        CloseTarget::Pane(session.pane.clone())
     }))
 }
 

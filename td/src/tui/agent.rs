@@ -347,7 +347,7 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
     frame.render_widget(block, popup);
     frame.render_widget(
         Paragraph::new(format!(
-            "Close {}.\n\nThis interrupts Pi. Unsaved work may be lost.\nSession history is kept.",
+            "Close {}.\n\nUnsaved work may be lost.\nSession history is kept.",
             target.label()
         ))
         .wrap(ratatui::widgets::Wrap { trim: true }),

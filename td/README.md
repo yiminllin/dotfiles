@@ -118,16 +118,15 @@ once to publish their identity for jumps and Active status.
 
 ### Completing a task with an agent
 
-`s` → Done (or `td done <task-id>`) asks before completing an item with a running Pi in
-its current tmux server. Confirming closes its td-created window, including
-Diffview and every other pane. This interrupts Pi and can discard unsaved work.
-Without td's ownership tag, only the Pi pane closes. This includes older td
-windows and externally created windows.
+`s` → Done (or `td done <task-id>`) asks before closing a linked Pi pane or a
+window owned by td. Confirming closes the whole td-owned window, including
+Diffview and every other pane, even if Pi has already exited. Without td's
+ownership tag, only the running Pi pane closes. Closing can discard unsaved work.
 
-Cancel leaves the task and session unchanged. Inactive sessions need no prompt.
-Completion keeps the saved session ID and history so `c` can reopen it. If closing
-fails after completion was saved, td reports that the item is Done but the agent
-could not be closed.
+Cancel leaves the task and session unchanged. Completion keeps the saved session
+ID and history so `c` can reopen it. tmux-resurrect skips td-owned windows instead
+of restoring them as shells. If closing fails after completion was saved, td
+reports that the item is Done but the agent could not be closed.
 
 ```bash
 td agent <task-id> --worktree /path/to/worktree --name "Review startup" # create and open
