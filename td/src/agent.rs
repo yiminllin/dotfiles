@@ -367,13 +367,14 @@ pub fn complete(path: &Path, task: &Task, target: Option<&CloseTarget>, actor: &
     Ok(())
 }
 
+/// Returns true if a new window was opened, or false if a live session was reused.
 pub fn open(
     path: &Path,
     task: &Task,
     worktree: Option<PathBuf>,
     session_id: Option<String>,
     name: Option<String>,
-) -> Result<()> {
+) -> Result<bool> {
     if std::env::var_os("TMUX").is_none() {
         bail!("Open agent needs tmux; run td inside a tmux session");
     }
@@ -410,7 +411,7 @@ pub fn open(
         tmux(&["switch-client", "-t", &pane])?;
         tmux(&["select-window", "-t", &pane])?;
         tmux(&["select-pane", "-t", &pane])?;
-        return Ok(());
+        return Ok(false);
     }
     let workspace = workspace(&agent.worktree)?;
     let mut command = Command::new("tmux");
@@ -465,5 +466,5 @@ pub fn open(
     tmux(&["switch-client", "-t", pane])?;
     tmux(&["select-window", "-t", pane])?;
     tmux(&["select-pane", "-t", pane])?;
-    Ok(())
+    Ok(true)
 }

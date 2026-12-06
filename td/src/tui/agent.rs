@@ -65,7 +65,12 @@ pub(super) fn begin(app: &mut App, configure: bool) -> Result<bool> {
         ];
         if !configure {
             match crate::agent::open(&app.path, &task, None, None, None) {
-                Ok(()) => return Ok(true),
+                Ok(created_window) => {
+                    if created_window && task.status == TaskStatus::Pending {
+                        set_selected_state(app, TaskState::InProgress)?;
+                    }
+                    return Ok(true);
+                }
                 Err(error) => app.agent_form.error = error.to_string(),
             }
         }

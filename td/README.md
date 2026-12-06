@@ -181,7 +181,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `a`: open the add form
 - `A` (Shift+a): add from a preset template
 - `e`: open the edit form for the selected task
-- `c`: open or jump to the task's Pi chat
+- `c`: open or jump to the task's Pi chat. Opening a new agent window moves a pending task to In progress.
 - `C`: agent settings; Session ID + Enter links through Agent Board, `dd` unlinks
 - `y`: copy the selected task's full description to the clipboard.
   Uses tmux clipboard forwarding inside tmux, or OSC 52 otherwise. Your terminal

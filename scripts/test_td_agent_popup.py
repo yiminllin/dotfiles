@@ -164,6 +164,7 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for_agent(False)
                 self.assertIsNone(popup.poll(), "saving settings must keep td open")
                 self.assertFalse(launch.exists(), "saving settings must not launch Pi")
+                self.assertNotIn(b'"state":"in_progress"', events.read_bytes())
                 send(b"c")
                 end = time.monotonic() + 5
                 while not launch.exists() and time.monotonic() < end:
@@ -175,10 +176,15 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual((root / "review-call").read_text().splitlines(),
                                  ["-c", "review $argv[1]", "--", "https://github.com/example/example/pull/123"])
                 self.assertEqual(popup.wait(timeout=5), 0)
+                self.assertIn(b'"state":"in_progress"', events.read_bytes())
                 agent_pane = tmux("display-message", "-p", "#{pane_id}")
                 self.assertEqual(tmux("display-message", "-p", "#{session_name}"), worktree.name)
                 self.assertEqual(tmux("show-option", "-qv", "@workspace_path"), str(worktree))
 
+                subprocess.check_call(
+                    [str(BINARY), "--events", str(events), "edit", task, "--state", "next"], env=env,
+                )
+                before_jump = events.read_bytes()
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -187,6 +193,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), agent_pane)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
+                self.assertEqual(events.read_bytes(), before_jump, "jumping must not change state")
 
                 popup = open_popup()
                 wait_for_dashboard()

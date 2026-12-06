@@ -189,7 +189,7 @@ pub fn run() -> Result<()> {
                 )?;
                 return crate::agent::save_link(&path, id, Some(agent));
             }
-            return crate::agent::open(&path, task, worktree, session, name);
+            return crate::agent::open(&path, task, worktree, session, name).map(|_| ());
         }
         Command::Show { id } => {
             let id = lookup_task_id(&tasks, &id)?;
