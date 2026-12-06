@@ -405,7 +405,8 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             if show_project {
                 cells.push(
                     Cell::from(if index == 0 {
-                        project_entry(project).to_owned()
+                        // Keep a cell for the wide glyph when Kitty receives erased blanks.
+                        format!("{}\u{2002}", project_entry(project))
                     } else {
                         String::new()
                     })
