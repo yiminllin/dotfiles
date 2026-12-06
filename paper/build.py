@@ -117,6 +117,9 @@ def nvim():
         -/green_wash DiffAdd DiffviewDiffAdd
         -/red_wash DiffDelete DiffviewDiffDelete DiffviewDiffAddAsDelete
         -/blue_wash DiffChange DiffviewDiffChange DiffviewReviewSourceRange
+        -/paper SnacksDiffContext
+        muted/surface SnacksDiffContextLineNr
+        ink_strong/surface/bold SnacksDiffHeader
         ink_strong/green_highlight/bold DiffText DiffviewDiffText DiffviewRightDiffText
         ink_strong/red_highlight/bold DiffviewLeftDiffText
         green/-/bold DiffviewFilePanelInsertions
@@ -260,7 +263,12 @@ def git():
     line-numbers-minus-style = "{C['red']}"
     line-numbers-plus-style = "{C['green']}"
     line-numbers-zero-style = "{C['muted']}"
+    hunk-header-style = "line-number {C['muted']}"
+    hunk-header-file-style = "{C['muted']}"
+    hunk-header-line-number-style = "{C['muted']}"
+    inline-hint-style = "{C['muted']}"
     hunk-header-decoration-style = "{C['border_strong']} box"
+    file-style = "{C['ink_strong']} bold"
     file-decoration-style = "{C['border_strong']} box"
 """
 
