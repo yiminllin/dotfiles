@@ -55,11 +55,11 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
   session and saves each answer in its own thread. Workers do not mirror the main conversation.
 - The main session receives questions and completed replies as background
   context. These updates do not interrupt it or start an extra model turn.
-- Workers read pinned Git source through `review_source`, even when the checkout
-  is on another branch. They can also use `read`, `grep`, `find`, `ls`, and
-  `ask_user_question`. Questions use the installed questionnaire extension's RPC
-  dialogs. Other tool calls are blocked. Ask the main session for edits,
-  arbitrary commands, or external research.
+- Workers use `review_source` for pinned Git source. They can read the current
+  worktree and the shared guide under `~/notes/`. Each request includes recent
+  replies from its own thread and a summary from the matching guide, when available.
+  Workers use `ask_user_question` to ask for clarification. Ask the main session
+  for edits, commands, or external research.
 - Workers have no tmux panes or Agent Board entries. Only the main review agent
   remains visible on the board.
 - Closing Diffview leaves work running in the main Pi session. Closing or

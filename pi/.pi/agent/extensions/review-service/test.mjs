@@ -49,6 +49,13 @@ const request = (comment, id, batch_id) => {
 const artifact = (value) => readJson(service.artifact(value));
 try {
   const a = request("a", "request-1");
+  Object.assign(a, { base_oid: "a".repeat(40), head_oid: "b".repeat(40) });
+  atomicJson(join(directory, "agent-requests", `${a.request_id}.json`), a);
+  atomicJson(join(directory, "guide.json"), { context: { base_oid: a.base_oid, head_oid: a.head_oid }, summary: "Pinned guide summary" });
+  atomicJson(join(directory, "diffview-review.json"), { comments: [
+    { local_id: "other", body: `Unrelated thread ${"x".repeat(60000)}` },
+    { local_id: "a", body: "Original comment A", replies: [{ body: "Previous reply A" }] },
+  ] });
   const b = request("b", "request-2");
   const c = request("c", "request-3");
   service.tick();
@@ -58,6 +65,9 @@ try {
   service.tick();
   assert.equal(children.length, 2, "independent threads run concurrently with bounded concurrency");
   assert.equal(forks, 2);
+  assert.match(children[0].commands[0].message, /Pinned guide summary[\s\S]*Original comment A[\s\S]*Previous reply A/);
+  assert.doesNotMatch(children[0].commands[0].message, /Unrelated thread/);
+  assert.doesNotMatch(children[1].commands[0].message, /Original comment A|Pinned guide summary/);
   assert.equal(artifact(a).status, "pending", "dispatch is not evidence of investigation");
   children[0].event({ type: "agent_start" });
   children[0].event({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "A\u2028B" } });

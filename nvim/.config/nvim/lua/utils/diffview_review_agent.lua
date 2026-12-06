@@ -114,7 +114,7 @@ function M.build_prompt(opts)
     "Comment: " .. body,
     "State (read-only): " .. opts.state_path,
     "The host persists and streams your answer; answer normally, without writing artifacts.",
-    "Read shared state for all current comments and previous replies. Inspect relevant code and give a source-backed answer.",
+    "You may read the current worktree and shared guide, including under ~/notes/. Use review_source for the pinned comparison and read/grep/find for current files. Use the supplied thread excerpts and your thread session; do not read the entire shared state. Inspect relevant code and give a source-backed answer.",
     "Edit tracked working-tree files only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
     "Only the main review agent owns guide updates. Report any changed understanding in your answer.",
   }, "\n")
