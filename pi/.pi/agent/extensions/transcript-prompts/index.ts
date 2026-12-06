@@ -1,11 +1,12 @@
 import { AssistantMessageComponent, SkillInvocationMessageComponent, UserMessageComponent, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Input, SelectList, Text, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { Input, SelectList, Text, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
 
 // Pi 1.6 internals: the fullscreen scroll box owns the rendered document.
 // Use component identity for scroll targets: text can repeat, and live components can lack an ID.
 const MARK_ENTRY = "transcript-reply-mark";
 const ZONE_START = "\x1b]133;A\x07";
 const BOOKMARK = "󰃀";
+const MAX_PREVIEW_ROWS = 4;
 
 type RenderedComponent = {
   text?: unknown;
@@ -244,14 +245,21 @@ export default function (pi: ExtensionAPI) {
               }
             }
           }
-          const items = messages.map(({ text, isReply, id }, i) => ({
-            value: String(i),
-            id,
-            isReply,
-            text: replaceControlCharacters(stripTerminalSequences(text).replace(/\s+/g, " ").trim()),
-          })).reverse();
+          const oneLine = (text: string) => replaceControlCharacters(text).replace(/\s+/g, " ").trim();
+          const clipLabel = (text: string, width: number) => stripTerminalSequences(truncateToWidth(text, width, "…"));
+          const items = messages.map(({ text, id }, i) => {
+            const plain = stripTerminalSequences(text).trim();
+            const firstLine = plain.split(/\r\n|\r|\n/, 1)[0];
+            return {
+              value: String(i),
+              id,
+              searchText: oneLine(plain).toLowerCase(),
+              label: clipLabel(oneLine(firstLine), 60),
+            };
+          }).reverse();
           const muted = (line: string) => theme.fg("muted", line);
           const panel = (line: string) => theme.bg("customMessageBg", line);
+          const messageBackground = (line: string) => theme.bg("userMessageBg", line);
           const border = (line: string) => panel(theme.fg("border", line));
           const fit = (line: string, width: number) => truncateToWidth(line, width, "", true);
           let bodyWidth = 0;
@@ -267,16 +275,32 @@ export default function (pi: ExtensionAPI) {
             scrollInfo: muted,
             noMatch: () => muted(markedOnly && !input.getValue() ? "  No marked messages" : "  No matching messages"),
           };
+          let listHeight = tui.terminal.rows;
+          function getLayout() {
+            const gap = listHeight >= 11;
+            // Four border rows, one filter row, and one status row.
+            const contentHeight = listHeight - (gap ? 7 : 6);
+            const previewHeight = Math.max(1, Math.min(MAX_PREVIEW_ROWS, Math.floor(contentHeight / 2)));
+            const visible = Math.max(1, Math.min(10, contentHeight - previewHeight));
+            return { gap, previewHeight, visible };
+          }
           function makeList() {
             const query = input.getValue().trim().toLowerCase();
-            const visible = Math.max(1, Math.min(10, tui.terminal.rows - 7));
-            const matches = items.filter(({ text, id }) =>
-              (!markedOnly || (id && marked.has(id))) && text.toLowerCase().includes(query),
-            ).map(({ value, text, isReply, id }) => ({
-              value,
-              label: `${id && marked.has(id) ? BOOKMARK : " "} ${isReply ? "  󰚩" : "󰀄"}: ${text}`,
-            }));
-            const list = new SelectList(matches, visible, listTheme);
+            listHeight = tui.terminal.rows;
+            const { visible } = getLayout();
+            const matches = items.filter(({ searchText, id }) =>
+              (!markedOnly || (id && marked.has(id))) && searchText.includes(query),
+            );
+            const list = new SelectList(matches, visible, listTheme, {
+              truncatePrimary: ({ item, text, isSelected, maxWidth }) => {
+                const { id, isReply } = messages[Number(item.value)];
+                const mark = id && marked.has(id) ? BOOKMARK : " ";
+                const icon = isReply ? "  " + theme.fg("success", "󰚩") : theme.fg("accent", "󰀄");
+                const prefix = `${mark} ${icon}`;
+                const label = clipLabel(`: ${text}`, maxWidth - visibleWidth(prefix));
+                return prefix + theme.fg(isReply && !isSelected ? "muted" : "text", label);
+              },
+            });
             let nearest = 0;
             let distance = Infinity;
             for (let i = 0; i < matches.length; i++) {
@@ -305,19 +329,56 @@ export default function (pi: ExtensionAPI) {
             render(width: number) {
               if (width < 4) return [];
               bodyWidth = width - 2;
-              const heading = truncateToWidth(`─ ${title} `, bodyWidth, "");
+              if (listHeight !== tui.terminal.rows) {
+                const value = list.getSelectedItem()?.value;
+                ({ list, matches } = makeList());
+                const index = matches.findIndex((item) => item.value === value);
+                if (index >= 0) list.setSelectedIndex(index);
+              }
               const rule = "─".repeat(bodyWidth);
-              const row = (line: string) => border("│") + panel(theme.fg("text", fit(line, bodyWidth))) + border("│");
-              const footer = filtering
-                ? " ↑/↓ Move   Tab Mark/unmark   Enter Lock filter   Esc Close"
-                : " j/k Move   / Filter   m Mark/unmark   Enter Jump   Esc Close";
+              const topBorder = (label: string) => {
+                const heading = truncateToWidth(` ${label} `, bodyWidth - 1, "");
+                const tail = "─".repeat(bodyWidth - 1 - visibleWidth(heading));
+                return panel(theme.fg("border", "╭─") + theme.fg("accent", heading) + theme.fg("border", tail + "╮"));
+              };
+              const row = (line: string, background = panel) =>
+                border("│") + background(theme.fg("text", fit(line, bodyWidth))) + border("│");
+              const { gap, previewHeight, visible } = getLayout();
+              const listRows = list.render(bodyWidth);
+              const picker = Array.from({ length: visible }, (_, i) => {
+                const line = listRows[i];
+                return row(line ?? "", line && i % 2 === 1 ? messageBackground : panel);
+              });
+              const count = listRows[visible] ?? "";
+              const hint = filtering ? "Tab Mark · Enter Apply " : "/ Filter · m Mark · Enter Jump ";
+              const hintPadding = bodyWidth - visibleWidth(count) - visibleWidth(hint);
+              const status = row(count + (hintPadding > 0 ? " ".repeat(hintPadding) + theme.fg("dim", hint) : ""));
+
+              const selectedItem = list.getSelectedItem();
+              const messageEntry = selectedItem && messages[Number(selectedItem.value)];
+              const previewTitle = messageEntry ? (messageEntry.isReply ? "Reply preview" : "Prompt preview") : "Preview";
+              let lines: string[] = [];
+              if (messageEntry && bodyWidth >= 8) {
+                const previewWidth = bodyWidth - 4;
+                const message = stripTerminalSequences(messageEntry.text).trim();
+                const clean = message.split(/\r\n|\r|\n/, previewHeight + 1).map(replaceControlCharacters).join("\n");
+                lines = wrapTextWithAnsi(clean, previewWidth);
+                if (lines.length > previewHeight) {
+                  lines.length = previewHeight;
+                  lines[previewHeight - 1] = truncateToWidth(lines[previewHeight - 1], previewWidth - 1, "") + "…";
+                }
+              }
+              const bottomBorder = border("╰" + rule + "╯");
               return [
-                border("╭" + heading + "─".repeat(bodyWidth - visibleWidth(heading)) + "╮"),
-                ...(filtering || input.getValue().trim() ? input.render(bodyWidth - 1).map((line) => row(" " + line)) : []),
-                ...list.render(bodyWidth).map(row),
-                border("├" + rule + "┤"),
-                row(muted(truncateToWidth(footer, bodyWidth))),
-                border("╰" + rule + "╯"),
+                topBorder(title),
+                row(filtering || input.getValue().trim() ? " " + input.render(bodyWidth - 1)[0] : ""),
+                ...picker,
+                status,
+                bottomBorder,
+                ...(gap ? [panel(" ".repeat(width))] : []),
+                topBorder(previewTitle),
+                ...Array.from({ length: previewHeight }, (_, i) => row("  " + (lines[i] ?? ""), messageBackground)),
+                bottomBorder,
               ];
             },
             invalidate() {
