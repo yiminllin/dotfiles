@@ -31,6 +31,7 @@ fn replays_create_update_done_delete_order() {
                 blocked: Some(true),
                 work: None,
                 improve_category: None,
+                pinned: None,
             },
         ),
         event(task_id, "2026-06-07T12:00:00Z", Event::TaskCompleted),

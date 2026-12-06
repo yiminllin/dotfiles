@@ -57,6 +57,8 @@ pub enum Event {
         work: Option<crate::work::WorkDetails>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         improve_category: Option<crate::improve::ImproveCategory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pinned: Option<bool>,
     },
     TaskAgentLinked {
         agent: Option<crate::agent::AgentSession>,
@@ -128,6 +130,7 @@ pub struct Task {
     pub estimate: Option<String>,
     pub state: TaskState,
     pub status: TaskStatus,
+    pub pinned: bool,
     pub created_at: Option<String>,
     pub modified_at: Option<String>,
     pub completed_at: Option<String>,
@@ -144,6 +147,10 @@ pub struct Task {
 }
 
 impl Task {
+    pub(crate) fn is_pinned_pending(&self) -> bool {
+        self.pinned && self.status == TaskStatus::Pending
+    }
+
     pub fn state_label(&self) -> &'static str {
         if self.status == TaskStatus::Completed {
             "Done"
@@ -498,6 +505,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                     estimate: estimate.clone(),
                     state: TaskState::None,
                     status: TaskStatus::Pending,
+                    pinned: false,
                     created_at: Some(envelope.at.clone()),
                     modified_at: Some(envelope.at.clone()),
                     completed_at: None,
@@ -519,6 +527,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
             estimate,
             work,
             improve_category,
+            pinned,
             ..
         } => {
             if let Some(task) = tasks.get_mut(&envelope.task_id) {
@@ -536,6 +545,9 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                 }
                 if let Some(category) = improve_category {
                     task.improve_category = *category;
+                }
+                if let Some(pinned) = pinned {
+                    task.pinned = *pinned;
                 }
                 if let Some(work) = work {
                     task.work.clone_from(work);
@@ -557,6 +569,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                 if task.cadence.is_none() {
                     task.status = TaskStatus::Completed;
                 }
+                task.pinned = false;
                 task.completed_at = Some(envelope.at.clone());
                 task.modified_at = Some(envelope.at.clone());
                 task.event_count += 1;

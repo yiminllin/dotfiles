@@ -9,7 +9,7 @@ use crossterm::{
 };
 use ratatui::{
     backend::{Backend, CrosstermBackend},
-    buffer::Buffer,
+    buffer::{Buffer, Cell},
     layout::Rect,
     text::Line,
 };
@@ -20,7 +20,7 @@ pub(super) struct Reference {
     pub url: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Hyperlink {
     pub area: Rect,
     pub url: String,
@@ -334,46 +334,80 @@ fn references(value: &str, parse: impl Fn(&str) -> Option<(String, String)>) -> 
     result
 }
 
-// Ratatui 0.29 has no hyperlink field on Cell. Repaint linked rows after its
-// normal diff, preserving cell styles and clearing links left by the last frame.
-pub(super) fn encode(
-    buffer: &Buffer,
-    previous_rows: &[u16],
-    links: &[Hyperlink],
-) -> io::Result<Vec<u8>> {
-    let rows: BTreeSet<_> = previous_rows
-        .iter()
-        .copied()
-        .chain(links.iter().map(|link| link.area.y))
-        .filter(|y| *y >= buffer.area.y && *y < buffer.area.bottom())
-        .collect();
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut output = Vec::new();
-    {
-        let mut backend = CrosstermBackend::new(&mut output);
-        queue!(backend, SavePosition)?;
-        write!(backend, "\x1b]8;;\x1b\\")?;
+// Ratatui has no hyperlink field on Cell. Restore OSC 8 after its normal
+// diff, but leave identical linked rows alone.
+#[derive(Default)]
+pub(super) struct LinkPainter {
+    area: Rect,
+    rows: BTreeMap<u16, LinkedRow>,
+}
+
+struct LinkedRow {
+    cells: Vec<Cell>,
+    links: Vec<Hyperlink>,
+}
+
+impl LinkPainter {
+    pub(super) fn encode(&mut self, buffer: &Buffer, links: &[Hyperlink]) -> io::Result<Vec<u8>> {
+        if self.area != buffer.area {
+            self.area = buffer.area;
+            self.rows.clear();
+        }
+        let mut by_row = BTreeMap::<_, Vec<_>>::new();
+        for link in links {
+            if link.area.y >= self.area.y && !self.area.intersection(link.area).is_empty() {
+                by_row.entry(link.area.y).or_default().push(link);
+            }
+        }
+        let rows: BTreeSet<_> = self.rows.keys().chain(by_row.keys()).copied().collect();
+        let mut output = Vec::new();
         for y in rows {
+            let links = by_row.remove(&y).unwrap_or_default();
+            let start = usize::from(y - self.area.y) * usize::from(self.area.width);
+            let cells = &buffer.content[start..start + usize::from(self.area.width)];
+            if self.rows.get(&y).is_some_and(|previous| {
+                previous.cells == cells && previous.links.iter().eq(links.iter().copied())
+            }) {
+                continue;
+            }
+
+            let first = output.is_empty();
+            let mut backend = CrosstermBackend::new(&mut output);
+            if first {
+                queue!(backend, SavePosition)?;
+                write!(backend, "\x1b]8;;\x1b\\")?;
+            }
             paint(
                 &mut backend,
                 buffer,
-                Rect::new(buffer.area.x, y, buffer.area.width, 1),
+                Rect::new(self.area.x, y, self.area.width, 1),
             )?;
+            for link in &links {
+                // A stable id joins wrapped fragments into one terminal hyperlink.
+                use std::hash::{Hash, Hasher};
+                let mut id = std::collections::hash_map::DefaultHasher::new();
+                link.url.hash(&mut id);
+                write!(backend, "\x1b]8;id=td-{:x};{}\x1b\\", id.finish(), link.url)?;
+                paint(&mut backend, buffer, link.area)?;
+                write!(backend, "\x1b]8;;\x1b\\")?;
+            }
+            if links.is_empty() {
+                self.rows.remove(&y);
+            } else {
+                self.rows.insert(
+                    y,
+                    LinkedRow {
+                        cells: cells.to_vec(),
+                        links: links.into_iter().cloned().collect(),
+                    },
+                );
+            }
         }
-        for link in links {
-            // A stable id joins wrapped fragments into one terminal hyperlink.
-            use std::hash::{Hash, Hasher};
-            let mut id = std::collections::hash_map::DefaultHasher::new();
-            link.url.hash(&mut id);
-            write!(backend, "\x1b]8;id=td-{:x};{}\x1b\\", id.finish(), link.url)?;
-            paint(&mut backend, buffer, link.area)?;
-            write!(backend, "\x1b]8;;\x1b\\")?;
+        if !output.is_empty() {
+            queue!(output, RestorePosition)?;
         }
-        queue!(backend, RestorePosition)?;
+        Ok(output)
     }
-    Ok(output)
 }
 
 fn paint(
@@ -580,20 +614,33 @@ mod tests {
     }
 
     #[test]
-    fn repaint_emits_links_and_clears_previous_rows() {
+    fn repaint_updates_only_changed_link_rows_and_clears_removed_links() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 2));
         buffer.set_string(1, 0, "FSW-1", ratatui::style::Style::default());
-        let link = Hyperlink {
-            area: Rect::new(1, 0, 5, 1),
-            url: "https://example.com/FSW-1".into(),
-        };
-        let bytes = encode(&buffer, &[], &[link]).unwrap();
-        let text = String::from_utf8(bytes).unwrap();
+        buffer.set_string(1, 1, "FSW-2", ratatui::style::Style::default());
+        let mut links = [0, 1].map(|y| Hyperlink {
+            area: Rect::new(1, y, 5, 1),
+            url: format!("https://example.com/FSW-{}", y + 1),
+        });
+        let mut painter = LinkPainter::default();
+        let text = String::from_utf8(painter.encode(&buffer, &links).unwrap()).unwrap();
         assert!(text.contains("https://example.com/FSW-1\x1b\\"));
-        assert!(text.contains("FSW-1"));
-        let cleared = String::from_utf8(encode(&buffer, &[0], &[]).unwrap()).unwrap();
+        assert!(text.contains("https://example.com/FSW-2\x1b\\"));
+        assert!(painter.encode(&buffer, &links).unwrap().is_empty());
+
+        buffer[(1, 0)].set_fg(ratatui::style::Color::Blue);
+        let changed = String::from_utf8(painter.encode(&buffer, &links).unwrap()).unwrap();
+        assert!(changed.contains("https://example.com/FSW-1\x1b\\"));
+        assert!(!changed.contains("https://example.com/FSW-2\x1b\\"));
+
+        links[1].url.push_str("?changed");
+        let changed = String::from_utf8(painter.encode(&buffer, &links).unwrap()).unwrap();
+        assert!(changed.contains("https://example.com/FSW-2?changed\x1b\\"));
+        assert!(!changed.contains("https://example.com/FSW-1\x1b\\"));
+
+        let cleared = String::from_utf8(painter.encode(&buffer, &[]).unwrap()).unwrap();
         assert!(cleared.contains("\x1b]8;;\x1b\\"));
         assert!(!cleared.contains("https://"));
-        assert!(encode(&buffer, &[99], &[]).unwrap().is_empty());
+        assert!(painter.encode(&buffer, &[]).unwrap().is_empty());
     }
 }

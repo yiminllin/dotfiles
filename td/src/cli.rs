@@ -262,6 +262,7 @@ pub fn run() -> Result<()> {
                     blocked: None,
                     work,
                     improve_category: None,
+                    pinned: None,
                 },
             )
         }

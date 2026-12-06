@@ -197,6 +197,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("a / e / A", "Add / Edit / Add from template"),
     ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
+    ("*", "Pin or unpin the selected pending task"),
     ("c / C", "Open Pi chat / Agent settings"),
     ("y", "Copy description"),
     ("m", "Mark tasks to merge"),
@@ -291,6 +292,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
     let mut rows = Vec::new();
     let mut row_links = Vec::new();
     let mut heights = Vec::new();
+    let mut pinned = None;
     for (task_index, view) in visible.iter().enumerate() {
         let task = &view.task;
         let work = &task.work;
@@ -381,14 +383,12 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let height = description.lines.len().max(link_lines.len());
         for index in 0..height {
             let line = description.lines.get(index).cloned().unwrap_or_default();
-            let mut cells =
-                vec![
-                    Cell::from(if index == 0 { state_entry } else { "" }).style(if index == 0 {
-                        task_state_style(task)
-                    } else {
-                        Style::default()
-                    }),
-                ];
+            let state_cell = if index == 0 {
+                Cell::from(state_entry).style(task_state_style(task))
+            } else {
+                Cell::default()
+            };
+            let mut cells = vec![state_cell];
             if merging {
                 let badge = match (index, mark) {
                     (0, Some(0)) => Cell::from("[1]").style(
@@ -433,6 +433,9 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             ]);
             rows.push(Row::new(cells).style(style));
         }
+        if task.is_pinned_pending() {
+            pinned.get_or_insert(start..start).end = rows.len();
+        }
         heights.push(rows.len() - start);
     }
     if visible.is_empty() {
@@ -457,7 +460,9 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
     app.selected = app.selected.min(heights.len().saturating_sub(1));
     let height = heights.get(app.selected).copied().unwrap_or(1);
     app.selected_line = app.selected_line.min(height.saturating_sub(1));
-    let selected_row = heights.iter().take(app.selected).sum::<usize>() + app.selected_line;
+    let selected_start = heights.iter().take(app.selected).sum::<usize>();
+    let selected_end = selected_start + heights.get(app.selected).copied().unwrap_or(0);
+    let selected_row = selected_start + app.selected_line;
     app.row_heights = heights;
     app.half_page = (body.height.saturating_sub(4) as usize / 2).max(1);
     app.table_state.select((!is_empty).then_some(selected_row));
@@ -468,11 +473,14 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         body.width,
         inner.height.saturating_sub(2),
     );
-    let border = TaskBorder::new(&app.row_heights, app.selected);
+    let border = TaskBorders {
+        selected: selected_start..selected_end,
+        pinned,
+    };
     if rows_area.height > 0 && std::mem::take(&mut app.center_selected_task) && !is_empty {
         let viewport = usize::from(rows_area.height);
         *app.table_state.offset_mut() = if height + 2 <= viewport {
-            border.start.saturating_sub((viewport - height - 2) / 2)
+            selected_start.saturating_sub((viewport - height - 2) / 2)
         } else {
             selected_row.saturating_sub(viewport / 2)
         };
@@ -1514,11 +1522,16 @@ mod tests {
     fn hyperlinks_track_visible_cells_and_clear_when_opening_forms() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.form.values = ["Unlinked task".into(), "work".into()];
+        save_form(&mut app, None).unwrap();
         app.form.values = ["Linked task".into(), "work".into()];
         app.form.work.jira = "FSW-65048".into();
         app.form.work.prs = "#64310 > #64311; https://github.com/other/repo/pull/42".into();
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
+        for key in ['*', 'j', '*'] {
+            handle_key(&mut app, KeyCode::Char(key)).unwrap();
+        }
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert_eq!(app.hyperlinks.len(), 4, "each PR number has its own link");
@@ -1552,16 +1565,17 @@ mod tests {
         assert_eq!(urls.len(), 4);
         assert!(urls.contains("https://github.com/other/repo/pull/42"));
         assert!(urls.contains("https://github.com/ZiplineTeam/FlightSystems/pull/64310"));
-        let previous: Vec<_> = app.hyperlinks.iter().map(|link| link.area.y).collect();
+        let mut painter = super::super::hyperlinks::LinkPainter::default();
+        painter
+            .encode(terminal.backend().buffer(), &app.hyperlinks)
+            .unwrap();
         handle_key(&mut app, KeyCode::Char('e')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert!(app.hyperlinks.is_empty());
-        let encoded = super::super::hyperlinks::encode(
-            terminal.backend().buffer(),
-            &previous,
-            &app.hyperlinks,
-        )
-        .unwrap();
+        let encoded = painter
+            .encode(terminal.backend().buffer(), &app.hyperlinks)
+            .unwrap();
+        assert!(!encoded.is_empty());
         assert!(!encoded
             .windows(b"\x1b]8;id=".len())
             .any(|part| part == b"\x1b]8;id="));

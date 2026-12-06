@@ -190,6 +190,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
                 state: None,
                 blocked: None,
                 improve_category: None,
+                pinned: None,
                 work: Some(td::work::WorkDetails {
                     category: td::work::WorkCategory::Review,
                     prs: "https://github.com/example/repo/pull/42".into(),

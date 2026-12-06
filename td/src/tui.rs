@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io, path::PathBuf, sync::OnceLock};
+use std::{collections::HashMap, io, ops::Range, path::PathBuf, sync::OnceLock};
 
 use anyhow::Result;
 use crossterm::{
@@ -922,6 +922,13 @@ impl App {
                     .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok());
                 (std::cmp::Reverse(completed), view.task.id)
             });
+        } else {
+            tasks.sort_by_key(|view| {
+                (
+                    view.task.status != TaskStatus::Completed,
+                    !view.task.is_pinned_pending(),
+                )
+            });
         }
         tasks
     }
@@ -1025,7 +1032,7 @@ impl App {
 
 fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) -> Result<()> {
     use io::Write;
-    let mut linked_rows = Vec::new();
+    let mut link_painter = hyperlinks::LinkPainter::default();
     let mut redraw = true;
     loop {
         let saving = app
@@ -1057,10 +1064,11 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
         redraw |= app.agents.refresh(has_agents);
         if redraw {
             let painted = terminal.draw(|frame| draw(frame, &mut app))?;
-            let output = hyperlinks::encode(painted.buffer, &linked_rows, &app.hyperlinks)?;
-            linked_rows = app.hyperlinks.iter().map(|link| link.area.y).collect();
-            terminal.backend_mut().write_all(&output)?;
-            io::Write::flush(terminal.backend_mut())?;
+            let output = link_painter.encode(painted.buffer, &app.hyperlinks)?;
+            if !output.is_empty() {
+                terminal.backend_mut().write_all(&output)?;
+                io::Write::flush(terminal.backend_mut())?;
+            }
             redraw = false;
         }
         let wakeup = if app.pr_titles.is_loading()
@@ -1109,6 +1117,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
             if key.kind == KeyEventKind::Press {
                 if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
                     terminal.clear()?;
+                    link_painter = hyperlinks::LinkPainter::default();
                 } else if handle_key_event(&mut app, key)? {
                     return Ok(());
                 }
@@ -1133,6 +1142,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                     )?;
                     enable_raw_mode()?;
                     terminal.clear()?;
+                    link_painter = hyperlinks::LinkPainter::default();
                 }
                 if let Some(description) = app.clipboard.take() {
                     clipboard::copy(terminal.backend_mut(), &description)?;
@@ -1529,6 +1539,27 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         KeyCode::Char('s') if app.selected_task().is_some() => open_state_picker(app),
         KeyCode::Char('S') => cycle_state(app)?,
+        KeyCode::Char('*') => {
+            if let Some(view) = app
+                .selected_task()
+                .filter(|view| view.task.status == TaskStatus::Pending)
+            {
+                append_selected(
+                    app,
+                    Event::TaskUpdated {
+                        description: None,
+                        project: None,
+                        priority: None,
+                        estimate: None,
+                        state: None,
+                        blocked: None,
+                        work: None,
+                        improve_category: None,
+                        pinned: Some(!view.task.pinned),
+                    },
+                )?;
+            }
+        }
         KeyCode::Char('g') if repeated => app.selected = 0,
         KeyCode::Char('z') if repeated => app.center_selected_task = true,
         KeyCode::Char(prefix @ ('g' | 'z')) => app.list_prefix = Some(prefix),
@@ -1664,6 +1695,7 @@ fn work_update(work: WorkDetails) -> Event {
         blocked: None,
         work: Some(work),
         improve_category: None,
+        pinned: None,
     }
 }
 
@@ -1700,6 +1732,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
             blocked: None,
             work: save_details.then(|| work.clone()),
             improve_category: is_improve.then_some(app.form.improve_category),
+            pinned: None,
         }
     } else {
         Event::TaskCreated {
@@ -1731,6 +1764,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
                 blocked: None,
                 work: None,
                 improve_category: Some(app.form.improve_category),
+                pinned: None,
             },
         )?);
     }
@@ -1809,6 +1843,7 @@ fn set_selected_state(app: &mut App, state: TaskState) -> Result<()> {
             blocked: None,
             work: None,
             improve_category: None,
+            pinned: None,
         };
         let mut events = Vec::new();
         if view.task.state != state {
@@ -2091,56 +2126,77 @@ fn draw(frame: &mut Frame, app: &mut App) {
     draw_dashboard(frame, app);
 }
 
-struct TaskBorder {
-    start: usize,
-    end: usize,
+struct TaskBorders {
+    selected: Range<usize>,
+    pinned: Option<Range<usize>>,
 }
 
-impl TaskBorder {
-    fn new(heights: &[usize], selected: usize) -> Self {
-        let start = heights.iter().take(selected).sum();
-        Self {
-            start,
-            end: start + heights.get(selected).copied().unwrap_or(0),
+impl TaskBorders {
+    // A shared boundary belongs to the selection border, so it takes only one line.
+    fn margins(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let Range { start, end } = self.selected;
+        [(start, true), (end, false)]
+            .into_iter()
+            .filter(move |_| start < end)
+            .chain(self.pinned.iter().flat_map(move |pinned| {
+                [(pinned.start, true), (pinned.end, false)]
+                    .into_iter()
+                    .filter(move |&(row, _)| row != start && row != end)
+            }))
+    }
+
+    fn rows<'a>(&self, mut rows: Vec<Row<'a>>) -> Vec<Row<'a>> {
+        for (boundary, top) in self.margins() {
+            let index = boundary - usize::from(!top);
+            let row = std::mem::take(&mut rows[index]);
+            rows[index] = if top {
+                row.top_margin(1)
+            } else {
+                row.bottom_margin(1)
+            };
         }
+        rows
     }
 
-    fn rows<'a>(&self, rows: Vec<Row<'a>>) -> Vec<Row<'a>> {
-        rows.into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                row.top_margin(u16::from(index == self.start))
-                    .bottom_margin(u16::from(index + 1 == self.end))
-            })
-            .collect()
+    fn row_offset(&self, row: usize, offset: usize) -> usize {
+        row - offset
+            + self
+                .margins()
+                .filter(|&(boundary, top)| {
+                    boundary <= row && (boundary > offset || (top && boundary == offset))
+                })
+                .count()
     }
 
-    fn row_y(&self, index: usize, offset: usize, area: Rect) -> Option<u16> {
-        let relative = index.checked_sub(offset)?
-            + usize::from(self.start >= offset && index >= self.start)
-            + usize::from(self.end > offset && index >= self.end);
-        let height = 1 + usize::from(index + 1 == self.end);
-        (relative + height <= area.height as usize).then_some(area.y + relative as u16)
-    }
-
-    fn draw(&self, frame: &mut Frame, area: Rect, offset: usize, background: Color) {
-        if self.start == self.end || self.end <= offset || area.width < 2 {
-            return;
+    fn row_y(&self, row: usize, offset: usize, area: Rect) -> Option<u16> {
+        if row < offset {
+            return None;
         }
-        let top = self
-            .start
-            .checked_sub(offset)
-            .map(|row| area.y as usize + row);
-        let bottom = area.y as usize + self.end - offset + usize::from(top.is_some());
-        let style = Style::default()
-            .fg(paper_color("blue", Color::Rgb(0, 51, 153)))
-            .bg(background)
-            .remove_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
+        let relative = self.row_offset(row, offset);
+        (relative < area.height as usize).then_some(area.y + relative as u16)
+    }
+
+    fn margin_y(&self, row: usize, offset: usize, area: Rect) -> Option<usize> {
+        self.margins()
+            .any(|(boundary, top)| boundary == row && (row > offset || (top && row == offset)))
+            .then(|| area.y as usize + self.row_offset(row, offset) - 1)
+    }
+
+    fn draw_outline(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        offset: usize,
+        rows: &Range<usize>,
+        style: Style,
+    ) {
+        let top = self.margin_y(rows.start, offset, area);
+        let bottom = self.margin_y(rows.end, offset, area);
         let buffer = frame.buffer_mut();
         for y in area.y..area.bottom() {
             let horizontal = if top == Some(y as usize) {
                 Some(("┏", "┓"))
-            } else if bottom == y as usize {
+            } else if bottom == Some(y as usize) {
                 Some(("┗", "┛"))
             } else {
                 None
@@ -2153,9 +2209,55 @@ impl TaskBorder {
                 buffer[(area.right() - 1, y)]
                     .set_symbol(right)
                     .set_style(style);
-            } else if top.is_none_or(|top| y as usize > top) && (y as usize) < bottom {
+            } else if top.is_none_or(|top| y as usize > top)
+                && bottom.is_some_and(|bottom| (y as usize) < bottom)
+            {
                 for x in [area.x, area.right() - 1] {
                     buffer[(x, y)].set_symbol("┃").set_style(style);
+                }
+            }
+        }
+    }
+
+    fn draw(&self, frame: &mut Frame, area: Rect, offset: usize, background: Color) {
+        if self.selected.is_empty() || area.width < 2 {
+            return;
+        }
+        let border_style = Style::default().remove_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
+        let pin_style = border_style.fg(paper_color("red", Color::Rgb(177, 62, 53)));
+        if let Some(pinned) = &self.pinned {
+            self.draw_outline(frame, area, offset, pinned, pin_style);
+        }
+        self.draw_outline(
+            frame,
+            area,
+            offset,
+            &self.selected,
+            border_style
+                .fg(paper_color("blue", Color::Rgb(0, 51, 153)))
+                .bg(background),
+        );
+
+        if let Some(pinned) = &self.pinned {
+            let buffer = frame.buffer_mut();
+            let left = area.x + 1;
+            let right = left.saturating_add(13).min(area.right() - 1);
+            for row in [pinned.start, pinned.end] {
+                let Some(y) = self
+                    .margin_y(row, offset, area)
+                    .filter(|&y| y < area.bottom() as usize)
+                    .map(|y| y as u16)
+                else {
+                    continue;
+                };
+                for x in left..right {
+                    let cell = &mut buffer[(x, y)];
+                    if (x - left) % 2 == 0 {
+                        cell.set_symbol("󰐃")
+                            .set_style(pin_style.add_modifier(Modifier::BOLD));
+                    } else {
+                        cell.set_symbol(" ");
+                    }
                 }
             }
         }
@@ -3114,6 +3216,98 @@ mod tests {
             assert_eq!(app.selected_task().unwrap().task.description, expected);
             assert!(std::mem::take(&mut app.center_selected_task));
         }
+    }
+
+    #[test]
+    fn pinned_tasks_rank_below_recent_done_and_clear_on_completion() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for (description, state) in [
+            ("finished", TaskState::None),
+            ("active", TaskState::InProgress),
+            ("waiting", TaskState::Waiting),
+        ] {
+            app.form.values = [description.into(), "note".into()];
+            app.form.state = state;
+            save_form(&mut app, None).unwrap();
+            if description == "finished" {
+                pick_task_state(&mut app, 'd');
+            }
+        }
+        handle_key(&mut app, KeyCode::Char('G')).unwrap();
+        let id = app.selected_task().unwrap().task.id;
+        handle_key(&mut app, KeyCode::Char('*')).unwrap();
+        assert_eq!(app.selected, 1);
+        assert_eq!(app.selected_task().unwrap().task.id, id);
+
+        let mut app = App::new(app.path).unwrap();
+        let tasks = app.visible_tasks();
+        assert_eq!(tasks[0].task.status, TaskStatus::Completed);
+        assert_eq!(tasks[1].task.id, id);
+        assert_eq!(tasks[1].task.state, TaskState::Waiting);
+        assert_eq!(tasks[2].task.state, TaskState::InProgress);
+        let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let pin_rows: Vec<_> = (0..18)
+            .filter(|&y| buffer[(1, y)].symbol() == "󰐃")
+            .collect();
+        let [top, bottom] = pin_rows[..] else {
+            panic!("expected two pin borders: {pin_rows:?}");
+        };
+        assert_eq!(bottom, top + 2);
+        assert_eq!(buffer[(0, top)].symbol(), "┏");
+        assert_eq!(buffer[(0, bottom)].symbol(), "┗");
+        let red = paper_color("red", Color::Rgb(177, 62, 53));
+        let blue = paper_color("blue", Color::Rgb(0, 51, 153));
+        for y in [top, bottom] {
+            assert_eq!(buffer[(1, y)].fg, red);
+            assert_eq!(buffer[(2, y)].symbol(), " ");
+            assert_eq!(buffer[(13, y)].symbol(), "󰐃");
+            assert_eq!(buffer[(14, y)].symbol(), "━");
+            assert_eq!(buffer[(14, y)].fg, blue);
+        }
+        assert!((0..80).all(|x| buffer[(x, top + 1)].symbol() != "󰐃"));
+
+        handle_key(&mut app, KeyCode::Char('k')).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, top + 1)].symbol(), "┗");
+        assert_eq!(buffer[(1, top + 1)].symbol(), "󰐃");
+        assert_eq!(buffer[(2, top + 1)].symbol(), " ");
+        assert_eq!(buffer[(0, bottom)].symbol(), "┃");
+        assert_eq!(buffer[(0, bottom)].fg, red);
+        assert_eq!(buffer[(1, bottom + 1)].symbol(), "󰐃");
+        assert_eq!(buffer[(2, bottom + 1)].symbol(), " ");
+        assert_eq!(buffer[(14, bottom + 1)].symbol(), "━");
+        assert_eq!(buffer[(14, bottom + 1)].fg, red);
+        handle_key(&mut app, KeyCode::Char('j')).unwrap();
+
+        handle_key(&mut app, KeyCode::Char('*')).unwrap();
+        assert_eq!(app.selected_task().unwrap().task.id, id);
+        assert_eq!(app.selected, 2);
+        assert!(!app.selected_task().unwrap().task.pinned);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(!terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|cell| cell.symbol() == "󰐃"));
+
+        handle_key(&mut app, KeyCode::Char('*')).unwrap();
+        pick_task_state(&mut app, 'd');
+        let task = &app.selected_task().unwrap().task;
+        assert_eq!(task.id, id);
+        assert_eq!(task.status, TaskStatus::Completed);
+        assert!(!task.pinned);
+
+        pick_task_state(&mut app, 'w');
+        let task = &app.selected_task().unwrap().task;
+        assert_eq!(task.id, id);
+        assert_eq!(task.status, TaskStatus::Pending);
+        assert_eq!(app.selected, 2);
+        assert!(!task.pinned);
     }
 
     #[test]

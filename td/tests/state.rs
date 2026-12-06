@@ -79,6 +79,7 @@ fn legacy_state_migrates_on_replay_and_explicit_state_wins_without_rewriting_his
                     blocked: None,
                     work: Some(task.work.clone()),
                     improve_category: None,
+                    pinned: None,
                 },
             )
             .unwrap();

@@ -161,7 +161,9 @@ with `/reload` if they do not publish their tmux pane metadata.
 ## Task ordering
 
 Pending tasks sort by In progress → Next → No state → Waiting, oldest added
-first within each state. Recent completions appear first in the TUI Pending view.
+first within each state. The TUI Pending view shows tasks completed in the last
+24 hours first, then pinned tasks, then other pending tasks. Pins persist across
+sessions and clear when you complete the task.
 The separate TUI Done view shows newest completions first. Priority and estimate
 are no longer editable or used for sorting. Legacy events and JSON fields stay
 readable.
@@ -190,6 +192,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
   each additional task. Enter opens the populated merge form; edit any field and
   use `:wq` to save. Esc cancels with a discard check; `:q!` discards immediately.
 - `x`: delete
+- `*`: pin or unpin the selected pending task. A red outline with left-aligned pushpins marks the pinned group.
 - `s`: open the state picker in any project. Use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. Press the bracketed letter to choose a state. On a completed task, choosing a workflow state reopens it in that state.
 - `S` (Shift+s): advance No state → Next → In progress → Waiting → Done. Completion still asks before closing a linked running Pi agent. `S` does not reopen completed tasks.
 - `/`: preview matching tasks as you type. Enter applies the filter; Esc restores the previous filter.
@@ -205,8 +208,7 @@ project field exactly, not words in the description. Pending/Done and `/` text
 filtering work within that view. Switching projects keeps the status and text
 filter. New tasks default to the current project; you can change it in the form.
 Project views are session-only; starting `td` opens All projects. In Pending,
-opening a dashboard selects and centers the first In progress task, or the first
-other pending task if none are in progress. Recent Done tasks remain above it.
+opening a dashboard selects and centers the first pending task in the current sort order.
 
 ### Workflow state
 
