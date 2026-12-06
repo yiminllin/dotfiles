@@ -1,5 +1,6 @@
 local paper = vim.fn.expand("~/.config/paper/nvim")
-if vim.uv.fs_stat(paper) then
+local has_paper = vim.uv.fs_stat(paper) ~= nil
+if has_paper then
   vim.opt.runtimepath:prepend(paper)
 end
 
@@ -52,6 +53,7 @@ vim.opt.rtp:prepend(lazypath)
 
 -- Install & configure plugins
 require("lazy").setup("plugins", {
+	performance = { rtp = { paths = has_paper and { paper } or {} } },
 	rocks = {
 		enabled = false,
 	},

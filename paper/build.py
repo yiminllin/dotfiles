@@ -97,9 +97,9 @@ def nvim():
         blue DiagnosticInfo DiffviewFolderSign IblScope SnacksPickerMatch WhichKey OilDir Directory
         teal DiagnosticHint
         green DiagnosticOk GitSignsAdd
-        blue GitSignsChange diffChanged
-        green diffAdded
-        red diffRemoved
+        amber Changed diffChanged GitSignsChange
+        green Added diffAdded
+        red Removed diffRemoved
         red/red_wash DiagnosticVirtualTextError DiagnosticVirtualLinesError
         amber/amber_wash DiagnosticVirtualTextWarn DiagnosticVirtualLinesWarn
         red/- DiffviewReviewGuideHigh
@@ -116,11 +116,15 @@ def nvim():
         green/-/underline DiagnosticUnderlineOk
         -/green_wash DiffAdd DiffviewDiffAdd
         -/red_wash DiffDelete DiffviewDiffDelete DiffviewDiffAddAsDelete
-        -/blue_wash DiffChange DiffviewDiffChange DiffviewReviewSourceRange
+        -/amber_wash DiffChange DiffviewDiffChange
+        -/blue_wash DiffviewReviewSourceRange
         -/paper SnacksDiffContext
         muted/surface SnacksDiffContextLineNr
+        green/green_wash SnacksDiffAddLineNr
+        red/red_wash SnacksDiffDeleteLineNr
         ink_strong/surface/bold SnacksDiffHeader
-        ink_strong/green_highlight/bold DiffText DiffviewDiffText DiffviewRightDiffText
+        amber/amber_wash/bold DiffText
+        ink_strong/green_highlight/bold DiffTextAdd DiffviewDiffText DiffviewRightDiffText
         ink_strong/red_highlight/bold DiffviewLeftDiffText
         green/-/bold DiffviewFilePanelInsertions
         red/-/bold DiffviewFilePanelDeletions
@@ -154,6 +158,9 @@ def nvim():
         FloatBorder SnacksPickerBorder WhichKeyBorder
         NormalFloat TroubleNormalFloat
         NormalFloat SnacksPicker WhichKeyNormal
+        DiffAdd SnacksDiffAdd
+        DiffDelete SnacksDiffDelete
+        Changed SnacksPickerGitStatusModified
         PmenuSel OilCursorLine
         Title AerialGuide
         Comment WhichKeyDesc
