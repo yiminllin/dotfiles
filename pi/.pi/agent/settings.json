@@ -32,7 +32,7 @@
     "npm:pi-vim",
     "./extensions/vim-transcript/binding.ts"
   ],
-  "lastChangelogVersion": "1.6.0",
+  "lastChangelogVersion": "1.8.0",
   "hideThinkingBlock": true,
   "quietStartup": "header",
   "defaultTools": [
@@ -40,5 +40,6 @@
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
-  }
+  },
+  "deviceId": "d98a9f5a-3e87-4bbb-995e-fb7ef2bf8120"
 }
