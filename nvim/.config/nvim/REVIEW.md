@@ -26,7 +26,7 @@ From native Diffview, select Guide Overview and press `Enter` to return to the f
 
 The Scrollview file tree opens fully expanded. Folder folds last until you close the review.
 
-Native section focus folds unrelated lines without changing the source buffers. A double rail `║` marks every changed line in a viewed hunk. Unviewed hunks use a single rail `┃`. The current hunk group is amber; all other groups are green. Conversations keep their gutter signs until Done. Done conversations remain available in Threads and through `C`. Section, hunk, and viewed/unviewed added and removed line totals cover the pinned patch regardless of scope. The `|` in each bar shows position, not progress.
+Native section focus folds unrelated lines without changing the source buffers. A double rail `║` marks every changed line in a viewed hunk. Unviewed hunks use a single rail `┃`. The current hunk group is amber; all other groups are green. Conversations keep their gutter signs until Done. Done conversations remain available in Threads and through `C`. Guide shows one bracket per section of the pinned patch, regardless of scope. Wider brackets represent more changed lines. Green fill shows the share of hunks viewed. A fraction appears below each partially viewed section, and amber brackets mark the selected section.
 
 | Key in code | Action |
 | --- | --- |

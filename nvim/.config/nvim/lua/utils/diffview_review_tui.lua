@@ -511,7 +511,7 @@ function M.session(ctx, actions)
         }
       or { "Generate the guide in Neovim to see review sections." }
     add("guide", "overview", "Overview", overview)
-    data.guide[1].section_pos, data.guide[1].hunk_pos = 0, 0
+    data.guide[1].section_pos = 0
     if matching_update and update.error then
       vim.list_extend(overview, { "", update.error })
     end
@@ -559,34 +559,19 @@ function M.session(ctx, actions)
       and semantic.plan
       and ((active_hunk and semantic.plan.owner[active_hunk])
         or (vim.api.nvim_get_current_tabpage() == tab and semantic.active))
-    if semantic then
-      local section_pos, hunk_pos = chunks.positions(
-        semantic.plan,
-        active_section,
-        active_hunk,
-        commit_open and commit_open.key == "range"
-      )
-      if semantic.error then
-        vim.list_extend(overview, { "", "**Sections:** " .. semantic.error })
-      end
-      if semantic.catalog then
-        local read, total = chunks.read_count(semantic.catalog.hunks, state)
-        data.progress = { done = read, total = total, position = hunk_pos }
-        data.lines = { viewed_add = 0, viewed_del = 0, unread_add = 0, unread_del = 0 }
-        for id, lines in pairs(semantic.catalog.changed_lines) do
-          local prefix = state.read_hunks[id] and "viewed_" or "unread_"
-          data.lines[prefix .. "add"] = data.lines[prefix .. "add"] + #lines.RIGHT
-          data.lines[prefix .. "del"] = data.lines[prefix .. "del"] + #lines.LEFT
-        end
-      end
-      if semantic.plan then
-        local done, total = chunks.section_count(semantic.plan, state)
-        data.sections = { done = done, total = total, position = section_pos }
-      end
+    if semantic and semantic.error then
+      vim.list_extend(overview, { "", "**Sections:** " .. semantic.error })
     end
+    data.section_rail = {}
     for _, chunk in ipairs(semantic and semantic.plan and semantic.plan.chunks or {}) do
       local hunks = semantic.visible(chunk)
       local read, total = chunks.read_count(chunk.hunks, state)
+      local weight = 0
+      for _, hunk in ipairs(chunk.hunks) do
+        local lines = semantic.catalog.changed_lines[hunk.id]
+        if lines then weight = weight + #lines.LEFT + #lines.RIGHT end
+      end
+      table.insert(data.section_rail, { done = read, total = total, weight = weight })
       local detail = { "## " .. chunk.title, "", chunk.summary }
       if chunk.relationship ~= "" then
         vim.list_extend(detail, { "", chunk.relationship })
@@ -616,7 +601,7 @@ function M.session(ctx, actions)
       )
       local section = data.guide[#data.guide]
       section.fold_key = chunk.id
-      section.section_pos, section.hunk_pos = chunk.number, semantic.plan.hunk_index[chunk.hunks[1].id]
+      section.section_pos = chunk.number
       section.scroll_jump = #hunks == 0
       if active_section == chunk.id then
         if not commit_open then
@@ -657,7 +642,7 @@ function M.session(ctx, actions)
             { chunk_id = chunk.id, hunk_id = first_hunk.id })
           heading = data.guide[#data.guide]
           heading.parent, heading.fold_key = section_id, chunk.id .. ":group:" .. key
-          heading.section_pos, heading.hunk_pos = chunk.number, semantic.plan.hunk_index[first_hunk.id]
+          heading.section_pos = chunk.number
         end
         for index, hunk in ipairs(group.hunks) do
           i = i + 1
@@ -692,7 +677,7 @@ function M.session(ctx, actions)
           )
           local row = data.guide[#data.guide]
           row.parent, row.current = heading.id, active_hunk == hunk.id
-          row.section_pos, row.hunk_pos = chunk.number, semantic.plan.hunk_index[hunk.id]
+          row.section_pos = chunk.number
           if row.current then
             section.current = false
             data.guide_cursor = row.id

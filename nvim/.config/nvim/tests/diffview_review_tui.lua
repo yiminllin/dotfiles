@@ -218,12 +218,12 @@ assert(
 )
 local hunk_viewed = result(server, "set_viewed", guide[3].id, true)
 assert(hunk_viewed.guide[2].viewed and hunk_viewed.guide[3].viewed)
-assert(hunk_viewed.progress.done == 1 and hunk_viewed.progress.total == 2)
+assert(hunk_viewed.section_rail[1].done == 1 and hunk_viewed.section_rail[1].total == 1)
+assert(hunk_viewed.section_rail[2].done == 0 and hunk_viewed.section_rail[2].total == 1)
+assert(hunk_viewed.section_rail[1].weight == 2, "Section width counts additions and removals")
 local done = result(server, "set_viewed", guide[4].id, true)
-assert(done.guide[5].viewed and done.sections.done == 2 and done.sections.total == 2 and done.progress.done == 2)
-assert(guide[1].section_pos == 0 and guide[1].hunk_pos == 0)
-assert(guide[3].section_pos == 1 and guide[3].hunk_pos == 1)
-assert(guide[5].section_pos == 2 and guide[5].hunk_pos == 2)
+assert(done.guide[5].viewed and done.section_rail[2].done == 1)
+assert(guide[1].section_pos == 0 and guide[3].section_pos == 1 and guide[5].section_pos == 2)
 assert(not result(server, "set_viewed", guide[2].id, false).guide[2].viewed)
 assert(result(server, "set_viewed", guide[4].id, false))
 local panel = lib.get_current_view().panel
@@ -419,9 +419,8 @@ local count_enters = api.nvim_create_autocmd("TabEnter", {
 press((vim.g.mapleader or "\\") .. "gdv")
 api.nvim_del_autocmd(count_enters)
 assert(tab_enters == 0, "Marking a hunk in Scrollview never switches tabs")
-local line_counts = result(server, "snapshot").lines
-assert(line_counts.viewed_add == 1 and line_counts.viewed_del == 1 and line_counts.unread_add >= 1,
-  "Changed line totals follow the hunk's viewed state")
+local rail = result(server, "snapshot").section_rail
+assert(rail[1].done + rail[2].done == 1, "Scrollview updates Guide progress")
 local hunk_marks = api.nvim_get_namespaces().DiffviewReviewFirstPassHunks
 for _, win in ipairs(code_panes()) do
   local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), hunk_marks,
@@ -529,7 +528,7 @@ assert(result(server, "jump", "commit:range"))
 press("jj")
 comment("All changes note")
 local range_snapshot = result(server, "snapshot")
-assert(range_snapshot.sections.position == 0 and range_snapshot.progress.position == 0)
+assert(range_snapshot.guide[1].section_pos == 0 and #range_snapshot.section_rail == 2)
 local range_note = vim.iter(range_snapshot.threads):find(function(row) return row.preview == "All changes note" end)
 assert(range_note and range_note.replyable, "Continuous diff notes must use native thread controls")
 local shared = vim.json.decode(table.concat(vim.fn.readfile(state_path), "\n")).comments[2]

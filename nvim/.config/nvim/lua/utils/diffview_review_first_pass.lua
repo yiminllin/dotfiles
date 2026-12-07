@@ -578,16 +578,11 @@ local function active_file(workspace, row)
 end
 
 
-local function code_winbar(win, side, file, total, overview)
+local function code_winbar(win, side, file, total)
   local text
   if side == "LEFT" then
     local name = file and ("  " .. file.name:gsub("%%", "%%%%")) or ""
-    local prefix = "%#DiffviewReviewExplorerActive# ‹ Before"
-    if overview then
-      text = prefix .. " %*  " .. overview .. "%<" .. name
-    else
-      text = prefix .. name .. " %*"
-    end
+    text = "%#DiffviewReviewExplorerActive# ‹ Before" .. name .. " %*"
   elseif file then
     local cells = 24
     local filled = math.max(1, math.floor(cells * file.index / total))
@@ -606,25 +601,9 @@ sync_file = function(workspace, row, force)
   local file = active_file(workspace, row)
   if force or file ~= workspace.active_file then
     workspace.active_file = file
-    local overview
-    if workspace.patch.commit.key == "range" then
-      local semantic = workspace.view.review_chunks
-      local width = vim.api.nvim_win_get_width(workspace.wins.LEFT)
-      local cells = width >= 62 and 5 or (width >= 43 and 3 or 0)
-      if semantic and semantic.catalog and cells > 0 then
-        local state = { read_hunks = workspace.read_hunks or {} }
-        local done, total = chunks.read_count(semantic.catalog.hunks, state)
-        overview = "Hunks " .. chunks.progress_bar(done, total, cells, nil, 0, true)
-        if semantic.plan then
-          local complete, sections = chunks.section_count(semantic.plan, state)
-          overview = (width >= 55 and "Sections " or "Sec ")
-            .. chunks.progress_bar(complete, sections, cells, nil, 0, true) .. " · " .. overview
-        end
-      end
-    end
     for side, win in pairs(workspace.wins) do
       if vim.api.nvim_win_is_valid(win) then
-        code_winbar(win, side, file, #workspace.patch.files, overview)
+        code_winbar(win, side, file, #workspace.patch.files)
       end
     end
   end

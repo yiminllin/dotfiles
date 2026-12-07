@@ -50,9 +50,8 @@ struct Snapshot {
     guide: Vec<Row>,
     thread_tree: Vec<Row>,
     scope: Option<String>,
-    progress: Option<Progress>,
-    sections: Option<Progress>,
-    lines: Option<LineProgress>,
+    #[serde(default)]
+    section_rail: Vec<SectionProgress>,
     guide_cursor: Option<String>,
     guide_status: Option<String>,
     #[serde(default)]
@@ -74,55 +73,95 @@ struct DockRoute {
 }
 
 #[derive(Deserialize, PartialEq)]
-struct Progress {
+struct SectionProgress {
     done: usize,
     total: usize,
-    position: Option<usize>,
+    weight: usize,
 }
 
-#[derive(Deserialize, PartialEq)]
-struct LineProgress {
-    viewed_add: usize,
-    viewed_del: usize,
-    unread_add: usize,
-    unread_del: usize,
-}
-
-impl Progress {
-    fn bar(
-        &self,
-        position: Option<usize>,
-        width: usize,
-        viewed: Style,
-        pending: Style,
-        accent: Style,
-    ) -> Vec<Span<'static>> {
-        let filled =
-            (self.done * width / self.total.max(1)).clamp(usize::from(self.done > 0), width);
-        let cells = |start: usize, end: usize| {
-            let complete = end.min(filled).saturating_sub(start);
-            [
-                Span::styled("█".repeat(complete), viewed),
-                Span::styled("░".repeat(end - start - complete), pending),
-            ]
-        };
-        let mut spans = vec![Span::raw("[")];
-        if let Some(pos) = position {
-            let gap = if pos == 0 {
-                0
-            } else {
-                1 + (pos.min(self.total.max(1)) - 1) * (width - 1)
-                    / self.total.saturating_sub(1).max(1)
-            };
-            spans.extend(cells(0, gap));
-            spans.push(Span::styled("|", accent));
-            spans.extend(cells(gap, width));
-        } else {
-            spans.extend(cells(0, width));
-        }
-        spans.push(Span::raw(format!("] {}/{}  ", self.done, self.total)));
-        spans
+fn section_rail(
+    sections: &[SectionProgress],
+    active: Option<usize>,
+    width: usize,
+    viewed: Style,
+    muted: Style,
+    accent: Style,
+) -> Vec<Line<'static>> {
+    if sections.is_empty() || width < 5 {
+        return Vec::new();
     }
+    let labels: Vec<_> = sections
+        .iter()
+        .map(|section| {
+            if section.done > 0 && section.done < section.total {
+                format!("{}/{}", section.done, section.total)
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    let minimum = |i: usize| labels[i].len().max(3) + 2;
+    let (mut start, mut end) = (0, sections.len());
+    let anchor = active.unwrap_or(0).min(end - 1);
+    let mut used: usize = (start..end).map(minimum).sum();
+    while used + usize::from(start > 0) + usize::from(end < sections.len()) > width {
+        if end - start == 1 {
+            return Vec::new();
+        }
+        if anchor - start > end - 1 - anchor {
+            used -= minimum(start);
+            start += 1;
+        } else {
+            end -= 1;
+            used -= minimum(end);
+        }
+    }
+    let leading = start > 0;
+    let trailing = end < sections.len();
+    let extra =
+        (width - used - usize::from(leading) - usize::from(trailing)).min(7 * (end - start));
+    let weight: usize = sections[start..end]
+        .iter()
+        .map(|section| section.weight)
+        .sum();
+    let (mut cumulative, mut assigned) = (0, 0);
+    let mut rail = Vec::new();
+    let mut fractions = Vec::new();
+    if leading {
+        rail.push(Span::styled("…", muted));
+        fractions.push(Span::raw(" "));
+    }
+    for i in start..end {
+        let section = &sections[i];
+        cumulative += section.weight;
+        let share = extra * cumulative / weight.max(1);
+        let cells = minimum(i) - 2 + share - assigned;
+        assigned = share;
+        let filled = if section.done == section.total {
+            cells
+        } else {
+            (section.done * cells / section.total.max(1)).max(usize::from(section.done > 0))
+        };
+        let brackets = if active == Some(i) { accent } else { muted };
+        rail.extend([
+            Span::styled("[", brackets),
+            Span::styled("█".repeat(filled), viewed),
+            Span::styled("░".repeat(cells - filled), muted),
+            Span::styled("]", brackets),
+        ]);
+        fractions.push(Span::styled(
+            format!("{:^width$}", labels[i], width = cells + 2),
+            brackets,
+        ));
+    }
+    if trailing {
+        rail.push(Span::styled("…", muted));
+    }
+    let mut lines = vec![Line::from(rail)];
+    if labels[start..end].iter().any(|label| !label.is_empty()) {
+        lines.push(Line::from(fractions));
+    }
+    lines
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -147,7 +186,6 @@ struct Row {
     parent: Option<String>,
     fold_key: Option<String>,
     section_pos: Option<usize>,
-    hunk_pos: Option<usize>,
     #[serde(default)]
     replyable: bool,
     #[serde(default)]
@@ -651,19 +689,25 @@ impl App {
         };
         frame.render_widget(Clear, frame.area());
         frame.render_widget(Block::default().style(base), frame.area());
-        let progress_height = if self.snapshot.sections.is_some()
-            && self.snapshot.progress.is_some()
-            && frame.area().width < 45
-        {
-            2
-        } else if self.snapshot.progress.is_some() || self.snapshot.sections.is_some() {
-            1
+        let progress_lines = if self.tab == 0 {
+            section_rail(
+                &self.snapshot.section_rail,
+                self.selected()
+                    .and_then(|row| row.section_pos)
+                    .and_then(|pos| pos.checked_sub(1)),
+                frame.area().width.into(),
+                Style::new().fg(self.color("viewed")),
+                muted,
+                Style::new()
+                    .fg(self.color("severity_low"))
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            0
+            Vec::new()
         };
         let [header, progress_area, body, footer] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(progress_height + u16::from(self.snapshot.lines.is_some())),
+            Constraint::Length(progress_lines.len() as u16),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
@@ -704,8 +748,6 @@ impl App {
                 ]
             })
             .collect::<Vec<_>>();
-        let guide = (self.tab == 0).then(|| self.selected()).flatten();
-        let width = header.width;
         if let Some(status) = self.snapshot.guide_status.as_deref() {
             let (label, style) = match status {
                 "queued" => ("… Queued", accent),
@@ -717,70 +759,6 @@ impl App {
                 _ => ("○ Idle", muted),
             };
             bar.push(Span::styled(format!(" {label} "), style));
-        }
-        let mut progress_lines = Vec::new();
-        let mut progress_spans = Vec::new();
-        for (label, progress, selection) in [
-            (
-                "Sections",
-                &self.snapshot.sections,
-                guide.and_then(|row| row.section_pos),
-            ),
-            (
-                "Hunks",
-                &self.snapshot.progress,
-                guide.and_then(|row| row.hunk_pos),
-            ),
-        ] {
-            if let Some(progress) = progress {
-                let position = selection.or(progress.position);
-                let section = self
-                    .snapshot
-                    .sections
-                    .as_ref()
-                    .and_then(|sections| sections.position);
-                let number = section
-                    .filter(|&pos| pos > 0)
-                    .map_or(String::new(), |pos| format!(" s{pos}"));
-                progress_spans.push(Span::raw(format!(" {label}{number} ")));
-                progress_spans.extend(progress.bar(
-                    position,
-                    if width >= 55 { 4 } else { 2 },
-                    Style::new().fg(self.color("viewed")),
-                    muted,
-                    accent,
-                ));
-                if progress_height == 2 {
-                    progress_lines.push(Line::from(std::mem::take(&mut progress_spans)));
-                }
-            }
-        }
-        if !progress_spans.is_empty() {
-            progress_lines.push(Line::from(progress_spans));
-        }
-        if let Some(lines) = &self.snapshot.lines {
-            let viewed = Style::new().fg(self.color("viewed"));
-            let compact = width < 40;
-            progress_lines.push(Line::from(vec![
-                Span::styled(
-                    format!(
-                        " {} +{} −{}",
-                        if compact { "V" } else { "Viewed" },
-                        lines.viewed_add,
-                        lines.viewed_del
-                    ),
-                    viewed,
-                ),
-                Span::styled(
-                    format!(
-                        " · {} +{} −{}",
-                        if compact { "U" } else { "Unviewed" },
-                        lines.unread_add,
-                        lines.unread_del
-                    ),
-                    muted,
-                ),
-            ]));
         }
         frame.render_widget(
             Paragraph::new(progress_lines).style(base.bg(surface)),
@@ -1690,6 +1668,44 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_rail_weights_width_and_labels_only_partial_sections() {
+        let sections = [
+            SectionProgress {
+                done: 4,
+                total: 9,
+                weight: 2,
+            },
+            SectionProgress {
+                done: 0,
+                total: 6,
+                weight: 0,
+            },
+            SectionProgress {
+                done: 9,
+                total: 9,
+                weight: 6,
+            },
+        ];
+        let plain = Style::default();
+        let accent = plain.fg(Color::Yellow);
+        let text = |line: &Line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        let lines = section_rail(&sections, Some(0), 23, plain, plain, accent);
+        assert_eq!(text(&lines[0]), "[██░░░][░░░][█████████]");
+        assert_eq!(text(&lines[1]).trim_end(), "  4/9");
+        assert_eq!(lines[0].spans[0].style, accent);
+
+        let narrow = section_rail(&sections, Some(2), 6, plain, plain, accent);
+        assert_eq!(narrow.len(), 1);
+        assert_eq!(text(&narrow[0]), "…[███]");
+        assert_eq!(narrow[0].spans[1].style, accent);
+    }
 
     #[test]
     fn guide_follows_code_cursor_updates() {

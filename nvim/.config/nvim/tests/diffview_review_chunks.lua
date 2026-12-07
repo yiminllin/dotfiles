@@ -277,12 +277,8 @@ local state = state_module.load(ctx, error)
 assert(state.read_hunks[a[1].id] and not state.viewed["a.lua"], "hunk progress is not whole-file progress")
 assert(chunks.read_count(plan.chunks[1].hunks, state) == 1)
 local winbar = vim.w[win].diffview_review_code_bar.text
-assert(winbar:match("Sec.-0/3") and winbar:match("Hunks.-1/5"), "both totals are visible while reading the diff")
-if vim.api.nvim_win_get_width(win) >= 39 then
-  assert(winbar:match("Sec[^·]*|") and winbar:match("Hunks[^·]*|"), winbar)
-end
-assert(chunks.progress_bar(1, 3, 4, nil, 0) == "[|█---] 1/3")
-assert(chunks.progress_bar(1, 3, 4, nil, 2) == "[█-|--] 1/3")
+assert(winbar:find("a.lua", 1, true) and not winbar:match("Hunks") and not winbar:match("Sections"),
+  "Code headers keep the filename without repeating Guide progress")
 local rail = vim.api.nvim_buf_get_extmarks(
   vim.api.nvim_win_get_buf(win),
   vim.api.nvim_create_namespace("diffview_review"),

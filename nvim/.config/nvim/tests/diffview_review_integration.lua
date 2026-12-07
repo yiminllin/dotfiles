@@ -471,7 +471,7 @@ for _, entry in ipairs(view.panel:ordered_file_list()) do
 end
 assert(view.review_scope.enabled and state().viewed["a.lua"])
 assert_order({ "b.lua", "a.lua", "renamed.lua" })
-assert(vim.w[right].diffview_review_code_bar.text:find("2/3", 1, true), "route position must use the filtered denominator")
+assert(vim.w[right].diffview_review_code_bar.text:find("› After", 1, true))
 local cursor = vim.api.nvim_win_get_cursor(right)
 local notifications, original_notify = {}, vim.notify
 vim.notify = function(message, ...)

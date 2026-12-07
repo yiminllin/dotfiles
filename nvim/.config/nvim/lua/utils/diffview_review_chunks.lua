@@ -198,8 +198,7 @@ function M.plan(catalog, guide)
   if type(guide.chunks) ~= "table" or (#guide.chunks == 0 and #catalog.hunks > 0) then
     return nil, "No section plan yet; generate/update the guide"
   end
-  local plan = { chunks = {}, by_id = {}, owner = {}, hunk_index = {}, hunk_group = {} }
-  local hunk_index = 0
+  local plan = { chunks = {}, by_id = {}, owner = {}, hunk_group = {} }
   for _, raw in ipairs(guide.chunks) do
     if
       type(raw) ~= "table"
@@ -246,8 +245,7 @@ function M.plan(catalog, guide)
       if plan.owner[id] then
         return nil, "Hunk assigned more than once: " .. id
       end
-      hunk_index = hunk_index + 1
-      plan.owner[id], plan.hunk_index[id] = chunk.id, hunk_index
+      plan.owner[id] = chunk.id
       local hunk = catalog.by_id[id]
       plan.hunk_group[id] = "file:" .. chunk.id .. "\0" .. hunk.path
       table.insert(chunk.hunks, hunk)
@@ -302,56 +300,6 @@ function M.read_count(hunks, state)
     end
   end
   return count, #hunks
-end
-
-function M.section_count(plan, state)
-  local complete = 0
-  for _, section in ipairs(plan.chunks) do
-    local done, total = M.read_count(section.hunks, state)
-    if total > 0 and done == total then
-      complete = complete + 1
-    end
-  end
-  return complete, #plan.chunks
-end
-
-function M.positions(plan, section_id, hunk_id, overview)
-  if overview then return 0, 0 end
-  local section = plan and plan.by_id[plan.owner[hunk_id] or section_id]
-  return section and section.number, plan and plan.hunk_index[hunk_id]
-end
-
-function M.progress_bar(done, total, width, empty, position, highlight)
-  width = width or 8
-  local filled = total == 0 and 0 or math.floor(done / total * width)
-  if highlight and done > 0 then
-    filled = math.max(1, filled)
-  end
-  local function cells(start, finish)
-    local complete = math.max(0, math.min(finish, filled) - start)
-    local text = string.rep("█", complete)
-    if highlight and complete > 0 then
-      text = "%#DiagnosticOk#" .. text .. "%*"
-    end
-    return text .. string.rep(empty or "-", finish - start - complete)
-  end
-  local bar
-  if position then
-    -- Overview is position 0. Reserve the first gap for it without adding to viewed totals.
-    local gap = position == 0 and 0 or 1 + math.floor((position - 1) * (width - 1) / math.max(1, total - 1))
-    bar = cells(0, gap) .. "|" .. cells(gap, width)
-  else
-    bar = cells(0, width)
-  end
-  return ("[%s] %d/%d"):format(bar, done, total)
-end
-
-function M.overall_progress(workspace, state, width)
-  local catalog = workspace and workspace.catalog
-  if catalog then
-    local done, total = M.read_count(catalog.hunks, state)
-    return M.progress_bar(done, total, width)
-  end
 end
 
 function M.source(hunk, side)

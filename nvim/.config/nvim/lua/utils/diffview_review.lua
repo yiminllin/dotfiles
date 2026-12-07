@@ -1513,22 +1513,22 @@ local function winbar_file_label(file, max_width)
 	return fit_suffix(name, max_width)
 end
 
-local function refresh_winbar(winid, file, viewed, progress, side)
+local function refresh_winbar(winid, file, viewed, side)
 	local width = vim.api.nvim_win_get_width(winid)
 	vim.w[winid].diffview_review_width = width
 	local status_text = viewed and " ● " or " ○ "
 	local status_hl = viewed and "DiffviewReviewWinbarViewed" or "DiffviewReviewWinbarUnviewed"
 
 	local separator = " · "
-	local route = progress and (progress .. separator) or ""
-	local file_width = width - vim.fn.strdisplaywidth(route) - vim.fn.strdisplaywidth(status_text) - vim.fn.strdisplaywidth(separator) - 1
+	local label = side and (side == "LEFT" and " ‹ Before" or " › After") or ""
+	local file_width = width - vim.fn.strdisplaywidth(label .. status_text .. separator) - 1
 	local file_label = winbar_file_label(file, file_width)
 	local file_part = ""
 	if file_label ~= "" then
 		file_part = "%#DiffviewReviewWinbarFile#" .. separator .. file_label:gsub("%%", "%%%%")
 	end
 
-	local text = "%#DiffviewReviewWinbarFile#" .. route .. "%#" .. status_hl .. "#" .. status_text .. file_part
+	local text = "%#DiffviewReviewWinbarFile#" .. label .. "%#" .. status_hl .. "#" .. status_text .. file_part
 	if side then
 		review_format.set_code_winbar(winid, side, text)
 	else
@@ -1773,29 +1773,9 @@ function M.refresh_visible()
 	local catalog = workspace and workspace.catalog
 	local plan = workspace and workspace.plan
 	local viewed_by_path = hunk_viewed_by_path(catalog, state)
-	local chunks = require("utils.diffview_review_chunks")
-	local done, total, complete, sections
-	if catalog then done, total = chunks.read_count(catalog.hunks, state) end
-	if plan then complete, sections = chunks.section_count(plan, state) end
-	local function progress(winid, section_pos, hunk_pos)
-		local width = vim.api.nvim_win_get_width(winid)
-		local prefix = ""
-		if catalog then
-			local cells = width >= 62 and 5 or (width >= 39 and 3 or 0)
-			local number = section_pos and section_pos > 0 and (" s%d"):format(section_pos) or ""
-			local hunks = cells > 0 and chunks.progress_bar(done, total, cells, nil, hunk_pos, true)
-				or ("%d/%d"):format(done, total)
-			prefix = "Hunks" .. number .. " " .. hunks .. " · "
-			if plan then
-				local bar = cells > 0 and chunks.progress_bar(complete, sections, cells, nil, section_pos, true)
-					or ("%d/%d"):format(complete, sections)
-				prefix = (width < 52 and "Sec" or "Sections") .. number .. " " .. bar .. " · " .. prefix
-			end
-		end
-		if workspace and workspace.active then
-			return (prefix:gsub(" · $", ""))
-		end
-		return prefix .. guide_view.progress(entries, normalize_file(view.cur_entry and view.cur_entry.path), scope.enabled, width)
+	local function progress(winid)
+		return guide_view.progress(entries, normalize_file(view.cur_entry and view.cur_entry.path), scope.enabled,
+			vim.api.nvim_win_get_width(winid))
 	end
 
 	local visible = {}
@@ -1836,13 +1816,11 @@ function M.refresh_visible()
 		item.rails = refresh_buffer(item.bufnr, file, state, item.winid, item.side, item == file_level_item,
 			catalog, plan and plan.hunk_group)
 	end
-	local last_section, last_hunk, last_group
+	local last_group
 	local function update_position(force, resized)
 		local hunk = plan and chunk_workspace.guide_hunk(ctx)
-		local section_pos, hunk_pos = chunks.positions(plan, workspace and workspace.active, hunk and hunk.id)
-		if not force and not resized and section_pos == last_section and hunk_pos == last_hunk then return end
 		local group = hunk and (plan.hunk_group[hunk.id] or hunk.id)
-		last_section, last_hunk = section_pos, hunk_pos
+		if not force and not resized and group == last_group then return end
 		for _, item in ipairs(visible) do
 			if vim.api.nvim_win_is_valid(item.winid) and vim.api.nvim_win_get_buf(item.winid) == item.bufnr then
 				if item.rails then
@@ -1851,7 +1829,7 @@ function M.refresh_visible()
 				local path = item.side and view.cur_entry and normalize_file(view.cur_entry.path) or item.file
 				local viewed = viewed_by_path[path]
 				if viewed == nil then viewed = is_file_reviewed(state, item.file) end
-				refresh_winbar(item.winid, item.file, viewed, progress(item.winid, section_pos, hunk_pos), item.side)
+				refresh_winbar(item.winid, item.file, viewed, item.side)
 			end
 		end
 		last_group = group

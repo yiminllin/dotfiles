@@ -52,14 +52,7 @@ function M.code_winbar(win)
 	local bar = code_bar(win)
 	if not bar then return "" end
 	if tonumber(vim.g.actual_curwin) ~= win then return bar.text end
-	-- Keep completed progress cells colored in the focused header.
-	local text = bar.text
-		:gsub("%%%%", "\1")
-		:gsub("%%#DiagnosticOk#(.-)%%%*", "\2%1\3")
-		:gsub("%%#[^#]+#", "")
-		:gsub("%%%*", "")
-		:gsub("\1", "%%%%")
-		:gsub("\2(.-)\3", "%%#DiagnosticOk#%1%%#DiffviewReviewFocusedWinbar#")
+	local text = bar.text:gsub("%%%%", "\1"):gsub("%%#[^#]+#", ""):gsub("%%%*", ""):gsub("\1", "%%%%")
 	return "%#DiffviewReviewFocusedWinbar# ◆ " .. text .. "%="
 end
 
