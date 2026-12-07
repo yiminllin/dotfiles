@@ -6,7 +6,9 @@ Report significant outcomes, not an activity log. Omit details readily visible i
 
 Focus on the core change, how it works, and why it matters. Omit routine statements about what stays unchanged or what the change does not do. Include them only when needed to explain a concrete risk, limitation, or verification result.
 
-Use problem → cause → change → result when helpful. Prefer paragraphs for explanations, numbered steps for sequences, and logically grouped bullets for distinct points. Use compact, aligned ASCII diagrams (not Mermaid), before/after examples, or tables when clearer than prose; do not repeat their content.
+In replies, prompts, and docs, keep related sentences in one short paragraph. Start a new paragraph when the topic changes. Use bullets for points readers can scan in any order. Use numbered lists for steps that must happen in order.
+
+Use problem → cause → change → result when helpful. Use compact, aligned ASCII diagrams (not Mermaid), before/after examples, or tables when clearer than prose; do not repeat their content.
 
 Use Simplified Technical English principles for technical prose:
 - Prefer short sentences, active voice, and explicit subjects.
