@@ -1,5 +1,4 @@
 # Essential
-brew "tmux"
 brew "neovim"
 brew "fish"
 brew "curl"
@@ -25,6 +24,12 @@ brew "go"
 
 # Dependencies
 brew "imagemagick"
+# tmux build dependencies
+brew "autoconf"
+brew "automake"
+brew "libevent"
+brew "libpng"
+brew "pkgconf"
 
 # Font
 cask "font-commit-mono-nerd-font"

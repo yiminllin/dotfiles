@@ -8,7 +8,6 @@ cmake
 fontconfig-devel
 pkgconf-pkg-config
 libuuid-devel
-tmux
 neovim
 fish
 curl
@@ -33,3 +32,12 @@ gh
 clang
 clang-format
 golang
+
+# tmux build dependencies
+autoconf
+automake
+bison
+libevent-devel
+ncurses-devel
+libpng-devel
+zlib-devel

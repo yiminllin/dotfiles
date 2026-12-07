@@ -87,13 +87,33 @@ if is_macos; then
 fi
 
 ################################################################################
+# Install latest tmux
+################################################################################
+echo "Installing latest tmux"
+tmux_rev="$(git ls-remote --exit-code https://github.com/tmux/tmux.git HEAD | cut -f1)"
+tmux_prefix="$HOME/.local/opt/tmux-${tmux_rev:0:12}"
+if [ ! -x "$tmux_prefix/bin/tmux" ]; then
+    (
+        tmux_build_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-tmux.XXXXXX")"
+        trap 'rm -rf "$tmux_build_dir"' EXIT
+        cd "$tmux_build_dir"
+        curl -fsSL "https://codeload.github.com/tmux/tmux/tar.gz/$tmux_rev" | tar -xz --strip-components=1
+        sh autogen.sh
+        ./configure --prefix="$tmux_prefix" --enable-images
+        make
+        make install
+    )
+fi
+mkdir -p "$HOME/.local/bin"
+ln -sfn "$tmux_prefix/bin/tmux" "$HOME/.local/bin/tmux"
+
+################################################################################
 # Install Kitty
 ################################################################################
 
 echo "Installing Kitty"
 curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin
 if is_macos; then
-    mkdir -p ~/.local/bin
     ln -sfn ~/.local/kitty.app/bin/kitty ~/.local/bin/kitty
 fi
 # Setup Fedora desktop entries and fonts

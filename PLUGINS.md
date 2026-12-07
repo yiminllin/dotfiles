@@ -69,7 +69,7 @@
 
 | Category | Tool | Purpose | Install File |
 | ---------- | ------ | --------- | -------------- |
-| Essential | tmux | Terminal multiplexer | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
+| Essential | tmux | Terminal multiplexer | [install.sh](install.sh) (latest upstream), [install_minimal.sh](install_minimal.sh) (system package) |
 | Essential | neovim | Text editor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | fish | Shell | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | curl | HTTP client | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |

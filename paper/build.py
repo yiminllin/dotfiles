@@ -55,7 +55,8 @@ def tmux():
     output = []
     for option, style in (row.split() for row in styles.strip().splitlines()):
         fg, bg = style.split("/")
-        output.append(f"set -g {option} 'fg={C[fg]}" + (f",bg={C[bg]}" if bg != "-" else "") + "'")
+        flags = "-gq" if option.startswith("popup-") else "-g"
+        output.append(f"set {flags} {option} 'fg={C[fg]}" + (f",bg={C[bg]}" if bg != "-" else "") + "'")
     output.extend([
         f"set -g @paper-window-current '#[fg={C['surface']},bg={C['green']}]#[fg={C['paper']}] #I#F  #W #[fg={C['green']},bg={C['surface']}]#[default]'",
         f"set -g @paper-popup-title '{C['orange']}'",

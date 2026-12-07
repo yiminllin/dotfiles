@@ -2,7 +2,6 @@
 build-essential
 clang
 libclang-14-dev
-tmux
 fish
 curl
 wget
@@ -26,6 +25,14 @@ clang-format
 
 # Dependencies
 pkg-config
+# tmux build dependencies
+autoconf
+automake
+bison
+libevent-dev
+libncurses-dev
+libpng-dev
+zlib1g-dev
 libfontconfig1-dev
 uuid-dev
 imagemagick         # For image.nvim
