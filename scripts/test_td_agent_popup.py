@@ -281,7 +281,7 @@ class AgentPopupTests(unittest.TestCase):
                         [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
                     ))
 
-                def finish_from_popup(expected_target):
+                def finish_from_popup(expected_title):
                     nonlocal popup
                     popup = open_popup()
                     wait_for_dashboard()
@@ -289,15 +289,17 @@ class AgentPopupTests(unittest.TestCase):
                     wait_for_dashboard()
                     before = events.read_bytes()
                     send(b"sd")
-                    wait_for(b"Complete item and close agent?")
-                    wait_for(expected_target)
+                    drain(.2)
+                    tmux("refresh-client")
+                    wait_for(expected_title)
                     send(b"n")
                     wait_for_dashboard()
                     self.assertEqual(events.read_bytes(), before, "cancel must not complete the item")
                     send(b"sd")
                     drain(.2)
                     tmux("refresh-client")
-                    wait_for(b"y complete and close")
+                    wait_for(expected_title)
+                    wait_for(b"Confirm")
                     send(b"y")
                     end = time.monotonic() + 5
                     while task_data()["status"] != "completed" and time.monotonic() < end:
@@ -307,7 +309,7 @@ class AgentPopupTests(unittest.TestCase):
                         send(b"q")
                     popup.wait(timeout=5)
 
-                finish_from_popup(b"Pi pane")
+                finish_from_popup(b"Done + close Pi pane?")
                 remaining = tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines()
                 self.assertNotIn(target, remaining)
                 self.assertIn(sibling, remaining, "an imported session must not close other panes")
@@ -324,7 +326,7 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"q")
                 popup.wait(timeout=5)
                 self.assertEqual(task_data()["status"], "pending")
-                finish_from_popup(b"tmux window")
+                finish_from_popup(b"Done + close window?")
                 self.assertNotIn(owned_window, tmux("list-windows", "-a", "-F", "#{window_id}").splitlines())
                 self.assertNotIn(editor, tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
                 self.assertEqual(task_data()["agent"]["session_id"], arguments[1], "Done must preserve session history linkage")

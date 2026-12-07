@@ -518,8 +518,8 @@ impl ReferenceEditor {
             let selected = index == self.selected;
             frame.render_widget(
                 Paragraph::new(format!("{} {text}", if selected { ">" } else { " " })).style(
-                    if selected {
-                        Style::default().fg(accent())
+                    if selected && !self.editing {
+                        focus_style()
                     } else {
                         Style::default()
                     },

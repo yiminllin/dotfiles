@@ -14,7 +14,7 @@ use ratatui::{
     layout::{Constraint, Flex, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState},
+    widgets::{Block, Cell, Paragraph, Row, Table, TableState},
     Frame, Terminal,
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
@@ -1947,6 +1947,13 @@ fn focus_marker(focused: bool) -> Span<'static> {
     }
 }
 
+fn focus_style() -> Style {
+    Style::default()
+        .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
+        .bg(paper_color("selection", Color::Rgb(225, 233, 204)))
+        .add_modifier(Modifier::BOLD)
+}
+
 fn draw_popup_help(frame: &mut Frame, help: &str, area: Rect) {
     frame.render_widget(
         Paragraph::new(help)
@@ -1954,6 +1961,26 @@ fn draw_popup_help(frame: &mut Frame, help: &str, area: Rect) {
             .wrap(ratatui::widgets::Wrap { trim: true }),
         area,
     );
+}
+
+fn draw_picker_rows(frame: &mut Frame, lines: Vec<Line<'_>>, focus: Option<usize>, area: Rect) {
+    let start = focus
+        .unwrap_or_default()
+        .saturating_sub(area.height.saturating_sub(1) as usize);
+    for (row, (index, line)) in lines
+        .into_iter()
+        .enumerate()
+        .skip(start)
+        .take(area.height as usize)
+        .enumerate()
+    {
+        let line = if Some(index) == focus {
+            line.style(focus_style())
+        } else {
+            line
+        };
+        frame.render_widget(line, Rect::new(area.x, area.y + row as u16, area.width, 1));
+    }
 }
 
 fn draw_project_picker(frame: &mut Frame, app: &App) {
@@ -1964,20 +1991,15 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
         .map(|(index, project)| {
             let focused = app.project_selected == index;
             let shortcut = project.map_or('a', project_shortcut);
-            let style = if focused {
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            };
             let icon = project.map_or(UiField::Project.icon(), project_entry);
             let mut spans = vec![
-                Span::styled(if focused { "› " } else { "  " }, style),
-                Span::styled(format!("{icon} "), style),
+                Span::raw(if focused { "› " } else { "  " }),
+                Span::raw(format!("{icon} ")),
             ];
             spans.extend(choice_label(
                 project.map_or("All projects", project_choice_name),
                 shortcut,
-                style,
+                Style::default(),
             ));
             if project == app.project {
                 spans.push(Span::raw("  ✓"));
@@ -2004,10 +2026,7 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
         Constraint::Length(footer_rows.min(panel.height.saturating_sub(1))),
     ])
     .areas(panel);
-    let scroll = app
-        .project_selected
-        .saturating_sub(body.height.saturating_sub(1) as usize);
-    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
+    draw_picker_rows(frame, lines, Some(app.project_selected), body);
     draw_popup_help(frame, help, footer);
 }
 
@@ -2019,12 +2038,8 @@ fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
         .enumerate()
         .map(|(index, path)| {
             let label = path.strip_prefix(&notes_dir).unwrap_or(path).display();
-            let (marker, style) = if index == selected {
-                ('›', Style::default().fg(accent()))
-            } else {
-                (' ', Style::default())
-            };
-            Line::styled(format!("{marker} {label}"), style)
+            let marker = if index == selected { '›' } else { ' ' };
+            Line::raw(format!("{marker} {label}"))
         })
         .collect();
     if lines.is_empty() {
@@ -2043,8 +2058,7 @@ fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
         (lines.len() + 4) as u16,
     );
     let [body, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(panel);
-    let scroll = selected.saturating_sub(body.height.saturating_sub(1) as usize);
-    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
+    draw_picker_rows(frame, lines, (!paths.is_empty()).then_some(selected), body);
     draw_popup_help(frame, help, footer);
 }
 
@@ -2582,7 +2596,7 @@ fn form_field_line(
                 format!("{label} ")
             },
             if focused {
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+                focus_style()
             } else {
                 Style::default()
             },
@@ -2662,7 +2676,7 @@ fn form_text_lines(
         Span::styled(
             format!("{} {label}:", UiField::Description.icon()),
             if active {
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+                focus_style()
             } else {
                 Style::default()
             },
@@ -2741,7 +2755,7 @@ fn draw_input(frame: &mut Frame, prefix: &str, value: &str, cursor: usize, area:
     frame.render_widget(
         Paragraph::new(line)
             .scroll((0, scroll))
-            .style(Style::default().fg(accent()).add_modifier(Modifier::BOLD)),
+            .style(focus_style()),
         area,
     );
     if area.width > 0 && area.height > 0 {
@@ -4593,6 +4607,10 @@ mod tests {
         assert_eq!(label.symbol(), ">");
         assert_eq!(label.fg, accent());
         assert!(label.modifier.contains(Modifier::BOLD));
+        assert_eq!(
+            buffer[(cursor.x - 4, cursor.y - 1)].bg,
+            focus_style().bg.unwrap()
+        );
         let description = &buffer[(cursor.x - 4, cursor.y)];
         assert_eq!(description.symbol(), "你");
         assert_eq!(description.bg, label.bg);

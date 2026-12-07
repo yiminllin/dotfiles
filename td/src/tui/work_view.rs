@@ -672,14 +672,8 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
     let lines: Vec<_> = choices
         .enumerate()
         .map(|(index, (icon, label, shortcut, style))| {
-            let focused = index == app.state_selected;
-            let style = if focused {
-                style.add_modifier(Modifier::BOLD)
-            } else {
-                style
-            };
             let mut spans = vec![
-                focus_marker(focused),
+                focus_marker(index == app.state_selected),
                 Span::styled(format!("{icon} "), style),
             ];
             spans.extend(choice_label(label, shortcut, style));
@@ -689,10 +683,7 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
             Line::from(spans)
         })
         .collect();
-    let scroll = app
-        .state_selected
-        .saturating_sub(body.height.saturating_sub(1) as usize);
-    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
+    draw_picker_rows(frame, lines, Some(app.state_selected), body);
     draw_popup_help(frame, "↑/↓ move · Enter apply · Esc cancel", footer);
 }
 
@@ -1020,6 +1011,11 @@ mod tests {
             assert!(text.contains("✓ [D]one"));
             assert!(text.contains("Enter apply"));
             assert!(text.contains("Esc cancel"));
+            assert!(text.contains("◀"));
+            assert!(buffer
+                .content
+                .iter()
+                .any(|cell| cell.symbol() == ">" && Some(cell.bg) == focus_style().bg));
             assert!(buffer
                 .content
                 .iter()

@@ -261,7 +261,7 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
 
 pub(super) fn draw(frame: &mut Frame, app: &App) {
     let form = &app.agent_form;
-    let title = format!(" {} Pi agent ", UiField::Agent.icon());
+    let title = format!(" {} Pi agent settings ", UiField::Agent.icon());
     let inner = sized_popup_panel(frame, &title, 72, 12);
     let [fields, divider, save, error] = Layout::vertical([
         Constraint::Length(3),
@@ -282,7 +282,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         let value = &form.values[index];
         let focused = index == form.active;
         let style = if focused {
-            Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+            focus_style()
         } else {
             Style::default()
         };
@@ -314,14 +314,18 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         }
     }
     frame.render_widget(Paragraph::new(form_divider(inner.width as usize)), divider);
+    let save_style = if form.active == 3 {
+        focus_style()
+    } else {
+        Style::default().add_modifier(Modifier::DIM)
+    };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             focus_marker(form.active == 3),
-            Span::raw("Save settings"),
+            Span::styled("[ Save settings ]", save_style),
         ])),
         save,
     );
-
     frame.render_widget(
         Paragraph::new(form.error.as_str())
             .style(Style::default().fg(paper_color("red", Color::Red)))
@@ -331,37 +335,26 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
 }
 
 pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
-    let Some(target) = &app.close_target else {
-        return;
+    use crate::agent::CloseTarget;
+
+    let title = match &app.close_target {
+        Some(CloseTarget::Window(_)) => " Done + close window? ",
+        Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
+        None => return,
     };
-    let area = frame.area();
-    let width = area.width.min(62);
-    let height = area.height.min(10);
-    let popup = Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(ratatui::widgets::Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title("Complete item and close agent?");
-    let [body, help] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(block.inner(popup));
-    frame.render_widget(block, popup);
+    let width = 28;
+    let height = if frame.area().width < width { 4 } else { 3 };
+    let inner = sized_popup_panel(frame, title, width, height);
+    let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
     frame.render_widget(
-        Paragraph::new(format!(
-            "Close {}.\n\nUnsaved work may be lost.\nSession history is kept.",
-            target.label()
-        ))
+        Paragraph::new(Line::from(vec![
+            Span::styled("y", key),
+            Span::raw(" Confirm · "),
+            Span::styled("Esc", key),
+            Span::raw(" Cancel"),
+        ]))
         .wrap(ratatui::widgets::Wrap { trim: true }),
-        body,
-    );
-    frame.render_widget(
-        Paragraph::new("y complete and close\nn / Enter / Esc cancel")
-            .style(Style::default().fg(accent())),
-        help,
+        inner,
     );
 }
 
