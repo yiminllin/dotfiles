@@ -46,6 +46,12 @@ Preserve exact revision stamps, stable chunk/core-code IDs, inventory hunk IDs, 
 
 Use restrained emoji in private guides: `🧭 Pass 1 — Whole PR`, `🔬 Pass 2 — Chunk …`, `[🔎 read carefully]` (or `[🔎 deep]`), `[👀 skim]`, `[📎 optional/generated]`, and `💬 Suggested review comments`. Keep the text labels; emoji supplement meaning, not severity or review-completion state. Do not change rendered diagrams, code, source anchors, or JSON keys/IDs to add decoration. Public PR descriptions remain emoji-free.
 
+## Write concise review comments
+
+Lead with the trigger and impact, then make the ask. When helpful, show one small example checked against pinned source. Name who writes or reads unfamiliar data when it matters. Label untested behavior and keep source anchors.
+
+Example: “If `support.yaml` fails its checksum after `scenario.json` is copied, cleanup can publish that input as output even though the simulator never ran. Can we stage inputs separately?”
+
 ## Review comment categories
 
 Pick one category per suggested comment:

@@ -115,6 +115,7 @@ function M.build_prompt(opts)
     "State (read-only): " .. opts.state_path,
     "The host persists and streams your answer; answer normally, without writing artifacts.",
     "You may read the current worktree and shared guide, including under ~/notes/. Use review_source for the pinned comparison and read/grep/find for current files. Use the supplied thread excerpts and your thread session; do not read the entire shared state. Inspect relevant code and give a source-backed answer.",
+    "Answer first in plain English. When helpful, show one small example checked against pinned source. Say when the answer applies and who writes or reads unfamiliar data if relevant. Label untested behavior and link to source.",
     "Edit tracked working-tree files only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
     "Only the main review agent owns guide updates. Report any changed understanding in your answer.",
   }, "\n")
