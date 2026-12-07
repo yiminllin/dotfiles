@@ -45,14 +45,15 @@ pub(super) struct AgentForm {
     values: [String; 3],
     active: usize,
     error: String,
+    pub(super) launch_requested: bool,
     pub(super) pick_requested: bool,
     pub(super) link_requested: bool,
     pub(super) unlink_pending: bool,
 }
 
-pub(super) fn begin(app: &mut App, configure: bool) -> Result<bool> {
+pub(super) fn begin(app: &mut App, configure: bool) {
     let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
-        return Ok(false);
+        return;
     };
     app.agent_form = AgentForm::default();
     app.agent_form.values[1] = crate::agent::default_name(&task);
@@ -66,20 +67,43 @@ pub(super) fn begin(app: &mut App, configure: bool) -> Result<bool> {
             },
             agent.session_id.clone(),
         ];
-        if !configure {
-            match crate::agent::open(&app.path, &task, None, None, None) {
-                Ok(created_window) => {
-                    if created_window && task.status == TaskStatus::Pending {
-                        set_selected_state(app, TaskState::InProgress)?;
-                    }
-                    return Ok(true);
-                }
-                Err(error) => app.agent_form.error = error.to_string(),
+    }
+    if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
+        app.agent_form.launch_requested = true;
+    } else {
+        app.mode = Mode::Agent;
+    }
+}
+
+pub(super) fn launch(
+    app: &mut App,
+    preparing: impl FnOnce(&mut App) -> Result<()>,
+) -> Result<bool> {
+    let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
+        return Ok(false);
+    };
+    let path = app.path.clone();
+    match crate::agent::open_with_status(&path, &task, None, None, None, || preparing(app)) {
+        Ok(created_window) => {
+            if created_window && task.status == TaskStatus::Pending {
+                set_selected_state(app, TaskState::InProgress)?;
             }
+            Ok(true)
+        }
+        Err(error) => {
+            app.agent_form.error = error.to_string();
+            app.mode = Mode::Agent;
+            Ok(false)
         }
     }
-    app.mode = Mode::Agent;
-    Ok(false)
+}
+
+pub(super) fn draw_preparing(frame: &mut Frame) {
+    let inner = sized_popup_panel(frame, " Preparing PR worktree ", 48, 5);
+    frame.render_widget(
+        Paragraph::new("Pi opens when the worktree is ready."),
+        inner,
+    );
 }
 
 pub(super) fn pick_worktree(app: &mut App) {
@@ -665,7 +689,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        begin(&mut app, true).unwrap();
+        begin(&mut app, true);
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Char('d')).unwrap();

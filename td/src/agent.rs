@@ -3,7 +3,7 @@ use std::{
     process::Command,
 };
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -166,7 +166,7 @@ pub fn default_name(task: &Task) -> String {
     }
 }
 
-fn review_pr(task: &Task) -> Option<&str> {
+pub(crate) fn review_pr(task: &Task) -> Option<&str> {
     let reference = task.work.prs.trim();
     if task.work.category != crate::work::WorkCategory::Review
         || reference.is_empty()
@@ -184,9 +184,55 @@ fn review_pr(task: &Task) -> Option<&str> {
     number.parse::<u64>().ok().map(|_| reference)
 }
 
-fn prepare_pr(worktree: &Path, pr: &str) -> Result<(PathBuf, String)> {
+fn review_checkout(pr: &str) -> Result<PathBuf> {
+    let expected = pr
+        .split_once("/pull/")
+        .and_then(|(repo, _)| github_repo(repo));
+    if let Some(expected) = expected {
+        let panes = tmux(&["list-panes", "-a", "-F", "#{pane_current_path}"])?;
+        let paths = std::env::current_dir()
+            .ok()
+            .into_iter()
+            .chain(panes.lines().map(PathBuf::from));
+        for path in paths {
+            let output = Command::new("git")
+                .args(["remote", "get-url", "origin"])
+                .current_dir(&path)
+                .output();
+            if let Ok(output) = output {
+                if output.status.success()
+                    && github_repo(String::from_utf8_lossy(&output.stdout).trim())
+                        .is_some_and(|repo| repo.eq_ignore_ascii_case(expected))
+                {
+                    return Ok(path);
+                }
+            }
+        }
+    }
+    bail!("No matching repo in tmux. Choose a checkout of the PR repo.")
+}
+
+fn github_repo(url: &str) -> Option<&str> {
+    let repo = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?
+    .trim_end_matches('/');
+    Some(repo.strip_suffix(".git").unwrap_or(repo))
+}
+
+fn prepare_pr(worktree: &Path, pr: &str, task: Uuid) -> Result<(PathBuf, String)> {
     let output = Command::new("fish")
-        .args(["-c", "review --prepare-pr \"$argv[1]\"", "--", pr])
+        .args([
+            "-c",
+            "review --prepare-pr \"$argv[1]\" --td-task \"$argv[2]\"",
+            "--",
+            pr,
+            &task.to_string(),
+        ])
         .current_dir(worktree)
         .output()
         .context("could not prepare PR review worktree")?;
@@ -570,19 +616,34 @@ pub fn open(
     session_id: Option<String>,
     name: Option<String>,
 ) -> Result<bool> {
+    open_with_status(path, task, worktree, session_id, name, || Ok(()))
+}
+
+pub(crate) fn open_with_status(
+    path: &Path,
+    task: &Task,
+    worktree: Option<PathBuf>,
+    session_id: Option<String>,
+    name: Option<String>,
+    preparing: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
     if std::env::var_os("TMUX").is_none() {
         bail!("Open agent needs tmux; run td inside a tmux session");
     }
-    let mut agent = match worktree {
-        Some(worktree) => AgentSession::new(
+    let pr = review_pr(task);
+    let mut agent = match (worktree, &task.agent, pr) {
+        (Some(worktree), _, _) => AgentSession::new(
             worktree,
             session_id,
             name.unwrap_or_else(|| default_name(task)),
         )?,
-        None => task
-            .agent
-            .clone()
-            .ok_or_else(|| anyhow!("Choose an existing worktree first (--worktree PATH)"))?,
+        (None, Some(agent), _) => agent.clone(),
+        (None, None, Some(pr)) => AgentSession::new(
+            review_checkout(pr)?,
+            session_id,
+            name.unwrap_or_else(|| default_name(task)),
+        )?,
+        (None, None, None) => bail!("Choose an existing worktree first (--worktree PATH)"),
     };
     let sessions = live_sessions()?;
     let running = find_live_session(&sessions, &agent.session_id)?;
@@ -594,27 +655,28 @@ pub fn open(
     } else {
         agent.name.clone()
     };
-    // Save before launch so a failed startup never loses the session identity.
-    if task.agent.as_ref() != Some(&agent) {
-        save_link(path, task.id, Some(agent.clone()))?;
-    }
     if let Some(pane) = running.map(|session| session.pane.as_str()) {
+        if task.agent.as_ref() != Some(&agent) {
+            save_link(path, task.id, Some(agent))?;
+        }
         tmux(&["set-option", "-pt", pane, "@pi_agent_name", &name])?;
         tmux(&["switch-client", "-t", pane])?;
         tmux(&["select-window", "-t", pane])?;
         tmux(&["select-pane", "-t", pane])?;
         return Ok(false);
     }
-    let review = if let Some(pr) = review_pr(task) {
-        let (worktree, plan) = prepare_pr(&agent.worktree, pr)?;
-        if agent.worktree != worktree {
-            agent.worktree = worktree;
-            save_link(path, task.id, Some(agent.clone()))?;
-        }
+    let review = if let Some(pr) = pr {
+        preparing()?;
+        let (worktree, plan) = prepare_pr(&agent.worktree, pr, task.id)?;
+        agent.worktree = worktree;
         Some(plan)
     } else {
         None
     };
+    // Save the final checkout before launch so retry uses the same session identity.
+    if task.agent.as_ref() != Some(&agent) {
+        save_link(path, task.id, Some(agent.clone()))?;
+    }
     let workspace = workspace(&agent.worktree)?;
     let mut command = Command::new("tmux");
     command

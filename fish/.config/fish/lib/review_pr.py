@@ -23,9 +23,14 @@ def clean_match(root, head):
     return subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"]).returncode == 0
 
 
-def review_worktree(root, number, head):
+def review_worktree(root, number, head, task):
     if clean_match(root, head):
-        return root
+        if task is None:
+            return root
+        admin = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir")))
+        owner = admin / "pi-review-task"
+        if owner.is_file() and owner.read_text().strip() == task:
+            return root
     registered = set()
     for record in git(root, "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
         fields = record.split(b"\0")
@@ -33,7 +38,7 @@ def review_worktree(root, number, head):
             continue
         path = Path(os.fsdecode(fields[0][len(b"worktree "):]))
         registered.add(path)
-        if path != root and b"HEAD " + head.encode() in fields and clean_match(path, head):
+        if task is None and path != root and b"HEAD " + head.encode() in fields and clean_match(path, head):
             return path
 
     common_dir = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -52,10 +57,12 @@ def review_worktree(root, number, head):
                    check=True, stdout=sys.stderr)
     admin = Path(os.fsdecode(git(path, "rev-parse", "--absolute-git-dir")))
     (admin / "pi-review-head").write_text(head + "\n")
+    if task is not None:
+        (admin / "pi-review-task").write_text(task + "\n")
     return path.resolve()
 
 
-def prepare(root, selector):
+def prepare(root, selector, task=None):
     root = Path(root).resolve()
     print(f"review: looking up PR {selector}...", file=sys.stderr)
     metadata = json.loads(subprocess.check_output([
@@ -67,7 +74,7 @@ def prepare(root, selector):
     git(root, "fetch", "origin", f"+refs/heads/{branch}:{base_ref}", f"+refs/pull/{number}/head:{head_ref}")
     head = git(root, "rev-parse", f"{head_ref}^{{commit}}").decode()
     base = git(root, "merge-base", base_ref, head).decode()
-    path = review_worktree(root, number, head)
+    path = review_worktree(root, number, head, task)
     print(json.dumps(dict(worktree=str(path), base=base, head=head, pr=metadata)))
 
 

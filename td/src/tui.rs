@@ -1123,6 +1123,19 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                 } else if handle_key_event(&mut app, key)? {
                     return Ok(());
                 }
+                if std::mem::take(&mut app.agent_form.launch_requested) {
+                    let opened = agent::launch(&mut app, |app| {
+                        terminal.draw(|frame| {
+                            draw(frame, app);
+                            agent::draw_preparing(frame);
+                        })?;
+                        link_painter = hyperlinks::LinkPainter::default();
+                        Ok(())
+                    })?;
+                    if opened && std::env::var("TD_POPUP").is_ok_and(|value| value == "1") {
+                        return Ok(());
+                    }
+                }
                 let link_session = std::mem::take(&mut app.agent_form.link_requested);
                 let pick_worktree = std::mem::take(&mut app.agent_form.pick_requested);
                 if link_session || pick_worktree {
@@ -1266,8 +1279,8 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         return Ok(false);
     }
     if matches!(app.mode, Mode::Normal) && matches!(key, KeyCode::Char('c' | 'C')) {
-        let opened = agent::begin(app, key == KeyCode::Char('C'))?;
-        return Ok(opened && std::env::var("TD_POPUP").is_ok_and(|value| value == "1"));
+        agent::begin(app, key == KeyCode::Char('C'));
+        return Ok(false);
     }
     if key == KeyCode::Char('r') && app.fetches_link_titles() && matches!(app.mode, Mode::Normal) {
         let urls: Vec<_> = app

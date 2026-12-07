@@ -52,6 +52,7 @@ class AgentPopupTests(unittest.TestCase):
                 ], cwd=cwd, text=True, stderr=subprocess.DEVNULL).strip()
 
             git("init", "-q")
+            git("remote", "add", "origin", "git@github.com:example/example.git")
             git("commit", "--allow-empty", "-qm", "reviewed head")
             head = git("rev-parse", "HEAD")
             git("worktree", "add", "--detach", str(review_tree), head)
@@ -62,13 +63,13 @@ class AgentPopupTests(unittest.TestCase):
                 (home / ".tmux" / name).symlink_to(ROOT / "tmux/.tmux" / name)
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
-                "git": 'if test "$1" = --git-dir || test "$2" = ' + shlex.quote(str(review_tree))
+                "git": 'if test "$1" = --git-dir || test "$1" = remote || test "$2" = ' + shlex.quote(str(review_tree))
                        + '; then exec ' + shlex.quote(git_binary) + ' "$@"; fi; '
                        + "printf 'worktree %s\\n' " + shlex.quote(str(worktree)),
                 "gh": "exit 1",
-                "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]"')
+                "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]" --td-task "$argv[2]"')
                         + '; then printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
-                        + '; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
+                        + '; sleep .5; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
                         + 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
                         + '; exec pi --session-id "$TD_PI_SESSION_ID" --name "$TD_PI_AGENT_NAME"',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
@@ -181,22 +182,28 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"\t\r")  # Continue from Name to Save settings.
                 drain(.2)
                 self.assertFalse(launch.exists())
-                send(b"\r")
-                wait_for_dashboard()
-                wait_for_agent(False)
-                self.assertIsNone(popup.poll(), "saving settings must keep td open")
-                self.assertFalse(launch.exists(), "saving settings must not launch Pi")
                 self.assertNotIn(b'"state":"in_progress"', events.read_bytes())
-                send(b"c")
+                tmux("display-popup", "-C")
+                popup.wait(timeout=5)
+                tmux("new-window", "-d", "-c", str(worktree))
+                self.assertIn(str(worktree), tmux("list-panes", "-a", "-F", "#{pane_current_path}"))
+                popup = open_popup()
+                wait_for_dashboard()
+                send(b"pw")
+                wait_for_dashboard()
+                wait_for(b"Agent")
+                send(b"c")  # A matching repo is now open. No settings are needed.
+                wait_for(b"Preparing PR worktree")
                 end = time.monotonic() + 5
                 while not launch.exists() and time.monotonic() < end:
                     drain(.1)
-                self.assertTrue(launch.exists())
+                self.assertTrue(launch.exists(), b"".join(chunks)[-2000:])
                 arguments = launch.read_text().splitlines()
                 self.assertEqual(arguments[::2], ["--session-id", "--name"])
                 self.assertEqual(arguments[3], "review-123")
                 self.assertEqual((root / "prepare-call").read_text().splitlines(),
-                                 ["-c", 'review --prepare-pr "$argv[1]"', "--", "https://github.com/example/example/pull/123"])
+                                 ["-c", 'review --prepare-pr "$argv[1]" --td-task "$argv[2]"',
+                                  "--", "https://github.com/example/example/pull/123", task])
                 self.assertEqual((root / "review-call").read_text().splitlines(),
                                  ["-c", 'review --prepared-pr "$argv[1]"', "--", review_plan])
                 self.assertEqual(popup.wait(timeout=5), 0)
@@ -208,6 +215,7 @@ class AgentPopupTests(unittest.TestCase):
                     [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
                 ))["agent"]
                 self.assertEqual(saved["worktree"], str(review_tree))
+                self.assertEqual(saved["session_id"], arguments[1])
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_session_cwd}"), str(review_tree))
 
                 subprocess.check_call(
@@ -224,6 +232,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), agent_pane)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
                 self.assertEqual(events.read_bytes(), before_jump, "jumping must not change the task")
+                self.assertNotIn(b"Preparing PR worktree", b"".join(chunks))
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
                 popup = open_popup()

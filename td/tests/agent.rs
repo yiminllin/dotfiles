@@ -393,9 +393,9 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     .unwrap();
     let review = run(&["agent", id]);
     assert!(review.contains("-n\n󰚩 review-2\n"));
-    assert!(review.contains(
-        "-c\nreview --prepare-pr \"$argv[1]\"\n--\nhttps://github.com/example/repo/pull/42\n"
-    ));
+    assert!(review.contains(&format!(
+        "-c\nreview --prepare-pr \"$argv[1]\" --td-task \"$argv[2]\"\n--\nhttps://github.com/example/repo/pull/42\n{id}\n"
+    )));
     assert!(review.contains(&format!("-c\n{}\nenv\n", review_tree.display())));
     assert!(review.contains(&format!(
         "fish\n-c\nreview --prepared-pr \"$argv[1]\"\n--\n{review_plan}\n"

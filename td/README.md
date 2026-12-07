@@ -54,9 +54,8 @@ It does not use sudo or install a crates.io package named `td`.
 
 ## Task agents
 
-Save a task, then press `c` (chat) to open its Pi agent. On first use, this opens
-settings without a picker. `C` opens the same settings later; there is no separate
-`E` action. Suggested names use lowercase and hyphens: `review-123` for a PR
+Save a task, then press `c` (chat) to open its Pi agent. On first use, most tasks
+open settings without a picker. `C` opens settings without launching an agent. Suggested names use lowercase and hyphens: `review-123` for a PR
 review, `fsw-456` for a Jira task, or up to 32 characters from the first
 description line. Saved names are kept as entered.
 
@@ -95,11 +94,14 @@ Workspace names start with the directory name; different paths with the same
 name get separate sessions. Existing running agents are reused in place.
 
 Generic tasks open `pi --session-id <id> --name <name>` without an initial task
-message. PR-review tasks with one PR use the same launcher as `review <PR>`.
-On launch, it fetches the pinned PR and base, then finds or creates a clean
-worktree at the exact PR head. td saves that worktree for resume. Diffview and
-Pi share its review window. Saving the PR review template never launches or
-creates a worktree. Press `c` when ready.
+message. For a task with one PR, `c` looks for a matching GitHub origin in the
+current checkout or open tmux panes. If none matches, choose a checkout in agent
+settings and press `c` again. That checkout identifies the repo.
+
+td shows **Preparing PR worktree** while it fetches the PR and base and prepares
+a dedicated detached worktree at the PR head. It launches Diffview and Pi there
+and saves the worktree and session ID on the task. Press `c` again to jump to the running review or resume it. Saving the
+PR review template does not create a worktree or launch an agent.
 
 Agent Board shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links

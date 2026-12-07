@@ -169,6 +169,19 @@ class ReviewCLI(unittest.TestCase):
         self.assertNotIn("creating detached worktree", opened.stderr)
         self.assertEqual(git("rev-parse", "HEAD"), base)
 
+        dedicated = json.loads(self.run_fish("review --prepare-pr 42 --td-task task-one", cwd=existing).stdout)
+        dedicated_path = Path(dedicated["worktree"])
+        self.assertNotEqual(dedicated_path, existing)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=dedicated_path), head)
+        self.assertEqual(git("branch", "--show-current", cwd=dedicated_path), "")
+        self.assertEqual(json.loads(self.run_fish(
+            "review --prepare-pr 42 --td-task task-one", cwd=dedicated_path,
+        ).stdout), dedicated)
+        other = json.loads(self.run_fish("review --prepare-pr 42 --td-task task-two", cwd=dedicated_path).stdout)
+        self.assertNotEqual(other["worktree"], str(dedicated_path))
+        git("worktree", "remove", dedicated["worktree"])
+        git("worktree", "remove", other["worktree"])
+
         changed.write_text("fn unsaved_review_change() {}\n")
         prepared = self.run_fish("review --prepare-pr 42", cwd=root)
         plan = json.loads(prepared.stdout)

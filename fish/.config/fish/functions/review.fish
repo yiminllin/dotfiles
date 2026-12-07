@@ -199,7 +199,7 @@ function __review_prepare_rust --argument-names root base head forced_target hel
 end
 
 function review --description "Open Diffview with a Pi review assistant in the same window"
-    argparse h/help no-agent refresh-guide rust-target= prepare-pr= prepared-pr= -- $argv
+    argparse h/help no-agent refresh-guide rust-target= prepare-pr= prepared-pr= td-task= -- $argv
     or return 2
     if set -q _flag_help
         echo 'usage: review [--no-agent] [--refresh-guide] [--rust-target //package:target] [pr-number-or-url]'
@@ -242,7 +242,7 @@ function review --description "Open Diffview with a Pi review assistant in the s
     set -l source_path (path resolve (status filename))
     set -l lib (path dirname "$source_path")/../lib
     if set -q _flag_prepare_pr
-        command python3 "$lib/review_pr.py" prepare "$root" "$_flag_prepare_pr"
+        command python3 "$lib/review_pr.py" prepare "$root" "$_flag_prepare_pr" $_flag_td_task
         return $status
     end
     set -l remote (command git -C "$root" remote get-url origin 2>/dev/null)
