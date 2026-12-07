@@ -258,6 +258,8 @@ local function dock(server, tab, route)
     vim.api.nvim_win_close(win, true)
     return false, "Could not start the docked review"
   end
+  -- Guide owns its scroll position. Do not keep old terminal frames as history.
+  vim.bo[buf].scrollback = 1
   for key, byte in pairs({ ["<C-h>"] = "\8", ["<C-j>"] = "\10", ["<C-k>"] = "\11", ["<C-l>"] = "\12", ["<Esc>"] = "\27" }) do
     vim.keymap.set("t", key, function() vim.api.nvim_chan_send(job, byte) end, { buffer = buf })
   end
@@ -359,6 +361,16 @@ function M.open(tab, handler, dispose, route, balance)
       local current = vim.api.nvim_get_current_tabpage()
       if server.win and vim.api.nvim_win_is_valid(server.win) and vim.api.nvim_win_get_tabpage(server.win) == current then
         resize_dock(server)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("FocusGained", {
+    group = group,
+    callback = function()
+      local win = server.win
+      if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage() then
+        local buf = vim.api.nvim_win_get_buf(win)
+        vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
       end
     end,
   })
@@ -467,15 +479,16 @@ function M.session(ctx, actions)
   local function explain(detail, note)
     if not note then return end
     if note.motivation then
-      markdown_group(detail, "Motivation", { note.motivation })
+      markdown_group(detail, "Why", { note.motivation })
     end
     markdown_group(detail, "Core code change", note.code, true)
+    markdown_group(detail, "Example", note.example, true)
     local lines = {}
     for _, item in ipairs(note.lines) do
       local label = item.label and ("**" .. item.label .. "** — ") or ""
       lines[#lines + 1] = "- " .. label .. item.text
     end
-    markdown_group(detail, "Line-by-line explanation", lines)
+    markdown_group(detail, "Walkthrough", lines)
   end
 
   local function snapshot(state, guide)
@@ -572,11 +585,12 @@ function M.session(ctx, actions)
         if lines then weight = weight + #lines.LEFT + #lines.RIGHT end
       end
       table.insert(data.section_rail, { done = read, total = total, weight = weight })
-      local detail = { "## " .. chunk.title, "", chunk.summary }
+      local detail = { "## " .. chunk.title }
+      markdown_group(detail, "Review flow", chunk.diagram, true)
+      vim.list_extend(detail, { "", chunk.summary })
       if chunk.relationship ~= "" then
         vim.list_extend(detail, { "", chunk.relationship })
       end
-      markdown_group(detail, "Section flow", chunk.diagram, true)
       markdown_group(detail, "Review checks", chunk.checks)
       vim.list_extend(detail, { "", ("%d of %d viewed"):format(read, total) })
       if #hunks == 0 then
@@ -663,7 +677,9 @@ function M.session(ctx, actions)
           end
           if note and note.title then table.insert(hunk_detail, 1, "## " .. note.title) end
           explain(hunk_detail, note)
-          if not note and not group.related then
+          if group.related then
+            vim.list_extend(hunk_detail, { "", "Shared explanation: " .. group.related.title })
+          elseif not note then
             vim.list_extend(hunk_detail, { "", "No explanation yet. `r` updates the guide; `Enter` opens the hunk." })
           end
           add(

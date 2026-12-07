@@ -186,6 +186,7 @@ local function explanation(catalog, note, member)
     title = is_nonempty_string(note.title) and vim.trim(note.title:gsub("%s+", " ")) or nil,
     motivation = is_nonempty_string(note.motivation) and note.motivation or nil,
     code = guide_view.diagram(note.code),
+    example = guide_view.diagram(note.example),
     lines = lines,
   }
 end

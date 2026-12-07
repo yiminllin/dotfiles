@@ -169,7 +169,7 @@ class GridTests(unittest.TestCase):
                 patch.object(board, "collect_agents", side_effect=snapshots), \
                 patch.object(board.time, "monotonic", side_effect=lambda: now), \
                 patch.object(board, "read_key", side_effect=read_key), \
-                patch.object(board, "render_grid", return_value=([], 1)) as render, \
+                patch.object(board, "render_grid", return_value=(["Board content"], 1)) as render, \
                 patch.object(board, "tmux") as tmux, \
                 patch.object(board.os, "get_terminal_size", return_value=(126, 35)), \
                 patch.object(board.signal, "signal"), \
@@ -177,6 +177,10 @@ class GridTests(unittest.TestCase):
                 tempfile.TemporaryFile(mode="w+") as output, \
                 patch.object(board.sys, "stdout", output):
             board.main()
+            output.seek(0)
+            frame = output.read()
+        self.assertIn("\033[HBoard content\033[K", frame)
+        self.assertNotIn("\033[H\033[J", frame)
         self.assertEqual([call.args[2] for call in render.call_args_list], [3, 2, 2])
         tmux.assert_called_once_with("set-option", "-pt", "%3", "@pi_agent_dimmed", "1")
 

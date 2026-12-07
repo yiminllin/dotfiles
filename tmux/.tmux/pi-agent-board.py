@@ -457,9 +457,9 @@ def main(select_session=False):
             screen = lines[offset:offset + available]
             screen += [""] * (available - len(screen))
             screen += [style(wrap(footer, max(1, columns))[0], DIMMED_STYLE)]
-            content = "\r\n".join(screen)
+            content = "\033[K\r\n".join(screen)
             if (columns, rows, content) != previous:
-                output.write("\033[H\033[J" + content)
+                output.write("\033[H" + content + "\033[J")
                 output.flush()
                 previous = (columns, rows, content)
             key = read_key(max(0, refresh_at - time.monotonic()))

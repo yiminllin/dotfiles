@@ -78,7 +78,9 @@ local function open(left, right, label, one_section)
     {
       id = "behavior",
       title = "Behavior",
-      summary = "Fixture",
+      summary = "**Why:** Update the fixture value.",
+      relationship = "**What:** Return the new value.",
+      diagram = { "=== Behavior ===" },
       hunks = { primary },
       checks = { "- **Preserve** the source anchor" },
       hunk_notes = {
@@ -86,6 +88,7 @@ local function open(left, right, label, one_section)
           title = "Return the new\n fixture value",
           motivation = "Return the updated fixture value.",
           code = { "- return 'base'", "+ return 'two'" },
+          example = { "work() -> 'two'" },
           lines = {
             { side = "RIGHT", line = 2, text = "Callers see the new value." },
             { side = "RIGHT", line = 3, text = "Do not show this unchanged line." },
@@ -205,11 +208,15 @@ assert(first_pass[3].label:find("1 file  +1 −1", 1, true))
 local guide = result(server, "snapshot").guide
 assert(guide[1].detail[1] == "Full review" and guide[2].viewed == false)
 assert(table.concat(guide[1].detail, "\n"):find("~~~\n  Old → New\n~~~", 1, true))
+local section = table.concat(guide[2].detail, "\n")
+assert(section:find("Review flow", 1, true) and section:find("=== Behavior ===", 1, true))
+assert(section:find("**Why:**", 1, true) and section:find("**What:**", 1, true))
 assert(vim.tbl_contains(guide[2].detail, "- **Preserve** the source anchor"))
 assert(guide[3].label == "Return the new fixture value")
 assert(not guide[5].label:find("line ", 1, true) and not guide[5].label:match("^Hunk %d"))
 local story = table.concat(guide[3].detail, "\n")
-assert(story:find("Motivation", 1, true) and story:find("Core code change", 1, true))
+assert(story:find("Why", 1, true) and story:find("Core code change", 1, true))
+assert(story:find("Example", 1, true) and story:find("work() -> 'two'", 1, true))
 assert(story:find("Callers see the new value.", 1, true) and not story:find("unchanged line", 1, true))
 assert(not story:find("Preserve", 1, true), "Section checks must not repeat on hunks")
 assert(
@@ -611,9 +618,9 @@ local grouped_rows = result(related, "snapshot").guide
 assert(#grouped_rows == 5 and grouped_rows[3].label == "One behavior across two files")
 assert(grouped_rows[4].id == guide[3].id and grouped_rows[5].id == guide[5].id)
 local group_story = table.concat(grouped_rows[3].detail, "\n")
-local motivation = assert(group_story:find("Motivation", 1, true))
+local motivation = assert(group_story:find("Why", 1, true))
 local code = assert(group_story:find("Core code change", 1, true))
-local explanation = assert(group_story:find("Line-by-line explanation", 1, true))
+local explanation = assert(group_story:find("Walkthrough", 1, true))
 assert(motivation < code and code < explanation)
 assert(group_story:find("`return 'two'`** — The caller gets the new value.", 1, true))
 assert(not group_story:find("Invalid", 1, true) and not group_story:find(".lua:", 1, true)

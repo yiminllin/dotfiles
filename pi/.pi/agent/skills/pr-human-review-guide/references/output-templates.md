@@ -4,9 +4,9 @@ Follow `../SKILL.md` for review procedure, labels, permissions, and persistent u
 
 ## Shared contract
 
-Use the six sections below. Through `../../code-explainer/SKILL.md`, follow the snippet and diagram procedures; preserve renderer output unchanged. Show one explicit before/after comparison at the same abstraction level, with source references for each revision. A companion view may be labeled after-only. Disclose missing evidence instead of inventing a side.
+Use Overview → Section → Hunk. Follow `../../code-explainer/SKILL.md` for diagrams and snippets. Compare the same input and the same level of detail before and after. Show what stayed the same in a refactor. Label unchanged code as context. Use short sentences and common words. Avoid jargon and semicolons in prose.
 
-Use two passes: whole-PR understanding first, then granular review of each chunk in the same top-down order. In Diffview, put the numbered rendered overview in the existing top-level `diagram` field. Each `[n]` maps to the nth entry in `chunks`; use the existing stable chunk IDs for navigation and references. Show exact source names and types. Do not use a numbered text list instead of the overview. Give the whole-PR route as a short numbered list; start every second-pass chunk with a one-sentence purpose/change summary. Place relevant proposed comments inside that chunk, next to its source checks, not in a detached end-of-guide list. Include all changed files and all substantive review items, without a count cap. Separate findings from questions and validation gaps; state when no evidence-backed findings were established. Proposed comments need author-facing wording, evidence, impact or reason for asking, and uncertainty.
+Choose the section order first. In the top-level **Review flow**, number the sections in that order. Render each section's copy from the same diagram spec. Highlight only the active section with `=====` box borders or a marker in a tree. Keep the labels, order, and connections. Use the renderer's highlight option for boxes. When an example helps, follow the same input through the overview, the relevant sections, and the affected code. Use an extra illustration only when it explains something new. Keep comments and audit notes separate from the explanation.
 
 ## Markdown skeleton
 
@@ -19,7 +19,7 @@ Use two passes: whole-PR understanding first, then granular review of each chunk
 - After (`<head SHA>`): <same path, new behavior>
 - Key difference: <observable consequence>
 
-## PR flow
+## Review flow
 ```text
 <source-backed BEFORE / AFTER diagram, or labeled AFTER ONLY companion>
 ```
@@ -43,9 +43,24 @@ Sources: <actual symbols and verified path:line ranges for each side, with revis
 <continue in recommended order>
 
 ### 🔬 Pass 2 — Chunk 1: <name matching pass 1>
-<one-sentence summary of this chunk's purpose/change>
-- **Source** — `path:line-range` / `actual_symbol` (revision, LEFT/RIGHT) [🔎 read carefully]
-  - Verify: <specific behavior or invariant>
+**Review flow**
+```text
+<same overview diagram with this section highlighted>
+```
+**Why:** <why this part changes>
+
+**What:** <what it does and how it connects to the rest>
+
+#### Hunk: <specific change>
+**Why:** <why the change is needed here>
+
+**Core code change:** <small source excerpt or pseudocode with real names>
+
+**Example:** <one concrete input and what happens to it, or a small diagram>
+
+**Walkthrough:** <one short point per meaningful step. Use short code fragments and anchor them to source. Do not repeat lines shown in the snippet.>
+
+<repeat for substantive hunks. Use a small example or diagram to clarify behavior. Group skim work.>
 - **💬 Suggested review comments**
   - **<category> · <severity if meaningful>** — `path:lines` (LEFT/RIGHT)
     - Proposed comment: "<concern or question; requested change or evidence where appropriate>"
@@ -105,12 +120,11 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
     {
       "id": "configuration-boundary",
       "title": "Configuration boundary",
-      "summary": "Purpose and behavior change for this small review unit.",
-      "relationship": "Consumes scenario inputs; supplies the runtime chunk.",
+      "summary": "**Why:** The worker needs its inputs before it can start.",
+      "relationship": "**What:** Load the inputs and pass them to the worker.",
       "depends_on": [],
       "depth": "careful",
-      "diagram": ["actual_entry -> [actual_config] -> actual_runtime"],
-      "checks": ["Check that a missing input stops the worker before it starts the job."],
+      "diagram": ["same rendered Review flow, with this section highlighted"],
       "hunks": ["<first exact ID>", "<second exact ID>"],
       "related": [
         {
@@ -128,7 +142,7 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
       "hunk_notes": {
         "<same exact ID>": {
           "title": "Reuse the cached ground elevation",
-          "motivation": "Why this code changes here, and the effect.",
+          "motivation": "Why this change is needed here.",
           "code": ["- before: old mechanism", "+ after: changed mechanism"],
           "lines": [
             {"side": "RIGHT", "line": 15, "label": "`ground_elevation`", "text": "Explain a consequence specific to this hunk."}
@@ -165,25 +179,26 @@ Use `Source excerpt` or `Simplified code` labels when appropriate. If the diagra
 }
 ```
 
-For persistent Diffview reviews, read the host-owned `review-hunks.json` beside the guide. Check its pinned context. `chunks` defines the review route: partition every inventory hunk ID into exactly one nonempty semantic chunk, including the inventory's file-level units for renames, binary/mode changes, submodules, and empty files. Attributes accompanying code appear with the first hunk. Copy IDs exactly; do not invent IDs, truncate the partition, or edit the inventory. If it is unavailable, report that rather than fabricate a plan. Order the chunks by verified call flow: put the highest-level entry point first (link to it as context if unchanged). For each call in that flow, trace its changed implementation from caller to callee before returning to the next call. Explain a shared helper once and link back to it on later paths. Do not group all helpers into a separate low-level pass. A chunk may span files, and different hunks in one file may belong to different chunks. `depends_on` names earlier chunks the reader needs for context, not runtime dependencies that would put callees first. Preserve IDs across refinement. Leave numbers out of chunk titles; Diffview adds them. Give each chunk one concise summary and its own reading checks. Add a local diagram only when the whole-PR diagram does not explain that section. These are slices of the original base/head, not intermediate commits or independently buildable PRs. Use optional `related` groups when two or more hunks in the same section implement one behavior. A group may span files. Give it one short, action-oriented title, list its distinct hunk IDs, and keep its hunks together in the section's route. Do not group unrelated changes. In each chunk, use `file_summaries` for ungrouped files with several hunks: map the exact repository-relative path to one short, source-backed line describing their combined change. Omit an entry if a `related` title already covers it.
+For persistent Diffview reviews, read the host-owned `review-hunks.json` and check its pinned context. Assign every exact hunk ID to one nonempty section, including file-level entries. If the inventory is missing, report it. Do not edit it or invent IDs. Keep one review question per section. Group related schema and type changes across files. Group mechanical and visibility-only edits for skimming. Split a large section only at a clear change in the question. Order behavior sections by verified flow where it helps. Keep stable IDs and leave numbers out of section titles. A section can span files. A file can span sections. `depends_on` lists earlier sections needed to understand this one. Sections are slices of the pinned diff, not separate commits. Use `related` for hunks that work together and keep them next to each other in the route. Use `file_summaries` only when a related group does not already explain the file's combined change.
 
-Explain each `related` group once, in this order:
+For sections, put Why in `summary` and What in `relationship`. Add the matching highlighted Review flow to `diagram`. For substantive hunks, use `hunk_notes`. If several hunks share one change, explain the common steps once in `related` and add each hunk's distinct contribution in its note. Use this order:
 
-1. **Motivation** (`motivation`): State the problem and why these hunks belong together. Do not repeat the section summary.
-2. **Core code change** (`code`): Show the shortest faithful before/after excerpt. Use actual identifiers and omit unrelated code.
-3. **Line-by-line explanation** (`lines`): Follow the excerpt or execution order. Explain each consequential changed line or step, not mechanical edits. Use a short code fragment or symbol as the visible `label`. Store the exact `hunk` ID, `side`, and `line` separately; Guide validates these against the pinned patch without displaying them. Use `LEFT` for deletions and `RIGHT` for additions. Omit uncertain anchors.
+1. **Why** (`motivation`): Explain the need for the change here. Do not repeat the section summary.
+2. **Core code change** (`code`): Use `code-explainer` to show the smallest faithful excerpt or labeled pseudocode. Keep real function, variable, and type names. Use before/after when it helps. Format the snippet for a narrow pane. Wrap long expressions at meaningful points and omit boilerplate.
+3. **Example** (`example`): Show a short input → result example or a small diagram when it makes the behavior clear. Prefer this to another paragraph. Use an array of lines. Keep the example tied to the pinned source or label it illustrative.
+4. **Walkthrough** (`lines`): Explain only the steps that need context. Use a short symbol or code fragment as the visible `label`, not the full source line. Explain each step in one short sentence. Store the exact `side` and `line` separately. Use `LEFT` for deletions and `RIGHT` for additions. For `related`, also give the exact `hunk` ID. Omit uncertain anchors.
 
-Keep file paths and source line numbers out of all Guide titles, labels, and explanation prose. Use `hunk_notes` for the same three parts on standalone hunks; their map key supplies the hunk ID. For grouped hunks, add a distinct child title and only details not covered by the group. File-level hunks can have just a motivation. Leave source locations to the individual hunk details and the diff.
+Keep paths and line numbers out of Guide titles and prose. Let the diff show the source location. For skim and file-level hunks, one short note or a shared explanation is enough. Do not manufacture code for them.
 
 Keep one `files` entry per changed path for file metadata and anchored suggestions. Its `reason` describes the file's role; `stage` remains a legacy fallback, not chunk ownership. Unchanged entry points belong in diagram/code references, not the changed-file list. Preserve the whole-PR overview at the top level; granular explanations belong in `chunks`. Neovim validates coverage, displays focused native hunks, and owns per-hunk read progress.
 
-Keep file-specific comments in `suggestions`. Set `category` and `severity` separately using the [comment categories](../SKILL.md#review-comment-categories). Write `body` as the proposed author-facing comment, without a category prefix or icon. Use `why` for supporting evidence. Keep one or two short, concrete reading cues in each section's `checks`. Phrase each cue as an observable behavior or question. Place important cross-cutting concerns in the most relevant section, not only in `high_risk`. Keep audit details in `validation`; the viewer does not display either top-level audit field. Empty lists are valid. `end_line` and `why` are optional; use `null` for approximate lines. Anchor LEFT to `base_oid` and RIGHT to `head_oid`; preserve stable suggestion IDs.
+Keep author-facing comments in `suggestions`. Use `category` and `severity` separately. Put wording in `body` and evidence in `why`. Leave section `checks` empty or omit it for new guides. Keep audit notes in `validation`. Anchor LEFT to `base_oid` and RIGHT to `head_oid`. Preserve still-relevant suggestion IDs. See the [comment categories](../SKILL.md#review-comment-categories).
 
 Keep core-code `id` values stable across refinements. Put actual source symbol names in code and block titles; do not replace them with conceptual aliases alone. Use repository-relative source paths, verified numeric ranges, and the exact pinned revision. Sources may reference unchanged context files. Do not invent approximate source targets; leave unverified references as plain strings.
 
 ## Review TUI
 
-Guide starts with a short plain-English PR summary, followed by the before/after explanation, source-backed diagram, core code, and section list. Each active section starts with its purpose and `checks` (“What to look for”), followed by code, hunks, and anchored discussions. The viewer does not show a bottom-of-guide audit appendix. The JSON schema still uses `chunks` for semantic sections; preserve its keys and IDs.
+Guide shows the overview and its Review flow first. A section shows the highlighted flow, Why and What, its hunks, and anchored discussions. Hunk details show Why, Core code change, Example, and a walkthrough when present. Shared explanations appear on the group row, not above every hunk. The viewer does not show the audit appendix. Keep the existing JSON keys and IDs.
 
 `go` selects Overview. Enter on Overview opens the full patch in Scrollview. Enter on a section or hunk jumps to pinned code. Tab switches Guide and Threads; both stay in the same dock. Threads shows full conversations and local actions. GitHub import is read-only. Native Diffview folds regions outside the active section without replacing pinned source. `]r`/`[r` cycles Overview and sections. Hunk progress survives regrouping.
 

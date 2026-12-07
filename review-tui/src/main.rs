@@ -923,18 +923,7 @@ impl App {
         self.list_height = usize::from(self.list_area.height);
         let context = self
             .selected()
-            .map(|row| {
-                let detail = row.detail.join("\n");
-                if self.tab == 0 && row.id.starts_with("hunk:") {
-                    if let Some(group) = self
-                        .guide_parents(row)
-                        .find(|parent| parent.id.starts_with("related:"))
-                    {
-                        return format!("{}\n\n{detail}", group.detail.join("\n"));
-                    }
-                }
-                detail
-            })
+            .map(|row| row.detail.join("\n"))
             .unwrap_or_else(|| match self.tab {
                 0 => String::new(),
                 _ => "No comments yet. Add one with <leader>gda in Diffview.".into(),

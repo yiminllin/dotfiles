@@ -177,7 +177,7 @@ try {
   assert.equal(guidePrompts.length, 1, "guide updates are serialized in the main session");
   assert.equal(guideResult("guide-01").status, "queued");
   assert(guidePrompts[0].startsWith("/skill:pr-human-review-guide"));
-  for (const text of [base, head, "code-diagram", "core-code-extractor", "core_code", "hunk_notes", "LEFT/RIGHT line numbers", "agent-replies", "Do not edit review state", "guide.json.tmp", "review-hunks.json", "exactly one", "semantic chunk", "Neovim owns read progress", "from caller to callee before returning to the next call"]) assert(guidePrompts[0].includes(text));
+  for (const text of [base, head, "Overview → Section → Hunk", "active section highlighted", "hunk_notes", "LEFT/RIGHT line numbers", "agent-replies", "Do not edit review state", "guide.json.tmp", "review-hunks.json", "exactly once"]) assert(guidePrompts[0].includes(text), text);
   guideService.startGuide("An unrelated main-session prompt");
   guideService.completeGuide();
   assert.equal(guideResult("guide-01").status, "queued", "an unrelated main turn cannot complete the guide request");
