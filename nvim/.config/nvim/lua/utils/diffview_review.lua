@@ -1800,6 +1800,9 @@ function M.refresh_visible()
 
 	local visible = {}
 	for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if vim.api.nvim_win_get_config(winid).relative ~= "" then
+			goto continue
+		end
 		local bufnr = vim.api.nvim_win_get_buf(winid)
 		if is_file_panel_buffer(bufnr) then
 			pcall(function()
@@ -1823,6 +1826,7 @@ function M.refresh_visible()
 				vim.wo[winid].winbar = progress(winid)
 			end
 		end
+		::continue::
 	end
 
 	M._resolve_visible_comment_anchors(ctx, state, visible)

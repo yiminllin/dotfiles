@@ -426,6 +426,8 @@ local right = focus("b")
 review.delete_comment({ line = 3 })
 assert(#state().comments == 1)
 review.add_comment({ line = 2, end_line = 3 })
+review.refresh_visible()
+assert(vim.wo.winbar == "", "A review refresh must not add a winbar to the comment editor")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "saved draft" })
 vim.cmd("write")
 local draft
