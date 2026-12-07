@@ -73,7 +73,7 @@ function M.capture(lines, opts)
   }
 end
 
-function M.resolve(anchor, lines)
+function M.resolve(anchor, lines, revised)
   local original = type(anchor) == "table" and anchor.original or nil
   local text = original and original.text or nil
   if type(original) ~= "table" or type(text) ~= "table" or #text == 0 then
@@ -82,7 +82,7 @@ function M.resolve(anchor, lines)
 
   local original_line = tonumber(original.line) or 1
   local end_offset = #text - 1
-  if sequence_matches(lines, original_line, text) then
+  if (not revised or original.file_hash == M.file_hash(lines)) and sequence_matches(lines, original_line, text) then
     return {
       line = original_line,
       end_line = original_line + end_offset,
@@ -110,7 +110,7 @@ function M.resolve(anchor, lines)
     return {
       line = candidates[1].line,
       end_line = candidates[1].line + end_offset,
-      status = "moved",
+      status = candidates[1].line == original_line and "anchored" or "moved",
       confidence = "unique-exact",
       candidates = { candidates[1].line },
     }
@@ -132,7 +132,7 @@ function M.resolve(anchor, lines)
     return {
       line = best.line,
       end_line = best.line + end_offset,
-      status = "moved",
+      status = best.line == original_line and "anchored" or "moved",
       confidence = "exact-context",
       candidates = positions,
     }

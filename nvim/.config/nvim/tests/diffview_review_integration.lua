@@ -110,7 +110,7 @@ end, 20), "Opening a review without a guide migrates worktree state")
 assert(vim.fn.filereadable(legacy_path) == 0)
 assert(vim.json.decode(vim.fn.readfile(migrated_path)[1]).comments[1].body == "Migrated note")
 vim.cmd.DiffviewClose()
-local function open(head_oid)
+local function open(head_oid, label)
   review.set_active_guide_context({
     repo = root,
     path = path,
@@ -119,7 +119,7 @@ local function open(head_oid)
     head_oid = head_oid,
     diffview_rev_arg = base .. ".." .. head_oid,
     assistant_name = "offline-fixture",
-    review_label = "offline-fixture",
+    review_label = label or "offline-fixture",
   })
   vim.cmd("DiffviewOpen " .. base .. ".." .. head_oid)
 end
@@ -608,6 +608,83 @@ end, 20))
 await_file("a.lua")
 assert(not review.toggle_ownership_filter() and not view.review_scope.enabled)
 assert(state().viewed["a.lua"] and #state().comments == 2)
+review.clear_active_guide_context()
+vim.cmd.DiffviewClose()
+settle()
+-- Advance from the existing review after amending its local branch.
+local branch = git("branch", "--show-current")
+open(missing_head, branch)
+view = lib.get_current_view()
+assert(vim.wait(5000, function()
+  return view.initialized
+end, 20))
+settle()
+local pinned_tab = view.tabpage
+vim.fn.writefile({ "", "agent edit", "tail" }, root .. "/a.lua")
+local chunks = require("utils.diffview_review_chunks")
+local before = assert(chunks.inventory(root, base, missing_head))
+local saved = state()
+saved.read_hunks = {}
+for _, hunk in ipairs(before.hunks) do
+  saved.read_hunks[hunk.id] = true
+end
+local anchors = require("utils.diffview_review_anchor")
+saved.comments = {
+  {
+    local_id = "amended-thread",
+    file = "a.lua",
+    side = "RIGHT",
+    line = 2,
+    body = "Old comment",
+    replies = { { body = "Keep this reply" } },
+    anchor = anchors.capture(
+      { "", "new", "tail" },
+      { path = "a.lua", side = "RIGHT", line = 2, commit_sha = missing_head }
+    ),
+  },
+}
+vim.fn.writefile({ vim.json.encode(saved) }, root .. "/diffview-review.json")
+git("add", "a.lua")
+git(
+  "-c",
+  "user.name=Fixture",
+  "-c",
+  "user.email=fixture@example.invalid",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "commit",
+  "--amend",
+  "--no-edit",
+  "-q"
+)
+local amended = git("rev-parse", "HEAD")
+vim.fn.maparg("<leader>gdR", "n", false, true).callback()
+assert(not vim.api.nvim_tabpage_is_valid(pinned_tab))
+local advanced = lib.get_current_view()
+assert(advanced.left.commit == base and advanced.right.commit == amended)
+assert(vim.wait(5000, function()
+  return advanced.initialized
+end, 20))
+local new_state = state()
+assert(new_state.comments[1].anchor_status == "stale" and new_state.comments[1].replies[1].body == "Keep this reply")
+assert(new_state.comments[1].anchor.original.commit_sha == missing_head and not new_state.viewed["a.lua"])
+for _, hunk in ipairs(assert(chunks.inventory(root, base, amended)).hunks) do
+  assert((new_state.read_hunks[hunk.id] == true) == (hunk.path ~= "a.lua"), hunk.path)
+end
+assert(
+  vim.wait(5000, function()
+    for _, request in ipairs(vim.fn.glob(root .. "/guide-requests/*.json", false, true)) do
+      local queued = vim.json.decode(vim.fn.readfile(request)[1])
+      if queued.head_oid == amended then
+        return queued.action == "refine" and queued.body:find("a.lua", 1, true)
+      end
+    end
+  end, 20),
+  "Guide update must request only affected guidance on the new boundary"
+)
+settle()
 review.clear_active_guide_context()
 vim.cmd.DiffviewClose()
 settle()

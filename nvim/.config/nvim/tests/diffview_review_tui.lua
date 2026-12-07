@@ -689,9 +689,58 @@ local cursor_row = api.nvim_win_get_cursor(0)[1] - 1
 assert(#marks == 2 and marks[1][2] == cursor_row and marks[2][2] == cursor_row)
 assert(vim.iter(marks):any(function(mark) return mark[4].line_hl_group == "DiffviewReviewFileLanding" end))
 assert(vim.iter(marks):any(function(mark) return vim.trim(mark[4].sign_text or "") == "→" end))
-assert(vim.fn.maparg("K", "n", false, true).buffer ~= 1, "Review does not shadow LSP hover")
+local review_lsp = require("utils.diffview_review_lsp")
+local request = review_lsp.request
+local calls = {}
+review_lsp.request = function(target, method, query)
+  calls[#calls + 1] = { target = target, method = method, query = query }
+end
+press("K")
+assert(#calls == 0, "File headers are not LSP source")
 press("<Tab><Tab>")
 assert(api.nvim_get_current_line():find("return 3", 1, true), "Tab cycles hunks, not file headers")
+local row = api.nvim_win_get_cursor(0)[1]
+api.nvim_win_set_cursor(0, { row, api.nvim_get_current_line():find("3", 1, true) - 1 })
+local input = vim.ui.input
+vim.ui.input = function(_, callback) callback("fixture") end
+local leader = vim.g.mapleader or "\\"
+for index, mapping in ipairs({
+  { "K", "textDocument/hover" },
+  { "gd", "textDocument/definition" },
+  { "gD", "textDocument/declaration" },
+  { "gr", "textDocument/references" },
+  { "gI", "textDocument/implementation" },
+  { "gt", "textDocument/typeDefinition" },
+  { "gai", "callHierarchy/incomingCalls" },
+  { "gao", "callHierarchy/outgoingCalls" },
+  { leader .. "ss", "textDocument/documentSymbol" },
+  { leader .. "sS", "workspace/symbol", "fixture" },
+}) do
+  press(mapping[1])
+  assert(calls[index].method == mapping[2] and calls[index].query == mapping[3], mapping[1])
+  assert(vim.deep_equal(calls[index].target, {
+    root = root, revision = tree_head, path = "Z.lua", line = 1, col = 7, text = "return 3",
+  }), "Scrollview must route the pinned revision and column without the patch prefix")
+end
+vim.ui.input = input
+review_lsp.request = request
+
+local scroll_tab = api.nvim_get_current_tabpage()
+local scroll_win = api.nvim_get_current_win()
+-- A tab on the right would normally receive focus instead of Scrollview.
+vim.cmd("$tabnew")
+local unrelated_tab = api.nvim_get_current_tabpage()
+api.nvim_set_current_tabpage(scroll_tab)
+for _, close in ipairs({ "tabclose", "close" }) do
+  review_lsp.open_source_tab(root .. "/Z.lua")
+  assert(api.nvim_get_current_tabpage() ~= scroll_tab)
+  vim.cmd(close)
+  assert(api.nvim_get_current_tabpage() == scroll_tab and api.nvim_get_current_win() == scroll_win,
+    "Closing a source tab must restore the exact review workspace and code pane")
+end
+api.nvim_set_current_tabpage(unrelated_tab)
+vim.cmd.tabclose()
+api.nvim_set_current_tabpage(scroll_tab)
 press("<S-Tab>")
 assert(api.nvim_get_current_line():find("return 1", 1, true))
 press("]c]c")

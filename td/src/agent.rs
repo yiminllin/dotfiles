@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use crate::data::{append_event, load_tasks, new_envelope, Event, Task, TaskStatus};
 
+mod review_worktree;
+pub(crate) use review_worktree::Cleanup;
+
 fn has_session(task: &Task, session: &str) -> bool {
     task.status != TaskStatus::Deleted
         && task
@@ -181,6 +184,31 @@ fn review_pr(task: &Task) -> Option<&str> {
     number.parse::<u64>().ok().map(|_| reference)
 }
 
+fn prepare_pr(worktree: &Path, pr: &str) -> Result<(PathBuf, String)> {
+    let output = Command::new("fish")
+        .args(["-c", "review --prepare-pr \"$argv[1]\"", "--", pr])
+        .current_dir(worktree)
+        .output()
+        .context("could not prepare PR review worktree")?;
+    if !output.status.success() {
+        bail!(
+            "could not prepare PR review worktree: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    #[derive(Deserialize)]
+    struct Prepared {
+        worktree: PathBuf,
+    }
+    let plan = String::from_utf8(output.stdout)?;
+    let prepared: Prepared = serde_json::from_str(&plan).context("invalid PR review plan")?;
+    let path = prepared
+        .worktree
+        .canonicalize()
+        .context("prepared review worktree is missing")?;
+    Ok((path, plan.trim_end().to_owned()))
+}
+
 fn workspace(path: &Path) -> Result<String> {
     let script = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
         .join(".tmux/tmux-sessionizer");
@@ -226,6 +254,20 @@ impl RunningSession {
     pub fn matches(&self, agent: &AgentSession) -> bool {
         self.session_id == agent.session_id && self.worktree == agent.worktree
     }
+}
+
+pub fn find_live_session<'a>(
+    sessions: &'a [RunningSession],
+    session_id: &str,
+) -> Result<Option<&'a RunningSession>> {
+    let mut matches = sessions
+        .iter()
+        .filter(|session| session.session_id == session_id);
+    let session = matches.next();
+    if matches.next().is_some() {
+        bail!("Multiple live Pi panes use session ID {session_id}. Close the extra panes, then retry.");
+    }
+    Ok(session)
 }
 
 pub fn live_sessions() -> Result<Vec<RunningSession>> {
@@ -276,7 +318,7 @@ pub fn live_sessions() -> Result<Vec<RunningSession>> {
         .collect())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloseTarget {
     Window(String),
     Pane(String),
@@ -337,32 +379,185 @@ pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
     }))
 }
 
-pub fn complete(path: &Path, task: &Task, target: Option<&CloseTarget>, actor: &str) -> Result<()> {
+fn worktree_in_use(
+    path: &Path,
+    task: &Task,
+    root: &Path,
+    closing_window: Option<&str>,
+) -> Result<bool> {
+    let other_task = load_tasks(path)?.values().any(|other| {
+        other.id != task.id
+            && other.status == TaskStatus::Pending
+            && other
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.worktree == root)
+    });
+    if other_task
+        || live_sessions()?.iter().any(|session| {
+            session.worktree == root
+                && !(closing_window.is_some()
+                    && task
+                        .agent
+                        .as_ref()
+                        .is_some_and(|agent| session.matches(agent)))
+        })
+    {
+        return Ok(true);
+    }
+    // A review without Pi can still have an editor open in a different window.
+    let panes = tmux(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{window_id}\t#{pane_current_path}\t#{pane_current_command}",
+    ])?;
+    Ok(panes.lines().any(|line| {
+        let fields: Vec<_> = line.split('\t').collect();
+        fields.len() == 3
+            && Some(fields[0]) != closing_window
+            && Path::new(fields[1]).starts_with(root)
+            && !matches!(fields[2], "bash" | "dash" | "fish" | "sh" | "zsh" | "login")
+    }))
+}
+
+pub(crate) fn review_cleanup(
+    path: &Path,
+    task: &Task,
+    target: Option<&CloseTarget>,
+) -> Result<Option<Cleanup>> {
+    if review_pr(task).is_none()
+        || matches!(target, Some(CloseTarget::Pane(_)))
+        || std::env::var_os("TMUX").is_none()
+    {
+        return Ok(None);
+    }
+    let cleanup = task
+        .agent
+        .as_ref()
+        .and_then(|agent| Cleanup::inspect(&agent.worktree));
+    if let Some(cleanup) = &cleanup {
+        let window = match target {
+            Some(CloseTarget::Window(window)) => Some(window.as_str()),
+            _ => None,
+        };
+        if worktree_in_use(path, task, &cleanup.root, window)? {
+            return Ok(None);
+        }
+    }
+    Ok(cleanup)
+}
+
+fn confirmed_target<'a>(
+    task: &Task,
+    target: Option<&'a CloseTarget>,
+) -> Result<Option<&'a CloseTarget>> {
+    match target {
+        Some(target) => match close_target(task)? {
+            Some(current) if &current != target => {
+                bail!("agent moved; close the review manually")
+            }
+            Some(_) => Ok(Some(target)),
+            None => Ok(None),
+        },
+        None => Ok(None),
+    }
+}
+
+fn close(target: &CloseTarget) -> Result<()> {
+    match target {
+        CloseTarget::Window(id) => tmux(&["kill-window", "-t", id]),
+        CloseTarget::Pane(id) => tmux(&["kill-pane", "-t", id]),
+    }
+    .with_context(|| format!("task marked Done, but could not close {}", target.label()))?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct FinishReview<'a> {
+    task: Uuid,
+    close: &'a CloseTarget,
+    cleanup: &'a Cleanup,
+}
+
+pub(crate) fn finish_review(path: &Path, encoded: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Plan {
+        task: Uuid,
+        close: CloseTarget,
+        cleanup: Cleanup,
+    }
+    let Plan {
+        task,
+        close: target,
+        cleanup,
+    } = serde_json::from_str(encoded)?;
+    let tasks = load_tasks(path)?;
+    let task = tasks.get(&task).context("review task is missing")?;
+    if task.status != TaskStatus::Completed
+        || !matches!(target, CloseTarget::Window(_))
+        || task.agent.as_ref().map(|agent| &agent.worktree) != Some(&cleanup.root)
+    {
+        bail!("review task changed; its worktree was kept");
+    }
+    if let Some(target) = confirmed_target(task, Some(&target))? {
+        close(target)?;
+    }
+    remove_review_worktree(path, task, &cleanup)
+}
+
+fn remove_review_worktree(path: &Path, task: &Task, cleanup: &Cleanup) -> Result<()> {
+    if worktree_in_use(path, task, &cleanup.root, None)? {
+        bail!("review worktree is still in use; it was kept");
+    }
+    cleanup
+        .remove()
+        .context("task marked Done, but review worktree was kept")
+}
+
+pub(crate) fn complete(
+    path: &Path,
+    task: &Task,
+    target: Option<&CloseTarget>,
+    cleanup: Option<&Cleanup>,
+    actor: &str,
+) -> Result<()> {
     if task.status != TaskStatus::Pending {
         return Ok(());
     }
     if let Some(date) = task.waiting_until {
         bail!("task repeats on {date}");
     }
-    let target = match target {
-        Some(target) => match close_target(task)? {
-            Some(current) if &current != target => {
-                bail!("agent moved; complete the task again to confirm its new location")
-            }
-            Some(_) => Some(target),
-            None => None,
-        },
-        None => None,
-    };
+    let target = confirmed_target(task, target)?;
     // The window being closed may contain td itself.
     append_event(path, &new_envelope(task.id, actor, Event::TaskCompleted)?)?;
-    if let Some(target) = target {
-        let result = match target {
-            CloseTarget::Window(id) => tmux(&["kill-window", "-t", id]),
-            CloseTarget::Pane(id) => tmux(&["kill-pane", "-t", id]),
-        };
-        result
-            .with_context(|| format!("task marked Done, but could not close {}", target.label()))?;
+    if let Some(cleanup) = cleanup {
+        if let Some(target) = target {
+            // A tmux job lives long enough to remove the worktree after closing its window.
+            let plan = serde_json::to_string(&FinishReview {
+                task: task.id,
+                close: target,
+                cleanup,
+            })?;
+            let exe = std::env::current_exe()?;
+            let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''")).replace('#', "##");
+            let log = path.canonicalize()?;
+            let home = std::env::var("HOME").context("HOME is not set")?;
+            let socket = std::env::var("TMUX").context("TMUX is not set")?;
+            let command = format!(
+                "exec env HOME={} TMUX={} {} --events {} finish-review-cleanup {}",
+                quote(&home),
+                quote(&socket),
+                quote(exe.to_str().context("invalid td path")?),
+                quote(log.to_str().context("invalid task log path")?),
+                quote(&plan)
+            );
+            tmux(&["run-shell", "-b", &command])?;
+        } else {
+            remove_review_worktree(path, task, cleanup)?;
+        }
+    } else if let Some(target) = target {
+        close(target)?;
     }
     Ok(())
 }
@@ -378,7 +573,7 @@ pub fn open(
     if std::env::var_os("TMUX").is_none() {
         bail!("Open agent needs tmux; run td inside a tmux session");
     }
-    let agent = match worktree {
+    let mut agent = match worktree {
         Some(worktree) => AgentSession::new(
             worktree,
             session_id,
@@ -389,7 +584,9 @@ pub fn open(
             .clone()
             .ok_or_else(|| anyhow!("Choose an existing worktree first (--worktree PATH)"))?,
     };
-    if !agent.worktree.is_dir() {
+    let sessions = live_sessions()?;
+    let running = find_live_session(&sessions, &agent.session_id)?;
+    if running.is_none() && !agent.worktree.is_dir() {
         bail!("saved worktree is missing; choose another existing directory");
     }
     let name = if agent.name.is_empty() {
@@ -397,22 +594,27 @@ pub fn open(
     } else {
         agent.name.clone()
     };
-    let pane = live_sessions()?
-        .into_iter()
-        .find(|session| session.matches(&agent))
-        .map(|session| session.pane);
     // Save before launch so a failed startup never loses the session identity.
     if task.agent.as_ref() != Some(&agent) {
         save_link(path, task.id, Some(agent.clone()))?;
     }
-    let review = review_pr(task);
-    if let Some(pane) = pane {
-        tmux(&["set-option", "-pt", &pane, "@pi_agent_name", &name])?;
-        tmux(&["switch-client", "-t", &pane])?;
-        tmux(&["select-window", "-t", &pane])?;
-        tmux(&["select-pane", "-t", &pane])?;
+    if let Some(pane) = running.map(|session| session.pane.as_str()) {
+        tmux(&["set-option", "-pt", pane, "@pi_agent_name", &name])?;
+        tmux(&["switch-client", "-t", pane])?;
+        tmux(&["select-window", "-t", pane])?;
+        tmux(&["select-pane", "-t", pane])?;
         return Ok(false);
     }
+    let review = if let Some(pr) = review_pr(task) {
+        let (worktree, plan) = prepare_pr(&agent.worktree, pr)?;
+        if agent.worktree != worktree {
+            agent.worktree = worktree;
+            save_link(path, task.id, Some(agent.clone()))?;
+        }
+        Some(plan)
+    } else {
+        None
+    };
     let workspace = workspace(&agent.worktree)?;
     let mut command = Command::new("tmux");
     command
@@ -429,16 +631,16 @@ pub fn open(
             "-c",
         ])
         .arg(&agent.worktree);
-    if let Some(pr) = review {
+    if let Some(plan) = &review {
         command.args([
             "env",
             &format!("TD_PI_SESSION_ID={}", agent.session_id),
             &format!("TD_PI_AGENT_NAME={name}"),
             "fish",
             "-c",
-            "review $argv[1]",
+            "review --prepared-pr \"$argv[1]\"",
             "--",
-            pr,
+            plan,
         ]);
     } else {
         command.args(["pi", "--session-id", &agent.session_id, "--name", &name]);

@@ -82,22 +82,24 @@ The picker uses `~/.tmux/tmux-session-finder --print` with `fd` and `fzf`. It ru
 in the current terminal, including inside the td popup; it does not open a nested
 popup, invoke sessionizer, or create workspace windows.
 
-Each task saves one Pi session ID, worktree path, and agent name. Subsequent `c`
-presses jump to the live Pi pane or reopen it without setup prompts. This works
-from every dashboard. With prefix + `t`, the popup closes after a successful
-launch or jump so the destination is visible.
+Each task saves one Pi session ID, worktree path, and agent name. If exactly one
+live Pi pane has that ID, td shows it as active and `c` jumps to it even if its
+worktree changed. If multiple live panes share the ID, close the extra panes and
+retry. If none are live, `c` uses the saved worktree to restart Pi. With prefix +
+`t`, the popup closes after a successful launch or jump.
 
-New windows go into the selected worktree's tmux workspace, not the calling
+New windows go into the agent worktree's tmux workspace, not the calling
 session. `tmux-sessionizer --ensure` reuses a workspace by path or creates a tmux
 session with one shell window. It creates no Git worktree or extra Pi agent.
 Workspace names start with the directory name; different paths with the same
 name get separate sessions. Existing running agents are reused in place.
 
 Generic tasks open `pi --session-id <id> --name <name>` without an initial task
-message. PR-review tasks with one PR run Fish `review <PR-number-or-URL>` instead:
-Diffview and its Pi assistant share the review window. This uses the review CLI's
-normal bootstrap and preserves the task's Pi session ID and name. Saving the PR
-review template never launches anything; press `c` when ready.
+message. PR-review tasks with one PR use the same launcher as `review <PR>`.
+On launch, it fetches the pinned PR and base, then finds or creates a clean
+worktree at the exact PR head. td saves that worktree for resume. Diffview and
+Pi share its review window. Saving the PR review template never launches or
+creates a worktree. Press `c` when ready.
 
 Agent Board shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links
@@ -112,9 +114,9 @@ Every dashboard, including **All projects**, shows **Agent** immediately after
 Narrow Work dashboards shorten **In progress** to **In prog** to keep PR IDs and
 the **Agent** header readable.
 
-Run `td` inside tmux. This does not create Git worktrees or switch branches.
-The review CLI may fetch the PR and base refs. Existing Pi sessions need `/reload`
-once to publish their identity for jumps and Active status.
+Run `td` inside tmux. Generic agents never create Git worktrees. PR review
+launches do not switch or reset an existing checkout. Existing Pi sessions need
+`/reload` once to publish their identity for jumps and Active status.
 
 ### Completing a task with an agent
 
@@ -123,10 +125,9 @@ window owned by td. Confirming closes the whole td-owned window, including
 Diffview and every other pane, even if Pi has already exited. Without td's
 ownership tag, only the running Pi pane closes. Closing can discard unsaved work.
 
-Cancel leaves the task and session unchanged. Completion keeps the saved session
-ID and history so `c` can reopen it. tmux-resurrect skips td-owned windows instead
-of restoring them as shells. If closing fails after completion was saved, td
-reports that the item is Done but the agent could not be closed.
+Cancel leaves the task and session unchanged. Completing a PR review in tmux also removes its launcher-created detached worktree if it is still at the original commit and no other task or review uses it. td keeps existing checkouts, tracked edits, and local commits. If the worktree has untracked or ignored items, td asks before deleting them. Press `k` in the TUI to finish and keep the worktree. In `td done`, answer `n` to the deletion prompt.
+
+Completion keeps the saved session ID and history. To reopen a review after cleanup, select an existing checkout of the repository in `C` settings. tmux-resurrect skips td-owned windows instead of restoring them as shells. If closing fails after completion was saved, td reports that the item is Done but the agent could not be closed.
 
 ```bash
 td agent <task-id> --worktree /path/to/worktree --name "Review startup" # create and open

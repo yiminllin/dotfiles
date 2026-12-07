@@ -27,6 +27,169 @@ fn ok(output: Output) -> String {
 }
 
 #[test]
+fn done_only_removes_safe_managed_review_worktrees() {
+    fn git(root: &Path, args: &[&str]) -> String {
+        ok(Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap())
+        .trim_end()
+        .to_owned()
+    }
+
+    let dir = tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let repo = home.join("repo");
+    let managed = home.join(".pi/review-worktrees/repo");
+    fs::create_dir_all(&managed).unwrap();
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("tracked.txt"), "reviewed\n").unwrap();
+    fs::write(
+        repo.join(".gitignore"),
+        "/rust-project.json\n/ignored-data\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "reviewed head"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let tmux = home.join("tmux");
+    fs::write(&tmux, "#!/bin/sh\ncase \"$4\" in *pane_current_path*) if test -n \"$REVIEW_EDITOR\"; then printf '@99\\t%s\\tnvim\\n' \"$REVIEW_EDITOR\"; fi;; esac\n").unwrap();
+    fs::set_permissions(&tmux, fs::Permissions::from_mode(0o755)).unwrap();
+    let events = home.join("events.jsonl");
+    let link_review = |worktree: &Path| {
+        let id = ok(td(&events, &["add", "Review PR"]));
+        let id = id.trim();
+        td::data::append_event(
+            &events,
+            &td::data::new_envelope(
+                uuid::Uuid::parse_str(id).unwrap(),
+                "fixture",
+                td::data::Event::TaskUpdated {
+                    description: None,
+                    project: None,
+                    priority: None,
+                    estimate: None,
+                    state: None,
+                    blocked: None,
+                    improve_category: None,
+                    pinned: None,
+                    work: Some(td::work::WorkDetails {
+                        category: td::work::WorkCategory::Review,
+                        prs: "42".into(),
+                        ..Default::default()
+                    }),
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        ok(td(
+            &events,
+            &[
+                "agent",
+                id,
+                "--worktree",
+                worktree.to_str().unwrap(),
+                "--link-only",
+            ],
+        ));
+        id.to_owned()
+    };
+
+    for (case, answer, prompt, removed) in [
+        ("clean", "", false, true),
+        ("keep", "n\n", true, false),
+        ("discard", "y\n", true, true),
+        ("ignored", "n\n", true, false),
+        ("tracked", "y\n", false, false),
+        ("committed", "y\n", false, false),
+        ("unmarked", "y\n", false, false),
+        ("shared", "y\n", false, false),
+        ("editor", "y\n", false, false),
+    ] {
+        let tree = managed.join(case);
+        git(
+            &repo,
+            &["worktree", "add", "--detach", tree.to_str().unwrap(), &head],
+        );
+        let marker =
+            Path::new(&git(&tree, &["rev-parse", "--absolute-git-dir"])).join("pi-review-head");
+        if case != "unmarked" {
+            fs::write(marker, format!("{head}\n")).unwrap();
+        }
+        match case {
+            "clean" => fs::write(tree.join("rust-project.json"), "{}\n").unwrap(),
+            "keep" | "discard" => {
+                fs::write(tree.join("local-notes"), "keep unless approved").unwrap()
+            }
+            "ignored" => fs::write(tree.join("ignored-data"), "local-only notes").unwrap(),
+            "tracked" => fs::write(tree.join("tracked.txt"), "local edit").unwrap(),
+            "committed" => {
+                git(&tree, &["commit", "--allow-empty", "-qm", "new commit"]);
+            }
+            "shared" => {
+                link_review(&tree);
+            }
+            _ => {}
+        }
+        let id = link_review(&tree);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_td"))
+            .arg("--events")
+            .arg(&events)
+            .args(["done", &id])
+            .env("HOME", &home)
+            .env("TMUX", "fixture")
+            .env(
+                "REVIEW_EDITOR",
+                if case == "editor" {
+                    tree.as_path()
+                } else {
+                    Path::new("")
+                },
+            )
+            .env(
+                "PATH",
+                format!("{}:{}", home.display(), std::env::var("PATH").unwrap()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(answer.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).contains("untracked or ignored"),
+            prompt,
+            "{case}"
+        );
+        ok(output);
+        assert_eq!(!tree.exists(), removed, "{case}");
+        let task: Value = serde_json::from_str(&ok(td(&events, &["show", &id]))).unwrap();
+        assert_eq!(task["status"], "completed", "{case}");
+    }
+    assert!(repo.join("tracked.txt").is_file());
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
 fn links_replace_and_unlink_without_losing_task_fields() {
     let dir = tempdir().unwrap();
     let events = dir.path().join("events.jsonl");
@@ -112,13 +275,19 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     let stub = dir.path().join("tmux");
     fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\ncase \"$1\" in\nlist-panes) cat \"$PANES\";;\nlist-windows) printf '󰚩 agent-1\\n󰚩 agent-3\\n󰚩 review-1\\n';;\nnew-window) printf '%%42\\n';;\nesac\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let review_tree = dir.path().join("resolved review worktree");
+    fs::create_dir(&review_tree).unwrap();
+    let review_plan = serde_json::json!({ "worktree": review_tree }).to_string();
+    let fish = dir.path().join("fish");
+    fs::write(&fish, "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" >> \"$CALLS\"\nprintf '%s\\n' \"$REVIEW_PLAN\"\n").unwrap();
+    fs::set_permissions(&fish, fs::Permissions::from_mode(0o755)).unwrap();
     let id = ok(td(
         &events,
         &["add", "Task with 'quotes'; $(not-a-command)"],
     ));
     let id = id.trim();
-    let run = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_td"))
+    let run_agent = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_td"))
             .arg("--events")
             .arg(&events)
             .args(args)
@@ -133,10 +302,13 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
                 ),
             )
             .env("CALLS", &calls)
+            .env("REVIEW_PLAN", &review_plan)
             .env("PANES", &panes)
             .output()
-            .unwrap();
-        ok(output);
+            .unwrap()
+    };
+    let run = |args: &[&str]| {
+        ok(run_agent(args));
         let result = fs::read_to_string(&calls).unwrap();
         fs::write(&calls, "").unwrap();
         result
@@ -169,7 +341,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     assert!(resume.contains("--name\nChosen agent\n"));
     for (pid, cwd, focus) in [
         (std::process::id(), dir.path().to_path_buf(), true),
-        (std::process::id(), dir.path().join("other"), false),
+        (std::process::id(), dir.path().join("other"), true),
         (i32::MAX as u32, dir.path().to_path_buf(), false),
     ] {
         fs::write(&panes, format!("%7\t{session}\t{pid}\t{}\n", cwd.display())).unwrap();
@@ -177,6 +349,24 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
         assert_eq!(result.contains("switch-client\n-t\n%7\n"), focus);
         assert_eq!(result.contains("new-window\n"), !focus);
     }
+    let pid = std::process::id();
+    fs::write(
+        &panes,
+        format!(
+            "%7\t{session}\t{pid}\t{}\n%8\t{session}\t{pid}\t{}\n",
+            dir.path().display(),
+            review_tree.display(),
+        ),
+    )
+    .unwrap();
+    let duplicate = run_agent(&["agent", id]);
+    assert!(!duplicate.status.success());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("Multiple live Pi panes"));
+    let duplicate_calls = fs::read_to_string(&calls).unwrap();
+    assert!(!duplicate_calls.contains("switch-client\n"));
+    assert!(!duplicate_calls.contains("new-window\n"));
+    fs::write(&calls, "").unwrap();
+    fs::write(&panes, "").unwrap();
     td::data::append_event(
         &events,
         &td::data::new_envelope(
@@ -203,11 +393,33 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     .unwrap();
     let review = run(&["agent", id]);
     assert!(review.contains("-n\n󰚩 review-2\n"));
-    assert!(
-        review.contains("fish\n-c\nreview $argv[1]\n--\nhttps://github.com/example/repo/pull/42\n")
-    );
+    assert!(review.contains(
+        "-c\nreview --prepare-pr \"$argv[1]\"\n--\nhttps://github.com/example/repo/pull/42\n"
+    ));
+    assert!(review.contains(&format!("-c\n{}\nenv\n", review_tree.display())));
+    assert!(review.contains(&format!(
+        "fish\n-c\nreview --prepared-pr \"$argv[1]\"\n--\n{review_plan}\n"
+    )));
     assert!(review.contains(&format!("TD_PI_SESSION_ID={session}\n")));
     assert!(!review.contains("pi\n--session-id\n"));
+    let saved: Value = serde_json::from_str(&ok(td(&events, &["show", id]))).unwrap();
+    assert_eq!(
+        saved["agent"]["worktree"],
+        serde_json::json!(review_tree.canonicalize().unwrap())
+    );
+    assert_eq!(saved["agent"]["session_id"], session);
+    fs::write(
+        &panes,
+        format!(
+            "%17\t{session}\t{}\t{}\n",
+            std::process::id(),
+            review_tree.display()
+        ),
+    )
+    .unwrap();
+    let resumed = run(&["agent", id]);
+    assert!(resumed.contains("switch-client\n-t\n%17\n"));
+    assert!(!resumed.contains("--prepare-pr") && !resumed.contains("new-window"));
     let legacy: td::agent::AgentSession = serde_json::from_value(serde_json::json!({
         "session_id": "legacy", "worktree": dir.path(),
     }))

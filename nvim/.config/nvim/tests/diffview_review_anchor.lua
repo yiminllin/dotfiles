@@ -63,6 +63,10 @@ assert_equal(resolution.status, "moved", "context should disambiguate duplicate 
 assert_equal(resolution.line, 5, "context should select the matching duplicate")
 assert_equal(resolution.confidence, "exact-context", "context resolution should report its confidence")
 
+local same_line_duplicate = { "unrelated", unpack(repeated_with_context) }
+resolution = anchor.resolve(captured, same_line_duplicate, true)
+assert_equal(resolution.line, 6, "after an amend, matching text at the old line must not beat matching context")
+
 local ambiguous = {
   "target one",
   "target two",

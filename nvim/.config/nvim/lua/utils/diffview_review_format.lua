@@ -14,6 +14,7 @@ end
 local focus_separator
 
 local function code_bar(win)
+	if not vim.api.nvim_win_is_valid(win) then return end
 	local bar = vim.w[win].diffview_review_code_bar
 	return bar and bar.buf == vim.api.nvim_win_get_buf(win) and bar or nil
 end

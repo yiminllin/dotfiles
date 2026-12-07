@@ -85,6 +85,10 @@ enum Command {
     Done {
         id: String,
     },
+    #[command(hide = true)]
+    FinishReviewCleanup {
+        plan: String,
+    },
     Delete {
         id: String,
     },
@@ -288,10 +292,30 @@ pub fn run() -> Result<()> {
                     bail!("completion cancelled");
                 }
             }
-            crate::agent::complete(&path, task, target.as_ref(), "cli")?;
+            let mut cleanup = if task.status == TaskStatus::Pending && task.waiting_until.is_none()
+            {
+                crate::agent::review_cleanup(&path, task, target.as_ref())?
+            } else {
+                None
+            };
+            if let Some(candidate) = cleanup.as_ref().filter(|candidate| candidate.untracked > 0) {
+                eprint!(
+                    "Remove review worktree {} and its {} untracked or ignored item(s)? [y/N] ",
+                    candidate.root.display(),
+                    candidate.untracked
+                );
+                std::io::stderr().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                    cleanup = None;
+                }
+            }
+            crate::agent::complete(&path, task, target.as_ref(), cleanup.as_ref(), "cli")?;
             println!("{id}");
             return Ok(());
         }
+        Command::FinishReviewCleanup { plan } => return crate::agent::finish_review(&path, &plan),
         Command::Delete { id } => (lookup_task_id(&tasks, &id)?, Event::TaskDeleted),
         Command::Import {
             command: ImportCommand::Taskwarrior { export, dry_run },

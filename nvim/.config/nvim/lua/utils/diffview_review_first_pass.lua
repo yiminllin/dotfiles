@@ -859,6 +859,25 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
           workspace.review_action(action)
         end, { buffer = buf, desc = "Change review " .. action })
       end
+      require("utils.diffview_review_lsp").map(buf, function()
+        local row, col = unpack(vim.api.nvim_win_get_cursor(win))
+        local item = rows[row]
+        if not (item.line and item.path) then
+          return
+        end
+        return {
+          root = patch.root,
+          revision = half == "LEFT" and patch.commit.base or patch.commit.id,
+          path = item.path,
+          line = item.line,
+          col = math.max(0, col - width - 3),
+          text = item.text:sub(2),
+        }
+      end)
+      vim.keymap.set("n", "<leader>gdR", function()
+        quit(workspace)
+        require("utils.diffview_review").advance_review()
+      end, { buffer = buf, desc = "Advance review to the local head" })
       vim.keymap.set("n", "<leader>gde", "<Nop>", { buffer = buf })
       vim.keymap.set("n", "C", function()
         local row = vim.api.nvim_win_get_cursor(win)[1]

@@ -368,9 +368,13 @@ function M.open(tab, handler, dispose, route, balance)
     group = group,
     callback = function()
       local win = server.win
-      if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage() then
-        local buf = vim.api.nvim_win_get_buf(win)
-        vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+      if not win or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_tabpage(win) ~= vim.api.nvim_get_current_tabpage() then
+        return
+      end
+      local last = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+      -- Closing a tmux popup also restores focus. Leave an intact frame alone.
+      if vim.fn.line("w$", win) < last then
+        vim.api.nvim_win_set_cursor(win, { last, 0 })
       end
     end,
   })

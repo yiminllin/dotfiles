@@ -21,11 +21,18 @@ args = sys.argv[1:]
 with open(os.environ["CALLS"], "a") as out:
     out.write(json.dumps([name, *args]) + "\\n")
 if name == "git":
+    if os.environ.get("REVIEW_REAL_GIT"):
+        os.execv(os.environ["REVIEW_REAL_GIT"], ["git", *args])
     if args[:1] == ["-C"]: args = args[2:]
     if args == ["rev-parse", "--show-toplevel"]: print(os.environ["REVIEW_ROOT"])
     elif args[:2] == ["remote", "get-url"]: print("git@github.com:owner/repo.git")
     elif args == ["branch", "--show-current"]: print("feature/review")
     elif args[:1] == ["merge-base"]: print("a" * 40)
+    elif args == ["rev-parse", "--verify", "HEAD"]: print(os.environ.get("REVIEW_CHECKOUT", "b" * 40))
+    elif args == ["diff", "--quiet", "HEAD", "--"]: sys.exit(int(os.environ.get("REVIEW_DIRTY", "0")))
+    elif args[:3] == ["diff", "--name-only", "-z"]:
+        for path in json.loads(os.environ.get("REVIEW_CHANGED", "[]")):
+            sys.stdout.buffer.write(os.fsencode(path) + b"\\0")
     elif args[:1] == ["rev-parse"]: print("b" * 40)
 elif name == "gh":
     print(json.dumps(dict(number=42, title="Review", body="Author's claim", url="https://github.com/owner/repo/pull/42", baseRefName="main", headRefName="feature/review")))
@@ -43,7 +50,14 @@ elif name == "tmux":
         else: print("%1")
     elif args[0] == "move-pane" and os.environ.get("MOVE_FAIL"): sys.exit(1)
 elif name == "pi": sys.exit("Pi must not run synchronously")
+elif name == "rust_analyzer_json":
+    if os.environ.get("REVIEW_REAL_GIT"):
+        print(os.environ["BUILD_WORKSPACE_DIRECTORY"])
+    else:
+        assert os.environ["BUILD_WORKSPACE_DIRECTORY"] == os.environ["REVIEW_ROOT"]
+    sys.exit(int(os.environ.get("REVIEW_RUST_FAILURE", "0")))
 elif name == "nvim" and os.environ.get("CHECK_CARGO"): print(shutil.which("cargo"))
+elif name == "nvim" and os.environ.get("REVIEW_REAL_GIT"): print(os.getcwd())
 '''
 
 
@@ -55,7 +69,7 @@ class ReviewCLI(unittest.TestCase):
         self.directory = Path(self.temp.name)
         bin_dir = self.directory / "bin"
         bin_dir.mkdir()
-        for command in ("git", "gh", "git-spice", "tmux", "pi", "nvim"):
+        for command in ("git", "gh", "git-spice", "tmux", "pi", "nvim", "rust_analyzer_json"):
             script = bin_dir / command
             script.write_text(STUB)
             script.chmod(0o755)
@@ -66,12 +80,12 @@ class ReviewCLI(unittest.TestCase):
         for key in ("TD_PI_SESSION_ID", "TD_PI_AGENT_NAME"):
             self.env.pop(key, None)
 
-    def run_fish(self, command, *args):
+    def run_fish(self, command, *args, expected_exit=0, cwd=ROOT):
         # TEST: Exercise the real Fish function, not a reimplementation.
         result = subprocess.run(["fish", "-c", 'source "$argv[1]"; ' + command,
-                                 "--", str(SOURCE), *args], cwd=ROOT, env=self.env,
+                                 "--", str(SOURCE), *args], cwd=cwd, env=self.env,
                                 text=True, capture_output=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)  # VERIFY: The requested path completed.
+        self.assertEqual(result.returncode, expected_exit, result.stderr)
         return result
 
     def recorded(self):
@@ -94,7 +108,7 @@ class ReviewCLI(unittest.TestCase):
         self.assertLess(nvim[1].index("open_review_tui('scrollview')"), nvim[1].index("cmd='DiffviewOpen'"))
         self.assertIn("vim.system", nvim[2])
         self.assertIn(str(SOURCE), nvim[2])
-        self.assertFalse(any(call[0] in ("pi", "tmux") for call in self.recorded()))
+        self.assertFalse(any(call[0] in ("pi", "tmux", "rust_analyzer_json") for call in self.recorded()))
         guide_dir = self.directory / "notes/projects/repo/branch-reviews/feature-review"
         bootstrap = (guide_dir / "assistant-bootstrap.md").read_text()
         self.assertIn(BASE + ".." + HEAD, bootstrap)
@@ -115,12 +129,172 @@ class ReviewCLI(unittest.TestCase):
         self.assertEqual(context["pr_body"], "Author's claim")
         self.assertTrue(any("+refs/pull/42/head:refs/remotes/origin/pr/42" in call for call in self.recorded()))
 
+    def test_pr_reuses_or_creates_a_detached_worktree_and_keeps_the_pins(self):
+        binary = shutil.which("git")
+        self.env["REVIEW_REAL_GIT"] = binary
+        origin = self.directory / "origin.git"
+        root = self.directory / "repo"
+        existing = self.directory / "existing checkout"
+        root.mkdir()
+
+        def git(*args, cwd=root):
+            return subprocess.check_output([
+                binary, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args,
+            ], cwd=cwd, text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+
+        git("init", "--bare", str(origin))
+        git("init", "-b", "main")
+        build = root / "sim"
+        build.mkdir()
+        (build / "BUILD.bazel").touch()
+        (root / "tools/ide").mkdir(parents=True)
+        (root / "tools/ide/rust_analyzer_json.py").touch()
+        (build / "lib.rs").write_text("fn before() {}\n")
+        git("add", ".")
+        git("commit", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        git("remote", "add", "origin", str(origin))
+        git("push", "origin", "HEAD:refs/heads/main")
+        git("worktree", "add", "-b", "feature", str(existing))
+        changed = existing / "sim/lib.rs"
+        changed.write_text("fn reviewed() {}\n")
+        git("commit", "-am", "reviewed change", cwd=existing)
+        head = git("rev-parse", "HEAD", cwd=existing)
+        git("push", "origin", "HEAD:refs/pull/42/head", cwd=existing)
+
+        opened = self.run_fish("review --no-agent 42", cwd=root)
+        self.assertEqual(opened.stdout.splitlines()[-2:], [str(existing), str(existing)])
+        self.assertEqual(self.context()[0]["repo"], str(existing))
+        self.assertNotIn("creating detached worktree", opened.stderr)
+        self.assertEqual(git("rev-parse", "HEAD"), base)
+
+        changed.write_text("fn unsaved_review_change() {}\n")
+        prepared = self.run_fish("review --prepare-pr 42", cwd=root)
+        plan = json.loads(prepared.stdout)
+        created = Path(plan["worktree"])
+        self.assertIn("creating detached worktree", prepared.stderr)
+        self.assertTrue(created.is_relative_to(self.directory / ".pi/review-worktrees"))
+        self.assertEqual((plan["base"], plan["head"]), (base, head))
+        self.assertEqual(git("rev-parse", "HEAD", cwd=created), head)
+        self.assertEqual(git("branch", "--show-current", cwd=created), "")
+        admin = Path(git("rev-parse", "--absolute-git-dir", cwd=created))
+        self.assertEqual((admin / "pi-review-head").read_text().strip(), head)
+        self.assertEqual(changed.read_text(), "fn unsaved_review_change() {}\n")
+        self.assertEqual(json.loads(self.run_fish("review --prepare-pr 42", cwd=root).stdout), plan)
+
+        self.calls.write_text("")
+        opened = self.run_fish('review --no-agent --prepared-pr "$argv[2]"', prepared.stdout.strip(), cwd=created)
+        self.assertEqual(opened.stdout.splitlines()[-2:], [str(created), str(created)])
+        self.assertEqual(self.context()[0]["head_oid"], head)
+        self.assertTrue(any(call == ["rust_analyzer_json", "//sim:all"] for call in self.recorded()))
+        self.assertFalse(any(call[0] == "gh" or "fetch" in call for call in self.recorded()))
+
     def test_no_agent_needs_no_artifacts(self):
         self.run_fish("review --no-agent")
         context, nvim = self.context()
         self.assertIsNone(context["assistant_name"])
         self.assertNotIn("vim.system", nvim[2])
         self.assertFalse((self.directory / "notes").exists())
+
+    def rust_fixture(self):
+        root = self.directory / "workspace"
+        crate = root / "sim/physics"
+        (crate / "src").mkdir(parents=True)
+        (root / "tools/ide").mkdir(parents=True)
+        (root / "tools/ide/rust_analyzer_json.py").touch()
+        (root / "MODULE.bazel").touch()
+        (root / "BUILD.bazel").touch()
+        (crate / "BUILD.bazel").touch()
+        (crate / "src/lib.rs").touch()
+        (crate / "src/config.rs").touch()
+        self.env.update(REVIEW_ROOT=str(root), REVIEW_CHANGED=json.dumps(["sim/physics/src/config.rs"]))
+        return root, crate
+
+    def test_review_automatically_prepares_changed_rust_packages(self):
+        root, _ = self.rust_fixture()
+        (root / "sim/other").mkdir()
+        (root / "sim/other/BUILD").touch()
+        (root / "sim/other/lib.rs").touch()
+        self.env["REVIEW_CHANGED"] = json.dumps(["sim/physics/src/config.rs", "sim/other/lib.rs"])
+        for command in ("review", "review 42"):
+            with self.subTest(command=command):
+                self.calls.write_text("")
+                self.run_fish(command)
+                context, nvim = self.context()
+                self.assertEqual((context["base_oid"], context["head_oid"]), (BASE, HEAD))
+                calls = self.recorded()
+                self.assertLess(
+                    calls.index(["rust_analyzer_json", "//sim/other:all", "//sim/physics:all"]), calls.index(nvim)
+                )
+
+    def test_review_reuses_covered_graph_until_build_metadata_changes(self):
+        root, crate = self.rust_fixture()
+        project = root / "rust-project.json"
+        project.write_text(json.dumps({"crates": [{"root_module": str(crate / "src/lib.rs")}]}))
+        # Use explicit mtimes so the test also works on filesystems with coarse timestamps.
+        stamp = time.time()
+        os.utime(project, (stamp + 1, stamp + 1))
+        os.utime(crate / "src/config.rs", (stamp + 2, stamp + 2))
+        self.run_fish("review")
+        self.assertFalse(any(call[0] == "rust_analyzer_json" for call in self.recorded()))
+        self.calls.write_text("")
+        os.utime(crate / "BUILD.bazel", (stamp + 2, stamp + 2))
+        self.run_fish("review")
+        self.assertIn(["rust_analyzer_json", "//sim/physics:all"], self.recorded())
+
+    def test_review_refreshes_graph_with_a_missing_crate_root(self):
+        root, crate = self.rust_fixture()
+        (root / "rust-project.json").write_text(json.dumps({"crates": [{
+            "root_module": str(crate / "src/old_lib.rs"),
+            "source": {"include_dirs": [str(crate)]},
+        }]}))
+        self.run_fish("review")
+        self.assertIn(["rust_analyzer_json", "//sim/physics:all"], self.recorded())
+
+    def test_review_opens_if_rust_preparation_is_not_possible(self):
+        self.rust_fixture()
+        for variable, value, generates in (
+            ("REVIEW_CHECKOUT", BASE, False),
+            ("REVIEW_DIRTY", "1", False),
+            ("REVIEW_CHANGED", json.dumps(["README.md"]), False),
+            ("REVIEW_RUST_FAILURE", "1", True),
+        ):
+            with self.subTest(variable=variable):
+                self.calls.write_text("")
+                previous = self.env.get(variable)
+                self.env[variable] = value
+                self.run_fish("review")
+                if previous is None:
+                    self.env.pop(variable)
+                else:
+                    self.env[variable] = previous
+                calls = self.recorded()
+                self.assertTrue(any(call[0] == "nvim" for call in calls))
+                self.assertEqual(any(call[0] == "rust_analyzer_json" for call in calls), generates)
+
+    def test_rust_target_refreshes_before_opening_the_same_pins(self):
+        self.env["BUILD_WORKSPACE_DIRECTORY"] = "/wrong/worktree"
+        self.run_fish("review --no-agent --rust-target //sim:example")
+        context, nvim = self.context()
+        self.assertEqual((context["base_oid"], context["head_oid"]), (BASE, HEAD))
+        calls = self.recorded()
+        self.assertLess(calls.index(["rust_analyzer_json", "//sim:example"]), calls.index(nvim))
+
+    def test_rust_target_refuses_nonmatching_or_dirty_checkout(self):
+        for variable, value in (("REVIEW_CHECKOUT", BASE), ("REVIEW_DIRTY", "1")):
+            with self.subTest(variable=variable):
+                self.env[variable] = value
+                result = self.run_fish("review --rust-target //sim:example", expected_exit=1)
+                self.env.pop(variable)
+                self.assertIn("requires a clean checkout of the reviewed head", result.stderr)
+                self.assertFalse(any(call[0] in ("rust_analyzer_json", "nvim") for call in self.recorded()))
+
+    def test_rust_target_failure_does_not_open_review(self):
+        self.env["REVIEW_RUST_FAILURE"] = "1"
+        self.run_fish("review --rust-target //sim:example", expected_exit=1)
+        self.assertIn(["rust_analyzer_json", "//sim:example"], self.recorded())
+        self.assertFalse(any(call[0] == "nvim" for call in self.recorded()))
 
     def test_prefers_standard_cargo_only_for_bazel_wrapper(self):
         standard_cargo = self.directory / ".cargo/bin/cargo"

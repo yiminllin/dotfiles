@@ -119,6 +119,7 @@ struct App {
     agent_form: agent::AgentForm,
     agents: agent::Sessions,
     close_target: Option<crate::agent::CloseTarget>,
+    review_cleanup: Option<crate::agent::Cleanup>,
     pr_titles: pr_titles::Cache,
     hyperlinks: Vec<Hyperlink>,
     clipboard: Option<String>,
@@ -804,6 +805,7 @@ impl App {
             agent_form: agent::AgentForm::default(),
             agents: agent::Sessions::default(),
             close_target: None,
+            review_cleanup: None,
             pr_titles: pr_titles::Cache::default(),
             hyperlinks: Vec::new(),
             clipboard: None,
@@ -1228,25 +1230,34 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         return Ok(false);
     }
     if let Mode::ConfirmDone(id) = app.mode {
-        match key {
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(task) = app.tasks.iter().find(|view| view.task.id == id) {
-                    crate::agent::complete(
-                        &app.path,
-                        &task.task,
-                        app.close_target.as_ref(),
-                        "tui",
-                    )?;
-                }
-                app.close_target = None;
-                app.reload_and_follow(id)?;
-                app.mode = Mode::Normal;
+        let confirm = matches!(key, KeyCode::Char('y' | 'Y'));
+        let keep = matches!(key, KeyCode::Char('k' | 'K')) && app.review_cleanup.is_some();
+        if confirm || keep {
+            if let Some(task) = app.tasks.iter().find(|view| view.task.id == id) {
+                let cleanup = if confirm {
+                    app.review_cleanup.as_ref()
+                } else {
+                    None
+                };
+                crate::agent::complete(
+                    &app.path,
+                    &task.task,
+                    app.close_target.as_ref(),
+                    cleanup,
+                    "tui",
+                )?;
             }
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('n' | 'N') => {
-                app.close_target = None;
-                app.mode = Mode::Normal;
-            }
-            _ => {}
+            app.close_target = None;
+            app.review_cleanup = None;
+            app.reload_and_follow(id)?;
+            app.mode = Mode::Normal;
+        } else if matches!(
+            key,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('n' | 'N')
+        ) {
+            app.close_target = None;
+            app.review_cleanup = None;
+            app.mode = Mode::Normal;
         }
         return Ok(false);
     }
@@ -1814,12 +1825,19 @@ fn append_selected(app: &mut App, event: Event) -> Result<()> {
         }
         let id = task.task.id;
         if matches!(event, Event::TaskCompleted) {
-            if let Some(target) = crate::agent::close_target(&task.task)? {
-                app.close_target = Some(target);
+            let target = crate::agent::close_target(&task.task)?;
+            let cleanup = crate::agent::review_cleanup(&app.path, &task.task, target.as_ref())?;
+            if target.is_some()
+                || cleanup
+                    .as_ref()
+                    .is_some_and(|candidate| candidate.untracked > 0)
+            {
+                app.close_target = target;
+                app.review_cleanup = cleanup;
                 app.mode = Mode::ConfirmDone(id);
                 return Ok(());
             }
-            crate::agent::complete(&app.path, &task.task, None, "tui")?;
+            crate::agent::complete(&app.path, &task.task, None, cleanup.as_ref(), "tui")?;
         } else {
             append_event(&app.path, &new_envelope(id, "tui", event)?)?;
         }

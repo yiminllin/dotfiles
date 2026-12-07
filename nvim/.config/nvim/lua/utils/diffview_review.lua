@@ -1042,6 +1042,9 @@ local function load_state_with_guide(ctx)
 end
 
 local function clamp_comment_range(comment, line_count)
+	if comment.anchor_status == "stale" or comment.anchor_status == "ambiguous" then
+		return
+	end
 	if review_format.is_file_level_comment(comment) then
 		return 1, 1
 	end
@@ -1191,6 +1194,7 @@ local function find_comment(state, file, line, opts)
 		if
 			comment.file == file
 			and not is_hidden_comment(comment)
+			and comment.anchor_status ~= "stale" and comment.anchor_status ~= "ambiguous"
 			and (matches_file_level or (start_line and start_line <= line and line <= end_line))
 			and (not opts or not opts.side or review_format.is_file_level_comment(comment)
 				or (comment.side or "RIGHT") == opts.side)
@@ -1709,7 +1713,7 @@ function M._resolve_visible_comment_anchors(ctx, state, visible)
 	for _, comment in ipairs(state.comments or {}) do
 		if is_local_manual_comment(comment) and not review_format.is_file_level_comment(comment) then
 			if type(comment.anchor) ~= "table" then
-				if comment.anchor_status ~= "legacy_unverified" then
+				if comment.anchor_status ~= "legacy_unverified" and comment.anchor_status ~= "stale" then
 					comment.anchor_status = "legacy_unverified"
 					changed = true
 				end
@@ -1720,7 +1724,10 @@ function M._resolve_visible_comment_anchors(ctx, state, visible)
 				if lines then
 					local before = vim.deepcopy(comment.anchor.resolved)
 					local old_line, old_end_line, old_status = comment.line, comment.end_line, comment.anchor_status
-					local resolution = review_anchor.resolve(comment.anchor, lines)
+					local revision = ctx.view and ctx.view[side == "LEFT" and "left" or "right"]
+					local original = comment.anchor.original
+					local revised = revision and revision.commit and original and revision.commit ~= original.commit_sha
+					local resolution = review_anchor.resolve(comment.anchor, lines, revised)
 					review_anchor.apply_resolution(comment, resolution)
 					if
 						not vim.deep_equal(before, comment.anchor.resolved)
@@ -2790,6 +2797,98 @@ function M.refresh_review()
 	notify("Reloaded local review; the diff boundary was not changed")
 end
 
+local function open_comparison(ctx, revision)
+	local args = { "-C=" .. ctx.root, "--imply-local=false", revision, "--" }
+	vim.list_extend(args, ctx.view.path_args or {})
+	vim.api.nvim_cmd({ cmd = "DiffviewOpen", args = args }, {})
+	local view = current_view()
+	return view ~= ctx.view and view or nil
+end
+
+function M.advance_review()
+	local ctx = current_file_context()
+	local context = active_guide_context
+	local view = ctx.view
+	if
+		not (
+			view
+			and context
+			and context.context_kind == "branch"
+			and active_guide_path(ctx)
+			and view.left
+			and view.left.commit == context.base_oid
+			and view.right
+			and view.right.commit == context.head_oid
+		)
+	then
+		notify("Advance from the pinned local branch review, not a PR or live worktree diff", vim.log.levels.WARN)
+		return false
+	end
+	local function git(...)
+		return vim.system({ "git", ... }, { cwd = ctx.root, text = true }):wait()
+	end
+	local branch, result = git("branch", "--show-current"), git("rev-parse", "HEAD")
+	local head = vim.trim(result.stdout or "")
+	if
+		branch.code ~= 0
+		or vim.trim(branch.stdout) ~= context.review_label
+		or result.code ~= 0
+		or git("merge-base", "--is-ancestor", context.base_oid, head).code ~= 0
+	then
+		notify("Check out the reviewed branch. The new head must still descend from the pinned base.", vim.log.levels.WARN)
+		return false
+	end
+	if head == context.head_oid then
+		notify("The review already points to the local head")
+		return false
+	end
+	local status = require("utils.diffview_review_agent").guide_status(ctx.state_path)
+	if status and status.head_oid == context.head_oid and (status.status == "queued" or status.status == "running") then
+		notify("Wait for the running Guide update before advancing the review", vim.log.levels.WARN)
+		return false
+	end
+	local prepared, err = require("utils.diffview_review_advance").prepare(
+		ctx.root,
+		context.base_oid,
+		context.head_oid,
+		head,
+		view.path_args,
+		load_state_with_guide(ctx),
+		is_local_manual_comment
+	)
+	if not prepared then
+		notify("Cannot advance review: " .. tostring(err), vim.log.levels.ERROR)
+		return false
+	end
+	local boundary = context.base_oid .. ".." .. head
+	local next_view = open_comparison(ctx, boundary)
+	if not next_view then
+		return false
+	end
+	if not save_state(ctx, prepared.state) then
+		vim.cmd.DiffviewClose()
+		return false
+	end
+	local next_context = vim.tbl_extend("force", context, { head_oid = head, diffview_rev_arg = boundary })
+	view:close()
+	require("diffview.lib").dispose_view(view)
+	M.set_active_guide_context(next_context)
+	next_view.review_tui_guide = active_guide_context
+	if next_context.assistant_name then
+		M.request_guide(
+			"refine",
+			(
+				"Advance the existing local review from %s to %s. "
+				.. "Compare these two heads. Update only guidance affected by that difference. "
+				.. "For unaffected sections keep the prose, IDs and order; only update hunk IDs and shifted source anchors. "
+				.. "Use the existing Guide as the baseline even though it has the old head. Changed paths: %s"
+			):format(context.head_oid, head, vim.json.encode(prepared.changed))
+		)
+	end
+	notify(("Advanced review · kept %d/%d hunks read"):format(prepared.carried, prepared.total))
+	return true
+end
+
 local function refresh_diffview()
 	local ctx = current_file_context()
 	local workspace = ctx.view and ctx.view.review_chunks
@@ -2846,39 +2945,33 @@ function M.auto_import_github_comments()
 	end, 150)
 end
 
-function M.open_review_source()
+local function review_source_target()
 	local ctx = current_file_context()
-	if not require_active_diffview(ctx, "code navigation") or not ctx.file then
+	local buf = vim.api.nvim_get_current_buf()
+	local file = entry_file_for_buffer(ctx.view and ctx.view.cur_entry, buf)
+	if not (file and file.rev and file.rev.commit and not file.nulled) then
 		return
 	end
-	local entry_file = entry_file_for_buffer(ctx.view and ctx.view.cur_entry, vim.api.nvim_get_current_buf())
-	local side = side_from_current_buffer(ctx.view) or "RIGHT"
-	local file = entry_file and entry_file.path or ctx.file
-	local commit_sha, blob_sha = M._anchor_git_identity(ctx, file, side)
-	if not commit_sha or not blob_sha then
-		notify("Cannot identify this revision for LSP navigation", vim.log.levels.WARN)
+	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+	return {
+		root = ctx.root,
+		revision = file.rev.commit,
+		path = file.path,
+		line = row,
+		col = col,
+		text = vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1],
+	}
+end
+
+function M.open_review_source()
+	local target = review_source_target()
+	local lsp = require("utils.diffview_review_lsp")
+	local path = target and lsp.matching_path(target)
+	if not path then
 		return
 	end
-	local head = vim.fn.systemlist({ "git", "-C", ctx.root, "rev-parse", "HEAD" })[1]
-	vim.fn.system({ "git", "-C", ctx.root, "diff", "--quiet", "HEAD", "--" })
-	if head ~= commit_sha or vim.v.shell_error ~= 0 then
-		notify("LSP needs a clean checkout of the selected revision; the pinned diff is unchanged", vim.log.levels.WARN)
-		return
-	end
-	for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
-		if vim.bo[buffer].modified and vim.startswith(vim.api.nvim_buf_get_name(buffer), ctx.root .. "/") then
-			notify("Save or discard modified source buffers before revision-matched LSP navigation", vim.log.levels.WARN)
-			return
-		end
-	end
-	local source_path = vim.fs.joinpath(ctx.root, file)
-	if vim.fn.filereadable(source_path) ~= 1 then
-		notify("The selected source file is not available in this checkout", vim.log.levels.WARN)
-		return
-	end
-	local line = entry_file and vim.api.nvim_win_get_cursor(0)[1] or 1
-	vim.cmd("tabnew " .. vim.fn.fnameescape(source_path))
-	vim.api.nvim_win_set_cursor(0, { line, 0 })
+	lsp.open_source_tab(path)
+	vim.api.nvim_win_set_cursor(0, { target.line, 0 })
 end
 
 function M.request_guide(action, body)
@@ -3042,9 +3135,14 @@ function M.diffview_keymaps()
 			{ desc = "Previous unread section comment" },
 		},
 	}
+	table.insert(shared, { "n", "<leader>gdR", M.advance_review, { desc = "Advance review to the local head" } })
 	local view = vim.deepcopy(shared)
 	vim.list_extend(view, {
-		{ "n", "<tab>", function() if not M.chunk_step(1, "hunk") then vim.cmd("normal! ]c") end end,
+		{ "n", "<leader>gdO", M.open_review_source, { desc = "Open source in matching checkout" } },
+		{ "n", "<tab>", function() 				if not M.chunk_step(1, "hunk") then
+					vim.cmd("normal! ]c")
+				end
+end,
 			{ desc = "Next review hunk" } },
 		{ "n", "<leader>gdo", function()
 				local view = current_view()
@@ -3346,6 +3444,16 @@ function M.setup()
 	vim.fn.sign_define("DiffviewReviewFileUnreviewed", { text = "○", texthl = "DiffviewReviewPanelUnviewed" })
 
 	local group = vim.api.nvim_create_augroup("DiffviewReview", { clear = true })
+	vim.api.nvim_create_autocmd("User", {
+		group = group,
+		pattern = "DiffviewDiffBufRead",
+		callback = function()
+			local buf = vim.api.nvim_get_current_buf()
+			if vim.startswith(vim.api.nvim_buf_get_name(buf), "diffview://") then
+				require("utils.diffview_review_lsp").map(buf, review_source_target)
+			end
+		end,
+	})
 	vim.api.nvim_create_autocmd("BufEnter", {
 		group = group,
 		pattern = "diffview://null",
@@ -3473,6 +3581,9 @@ function M.setup()
 	vim.api.nvim_create_user_command("DiffviewReviewReply", M.reply_comment, {
 		force = true,
 		desc = "Add a local reply to the review thread at the current line",
+	})
+	vim.api.nvim_create_user_command("DiffviewReviewAdvance", M.advance_review, {
+		desc = "Advance this local branch review to the current commit",
 	})
 	vim.api.nvim_create_user_command("DiffviewReviewOpenSource", M.open_review_source, {
 		force = true,

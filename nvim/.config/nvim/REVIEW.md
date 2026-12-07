@@ -1,6 +1,6 @@
 # Review with Diffview
 
-From the dotfiles root, run `cargo install --locked --path review-tui`. Then run `review` for a committed local branch or `review <PR-number-or-URL>` for a remote PR. The command starts in Scrollview with code focused and Guide showing Overview. Remote reviews fetch pinned source without changing your checkout. Use `review --no-agent` to review without Pi. Pi requires tmux; the dock does not.
+From the dotfiles root, run `cargo install --locked --path review-tui`. Then run `review` for a committed local branch or `review <PR-number-or-URL>` for a remote PR. The command starts in Scrollview with code focused and Guide showing Overview. For `review <PR>`, the launcher fetches the PR and base, then opens a clean worktree at the exact PR head. It prefers your current checkout if it matches. If no worktree matches, it creates a detached one under `~/.pi/review-worktrees/` without switching or resetting any existing checkout. These worktrees are kept for reuse. Completing a linked PR-review task in td can remove one if it is unchanged and unused by other reviews. Use `review --no-agent` to review without Pi. Pi requires tmux; the dock does not.
 
 ## Guide and Threads
 
@@ -82,13 +82,27 @@ Diffview automatically saves comments, questions, replies, and source anchors in
 `review-history.json`. Stage it with the guide. The archive does not restore live
 UI state or worker sessions.
 
-## LSP boundary
+## Local edits and re-review
 
-`:DiffviewReviewOpenSource` preserves the pinned diff and opens a separate source tab only when HEAD
-matches the selected side and tracked files are clean. Use normal LSP mappings
-there, then return to the Diffview tab. It does not attach Rust Analyzer to
-historical `diffview://` buffers or create worktrees. Other revisions require a
-matching checkout; navigation must not silently use a different revision.
+Use the LSP inspection keys in pinned code, including Scrollview opened by `review`. The checkout must be clean and match the selected side. These keys query the real file without attaching Rust Analyzer to the pinned buffer:
+
+| Keys | Action |
+| --- | --- |
+| `K` | Show hover in the pinned pane |
+| `gd`, `gD`, `gt` | Go to definition, declaration, or type definition |
+| `gr`, `gI` | Find references or implementations |
+| `gai`, `gao` | Find incoming or outgoing calls |
+| `Space s s`, `Space s S` | List document symbols or search workspace symbols |
+
+Navigation opens a source tab. If there are multiple results, use its location list. Close that tab with `:tabclose` to return to the exact review layout, including the Guide if it was open. `Space g d O` (`:DiffviewReviewOpenSource`) opens the selected line in a source tab from native Diffview. Use a normal source buffer for rename, code actions, and formatting.
+
+After amending, press `Space g d R` in pinned code (`:DiffviewReviewAdvance`). This advances the open local branch review to HEAD without changing its base. Unchanged hunks stay read. New or changed hunks start unread, and changed files lose any legacy viewed flag. With Pi connected, the advance queues a focused Guide update. Run `:DiffviewReviewTui` to reopen the dock.
+
+Threads keep their replies and original anchors. If a comment's text is missing or ambiguous, select the new source and use `:DiffviewReviewReanchor`.
+
+In FlightSystems, `review` and `review <PR>` prepare `rust-project.json` automatically when the checkout is clean and matches the reviewed head. If the graph is missing, does not cover the changed Rust files, or is older than the relevant build files, the launcher runs `rust_analyzer_json` for the changed files' Bazel packages before starting Neovim. Ordinary Rust edits do not invalidate a graph that still covers the files.
+
+Put `rust_analyzer_json` on `PATH` to enable generation. If generation fails, the review still opens. Use `--rust-target //package:target` only to force generation for a specific target. Close any older review session to avoid running two analyzers.
 
 ## Verification
 

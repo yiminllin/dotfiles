@@ -28,7 +28,10 @@ impl Sessions {
     pub(super) fn cell(&self, task: &crate::data::Task) -> Cell<'static> {
         let (label, color) = match &task.agent {
             None => return Cell::default(),
-            Some(agent) if self.running.iter().any(|session| session.matches(agent)) => {
+            Some(agent)
+                if crate::agent::find_live_session(&self.running, &agent.session_id)
+                    .is_ok_and(|session| session.is_some()) =>
+            {
                 ("●", paper_color("green", Color::Rgb(75, 105, 77)))
             }
             Some(_) => ("○", paper_color("amber", Color::Rgb(150, 105, 40))),
@@ -340,12 +343,42 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
     let title = match &app.close_target {
         Some(CloseTarget::Window(_)) => " Done + close window? ",
         Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
+        None if app.review_cleanup.is_some() => " Done + remove worktree? ",
         None => return,
     };
+    let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
+    if let Some(cleanup) = &app.review_cleanup {
+        let detail = if cleanup.untracked == 0 {
+            "Remove the detached PR worktree.".to_owned()
+        } else {
+            format!(
+                "Remove worktree and {} untracked or ignored item(s).",
+                cleanup.untracked
+            )
+        };
+        let width = 58;
+        let height = if frame.area().width < width { 6 } else { 4 };
+        let inner = sized_popup_panel(frame, title, width, height);
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(detail),
+                Line::from(vec![
+                    Span::styled("y", key),
+                    Span::raw(" Remove · "),
+                    Span::styled("k", key),
+                    Span::raw(" Keep worktree · "),
+                    Span::styled("Esc", key),
+                    Span::raw(" Cancel"),
+                ]),
+            ])
+            .wrap(ratatui::widgets::Wrap { trim: true }),
+            inner,
+        );
+        return;
+    }
     let width = 28;
     let height = if frame.area().width < width { 4 } else { 3 };
     let inner = sized_popup_panel(frame, title, width, height);
-    let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled("y", key),

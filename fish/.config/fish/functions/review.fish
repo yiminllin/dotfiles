@@ -164,29 +164,63 @@ except (OSError, ValueError, TypeError, KeyError):
     echo "review: started Pi in this window (prefix + z to show)"
 end
 
+function __review_prepare_rust --argument-names root base head forced_target helper
+    set -l targets
+    if test -z "$forced_target"; and not test -f "$root/tools/ide/rust_analyzer_json.py"
+        return 0
+    end
+
+    set -l checkout (command git -C "$root" rev-parse --verify HEAD)
+    if test "$checkout" != "$head"; or not command git -C "$root" diff --quiet HEAD --
+        if test -n "$forced_target"
+            echo 'review: --rust-target requires a clean checkout of the reviewed head' >&2
+            return 1
+        end
+        return 0
+    end
+    if test -n "$forced_target"
+        set targets "$forced_target"
+    else
+        set targets (command python3 "$helper" "$root" "$base" "$head" $argv[6..-1])
+        or return 0 # The metadata check must not block opening a review.
+        if not set -q targets[1]
+            return 0
+        end
+    end
+    if command -q rust_analyzer_json
+        echo "review: preparing rust-project.json for $(string join ' ' -- $targets)"
+        command env BUILD_WORKSPACE_DIRECTORY="$root" rust_analyzer_json $targets
+        and return 0
+        echo 'review: could not prepare rust-project.json' >&2
+    else
+        echo 'review: rust_analyzer_json is not on PATH; load the Bazel IDE tools first' >&2
+    end
+    test -z "$forced_target"
+end
+
 function review --description "Open Diffview with a Pi review assistant in the same window"
+    argparse h/help no-agent refresh-guide rust-target= prepare-pr= prepared-pr= -- $argv
+    or return 2
+    if set -q _flag_help
+        echo 'usage: review [--no-agent] [--refresh-guide] [--rust-target //package:target] [pr-number-or-url]'
+        return 0
+    end
+    if test (count $argv) -gt 1
+        echo 'review: expected at most one PR number or URL' >&2
+        return 2
+    end
+    if set -q _flag_rust_target; and not string match -rq '^//[^:[:space:]]*:[^:[:space:]]+$' -- "$_flag_rust_target"
+        echo 'review: --rust-target expects a Bazel label such as //package:target' >&2
+        return 2
+    end
+    set -l selector $argv
     set -l refresh 0
     set -l no_agent 0
-    set -l selector
-    for arg in $argv
-        switch $arg
-            case --refresh-guide
-                set refresh 1
-            case --no-agent
-                set no_agent 1
-            case -h --help
-                echo 'usage: review [--no-agent] [--refresh-guide] [pr-number-or-url]'
-                return 0
-            case '-*'
-                echo "review: unknown option: $arg" >&2
-                return 2
-            case '*'
-                if set -q selector[1]
-                    echo 'review: expected at most one PR number or URL' >&2
-                    return 2
-                end
-                set selector "$arg"
-        end
+    if set -q _flag_refresh_guide
+        set refresh 1
+    end
+    if set -q _flag_no_agent
+        set no_agent 1
     end
     if test $refresh = 1 -a $no_agent = 1
         echo 'review: --refresh-guide requires the agent; omit --no-agent' >&2
@@ -205,6 +239,12 @@ function review --description "Open Diffview with a Pi review assistant in the s
         echo 'review: not inside a git repository' >&2
         return 1
     end
+    set -l source_path (path resolve (status filename))
+    set -l lib (path dirname "$source_path")/../lib
+    if set -q _flag_prepare_pr
+        command python3 "$lib/review_pr.py" prepare "$root" "$_flag_prepare_pr"
+        return $status
+    end
     set -l remote (command git -C "$root" remote get-url origin 2>/dev/null)
     set -l repo_key (string replace -r '\.git/?$' '' -- "$remote")
     set repo_key (string replace -r '/+$' '' -- "$repo_key")
@@ -215,22 +255,25 @@ function review --description "Open Diffview with a Pi review assistant in the s
     set -l metadata '{}'
     set -l label (command git -C "$root" branch --show-current)
     test -n "$label"; or set label HEAD
-    set -l base_ref
-    set -l head_ref HEAD
-    if set -q selector[1]
+    set -l base
+    set -l head
+    if set -q selector[1]; or set -q _flag_prepared_pr
         set kind pr
-        echo "review: looking up PR $selector..."
-        set metadata (command gh pr view "$selector" --json number,title,url,body,baseRefName,headRefName)
+        set -l plan "$_flag_prepared_pr"
+        if set -q selector[1]
+            set plan (command python3 "$lib/review_pr.py" prepare "$root" "$selector")
+            or return 1
+            set root (command python3 -c 'import json,sys; print(json.loads(sys.argv[1])["worktree"])' "$plan")
+            or return 1
+        end
+        set -l fields (command python3 "$lib/review_pr.py" unpack "$root" "$plan")
         or return 1
-        set -l fields (printf '%s' "$metadata" | command python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["number"]); print(p["baseRefName"])')
-        or return 1
-        set label "$fields[1]"
-        set base_ref "refs/remotes/origin/$fields[2]"
-        set head_ref "refs/remotes/origin/pr/$label"
-        echo "review: fetching PR $label and its base..."
-        command git -C "$root" fetch origin "+refs/heads/$fields[2]:$base_ref" "+refs/pull/$label/head:$head_ref"
-        or return 1
+        set base "$fields[1]"
+        set head "$fields[2]"
+        set label "$fields[3]"
+        set metadata "$fields[4]"
     else
+        set -l base_ref
         set -l candidates
         if command -q git-spice
             set -l spice_lines (command git-spice --no-prompt down --dry-run 2>/dev/null)
@@ -260,12 +303,11 @@ function review --description "Open Diffview with a Pi review assistant in the s
             echo 'review: no usable local base; fetch/update the base ref, then retry' >&2
             return 1
         end
+        set head (command git -C "$root" rev-parse 'HEAD^{commit}')
+        or return 1
+        set base (command git -C "$root" merge-base "$base_ref" "$head")
+        or return 1
     end
-
-    set -l head (command git -C "$root" rev-parse "$head_ref^{commit}")
-    or return 1
-    set -l base (command git -C "$root" merge-base "$base_ref" "$head")
-    or return 1
     set -l boundary "$base..$head"
     set -l safe_label (string replace -ra '[^A-Za-z0-9._-]+' '-' -- "$label")
     set -l guide_dir "$HOME/notes/projects/$repo_key/branch-reviews/$safe_label"
@@ -278,7 +320,6 @@ function review --description "Open Diffview with a Pi review assistant in the s
     end
     set -l guide "$guide_dir/guide.json"
     set -l bootstrap "$guide_dir/assistant-bootstrap.md"
-    set -l source_path (path resolve (status filename))
     set -l context (command python3 -c 'import json,sys
 root,key,kind,label,base,head,guide,title,metadata,no_agent=sys.argv[1:]
 p=json.loads(metadata)
@@ -287,9 +328,15 @@ parts=url.split("/")
 print(json.dumps(dict(repo=root,repo_key=key,context_kind=kind,pr_number=p.get("number"),pr_title=p.get("title"),pr_body=p.get("body"),pr_url=url,owner=parts[3] if len(parts)>4 else None,repo_name=parts[4] if len(parts)>4 else None,base_oid=base,head_oid=head,diffview_rev_arg=base+".."+head,path=guide,review_label=label,assistant_name=title if no_agent=="0" else None)))' "$root" "$repo_key" "$kind" "$label" "$base" "$head" "$guide" "$title" "$metadata" "$no_agent")
     or return 1
 
-    set -l diff_args "$boundary"
+    set -l paths
     if string match -q '*FlightSystems*' -- "$remote"
-        set -a diff_args -- . ':!notes' ':!.pi/skills'
+        set paths . ':!notes' ':!.pi/skills'
+    end
+    __review_prepare_rust "$root" "$base" "$head" "$_flag_rust_target" "$lib/review_rust_project.py" $paths
+    or return 1
+    set -l diff_args "$boundary"
+    if set -q paths[1]
+        set -a diff_args -- $paths
     end
     set -l diff_json (command python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' $diff_args)
     if test $no_agent = 0
@@ -330,5 +377,5 @@ The review-service extension runs each Diffview thread in a separate Pi session.
         set -p nvim_path "$HOME/.cargo/bin"
     end
     set startup "vim.api.nvim_create_autocmd('User', {pattern='DiffviewViewPostLayout', once=true, callback=function() local view = require('diffview.lib').get_current_view(); view.emitter:on('files_updated', function() vim.schedule(function() if require('diffview.lib').get_current_view() == view then require('utils.diffview_review').open_review_tui('scrollview') end end); return true end) end}); $startup"
-    PATH=$nvim_path command nvim "+lua $startup" "+$agent_command"
+    PATH=$nvim_path command sh -c 'cd "$1" && shift && exec "$@"' -- "$root" nvim "+lua $startup" "+$agent_command"
 end

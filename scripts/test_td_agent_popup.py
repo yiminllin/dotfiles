@@ -38,17 +38,38 @@ class AgentPopupTests(unittest.TestCase):
             root = Path(directory)
             home, bindir, worktree = (root / name for name in ("home", "bin", "chosen-worktree"))
             events, launch = root / "events.jsonl", root / "launch"
+            review_tree = home / ".pi/review-worktrees/repo/pr-123-head"
+            review_plan = json.dumps({"worktree": str(review_tree)})
             for path in (home, bindir, worktree, home / ".tmux"):
                 path.mkdir()
+            review_tree.parent.mkdir(parents=True)
+            git_binary = shutil.which("git")
+
+            def git(*args, cwd=worktree):
+                return subprocess.check_output([
+                    git_binary, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args,
+                ], cwd=cwd, text=True, stderr=subprocess.DEVNULL).strip()
+
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "reviewed head")
+            head = git("rev-parse", "HEAD")
+            git("worktree", "add", "--detach", str(review_tree), head)
+            (Path(git("rev-parse", "--absolute-git-dir", cwd=review_tree)) / "pi-review-head").write_text(head + "\n")
             (home / ".tmux/tmux-session-finder").symlink_to(FINDER)
             (home / ".tmux/tmux-sessionizer").symlink_to(SESSIONIZER)
             for name in ("pi-agent-board", "pi-agent-board.py"):
                 (home / ".tmux" / name).symlink_to(ROOT / "tmux/.tmux" / name)
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
-                "git": "printf 'worktree %s\\n' " + shlex.quote(str(worktree)),
+                "git": 'if test "$1" = --git-dir || test "$2" = ' + shlex.quote(str(review_tree))
+                       + '; then exec ' + shlex.quote(git_binary) + ' "$@"; fi; '
+                       + "printf 'worktree %s\\n' " + shlex.quote(str(worktree)),
                 "gh": "exit 1",
-                "fish": 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
+                "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]"')
+                        + '; then printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
+                        + '; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
+                        + 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
                         + '; exec pi --session-id "$TD_PI_SESSION_ID" --name "$TD_PI_AGENT_NAME"',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_session_id "$2"'
@@ -102,7 +123,8 @@ class AgentPopupTests(unittest.TestCase):
 
             def wait_for_agent(active):
                 color, icon = (b"75;105;77", "●") if active else (b"150;105;40", "○")
-                wait_for(re.compile(rb"\x1b\[38;2;" + color + rb"m(?:\x1b\[[0-9;]*m)*" + icon.encode() + rb"(?= |\x1b)"))
+                # tmux can move the cursor after setting the cell color.
+                wait_for(re.compile(rb"\x1b\[38;2;" + color + rb"m(?:\x1b\[[0-9;]*[mCH])*" + icon.encode() + rb"(?= |\x1b)"))
 
             def wait_for_settings():
                 tmux("refresh-client")  # Unchanged popup cells may not be sent again.
@@ -173,18 +195,26 @@ class AgentPopupTests(unittest.TestCase):
                 arguments = launch.read_text().splitlines()
                 self.assertEqual(arguments[::2], ["--session-id", "--name"])
                 self.assertEqual(arguments[3], "review-123")
+                self.assertEqual((root / "prepare-call").read_text().splitlines(),
+                                 ["-c", 'review --prepare-pr "$argv[1]"', "--", "https://github.com/example/example/pull/123"])
                 self.assertEqual((root / "review-call").read_text().splitlines(),
-                                 ["-c", "review $argv[1]", "--", "https://github.com/example/example/pull/123"])
+                                 ["-c", 'review --prepared-pr "$argv[1]"', "--", review_plan])
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertIn(b'"state":"in_progress"', events.read_bytes())
                 agent_pane = tmux("display-message", "-p", "#{pane_id}")
-                self.assertEqual(tmux("display-message", "-p", "#{session_name}"), worktree.name)
-                self.assertEqual(tmux("show-option", "-qv", "@workspace_path"), str(worktree))
+                self.assertEqual(tmux("display-message", "-p", "#{session_name}"), review_tree.name)
+                self.assertEqual(tmux("show-option", "-qv", "@workspace_path"), str(review_tree))
+                saved = json.loads(subprocess.check_output(
+                    [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
+                ))["agent"]
+                self.assertEqual(saved["worktree"], str(review_tree))
+                self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_session_cwd}"), str(review_tree))
 
                 subprocess.check_call(
                     [str(BINARY), "--events", str(events), "edit", task, "--state", "next"], env=env,
                 )
                 before_jump = events.read_bytes()
+                tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(worktree))
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -193,7 +223,8 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), agent_pane)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
-                self.assertEqual(events.read_bytes(), before_jump, "jumping must not change state")
+                self.assertEqual(events.read_bytes(), before_jump, "jumping must not change the task")
+                tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
                 popup = open_popup()
                 wait_for_dashboard()
@@ -217,7 +248,7 @@ class AgentPopupTests(unittest.TestCase):
                     drain(.1)
                 sibling = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", target, "sleep 60")
                 target_pid = tmux("display-message", "-pt", target, "#{pane_pid}")
-                current_pane = tmux("display-message", "-p", "#{pane_id}")
+                current_window = tmux("list-clients", "-F", "#{session_id}:#{window_id}")
                 before_launch = launch.read_text()
                 before_events = events.read_bytes()
                 board_spec = importlib.util.spec_from_file_location("td_popup_board", ROOT / "tmux/.tmux/pi-agent-board.py")
@@ -242,7 +273,8 @@ class AgentPopupTests(unittest.TestCase):
                 send(str(slot).encode())
                 wait_for_settings()
                 self.assertIsNone(popup.poll(), "linking must stay in td, not jump")
-                self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), current_pane)
+                # Newer tmux versions represent the popup itself as the active pane.
+                self.assertEqual(tmux("list-clients", "-F", "#{session_id}:#{window_id}"), current_window)
                 saved = json.loads(subprocess.check_output(
                     [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
                 ))["agent"]
@@ -281,7 +313,7 @@ class AgentPopupTests(unittest.TestCase):
                         [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
                     ))
 
-                def finish_from_popup(expected_title):
+                def finish_from_popup(expected_title, confirm_label=b"Confirm"):
                     nonlocal popup
                     popup = open_popup()
                     wait_for_dashboard()
@@ -299,7 +331,7 @@ class AgentPopupTests(unittest.TestCase):
                     drain(.2)
                     tmux("refresh-client")
                     wait_for(expected_title)
-                    wait_for(b"Confirm")
+                    wait_for(confirm_label)
                     send(b"y")
                     end = time.monotonic() + 5
                     while task_data()["status"] != "completed" and time.monotonic() < end:
@@ -314,7 +346,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertNotIn(target, remaining)
                 self.assertIn(sibling, remaining, "an imported session must not close other panes")
                 subprocess.check_call([str(BINARY), "--events", str(events), "agent", task,
-                    "--worktree", str(worktree), "--session", arguments[1], "--name", "review-123", "--link-only"], env=env)
+                    "--worktree", str(review_tree), "--session", arguments[1], "--name", "review-123", "--link-only"], env=env)
                 tmux("switch-client", "-t", owned_window)
                 editor = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", owned_pane, "sleep 60")
                 popup = open_popup()
@@ -326,7 +358,12 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"q")
                 popup.wait(timeout=5)
                 self.assertEqual(task_data()["status"], "pending")
-                finish_from_popup(b"Done + close window?")
+                (review_tree / "untracked-notes.txt").write_text("confirm before discarding\n")
+                finish_from_popup(b"Done + close window?", b"untracked or ignored")
+                end = time.monotonic() + 5
+                while review_tree.exists() and time.monotonic() < end:
+                    time.sleep(.1)
+                self.assertFalse(review_tree.exists(), "cleanup must survive closing td's own window")
                 self.assertNotIn(owned_window, tmux("list-windows", "-a", "-F", "#{window_id}").splitlines())
                 self.assertNotIn(editor, tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
                 self.assertEqual(task_data()["agent"]["session_id"], arguments[1], "Done must preserve session history linkage")
