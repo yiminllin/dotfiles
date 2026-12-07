@@ -42,14 +42,26 @@ Use this as a flexible reviewer-friendly starting point for PR bodies in a stack
 - Replace “Plumb retry configuration into the worker” with “`start_worker` passes `max_retries` to `RetryQueue`.”
 - Replace “The parser does not retry failed requests” with “`RetryQueue` retries failed requests,” if the handoff matters. Otherwise, omit the line.
 
+Example Verification when CI is the only check and has passed:
+
+- [x] CI
+
 Example Verification for a benchmark:
 
-- [x] Search benchmark: median lookup time fell from 30 ms to 20 ms.
+- [x] Measured a 33% drop in median lookup latency. [Link](https://example.com/benchmark-report)
+
+| Lookup latency | Parent | PR head |
+|---|---:|---:|
+| Median | 30 ms | 20 ms |
+| p95 | 48 ms | 36 ms |
+
+<details>
+<summary>Reproduce locally</summary>
+
+Run once on each revision:
 
 ```bash
 python -m benchmarks.lookup --items 10000 --seed 7
 ```
 
-| Metric | Before | After |
-|---|---:|---:|
-| Median lookup time (ms) | 30 | 20 |
+</details>
