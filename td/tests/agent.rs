@@ -344,7 +344,11 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
         (std::process::id(), dir.path().join("other"), true),
         (i32::MAX as u32, dir.path().to_path_buf(), false),
     ] {
-        fs::write(&panes, format!("%7\t{session}\t{pid}\t{}\n", cwd.display())).unwrap();
+        fs::write(
+            &panes,
+            format!("%7\t{session}\t{pid}\t{}\t\t@9\n", cwd.display()),
+        )
+        .unwrap();
         let result = run(&["agent", id]);
         assert_eq!(result.contains("switch-client\n-t\n%7\n"), focus);
         assert_eq!(result.contains("new-window\n"), !focus);
@@ -353,7 +357,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     fs::write(
         &panes,
         format!(
-            "%7\t{session}\t{pid}\t{}\n%8\t{session}\t{pid}\t{}\n",
+            "%7\t{session}\t{pid}\t{}\t\t@9\n%8\t{session}\t{pid}\t{}\t\t@10\n",
             dir.path().display(),
             review_tree.display(),
         ),
@@ -365,6 +369,23 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     let duplicate_calls = fs::read_to_string(&calls).unwrap();
     assert!(!duplicate_calls.contains("switch-client\n"));
     assert!(!duplicate_calls.contains("new-window\n"));
+    fs::write(&calls, "").unwrap();
+    fs::write(
+        &panes,
+        format!(
+            "%7\tswitched\t{pid}\t{}\t{session}\t@9\n",
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    let before = fs::read(&events).unwrap();
+    let switched = run_agent(&["agent", id]);
+    assert!(!switched.status.success());
+    assert!(String::from_utf8_lossy(&switched.stderr).contains("another Pi conversation"));
+    let switched_calls = fs::read_to_string(&calls).unwrap();
+    assert!(!switched_calls.contains("switch-client\n"));
+    assert!(!switched_calls.contains("new-window\n"));
+    assert_eq!(fs::read(&events).unwrap(), before);
     fs::write(&calls, "").unwrap();
     fs::write(&panes, "").unwrap();
     td::data::append_event(
@@ -411,7 +432,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     fs::write(
         &panes,
         format!(
-            "%17\t{session}\t{}\t{}\n",
+            "%17\t{session}\t{}\t{}\t{session}\t@9\n",
             std::process::id(),
             review_tree.display()
         ),
@@ -451,7 +472,13 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
 
 #[test]
 fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
-    for (owned, live) in [(true, true), (false, true), (true, false)] {
+    for (owned, linked_pane, other_pane, expected_close) in [
+        (true, true, false, Some("kill-window:@9")),
+        (false, true, false, Some("kill-pane:%7")),
+        (true, false, false, Some("kill-window:@9")),
+        (true, false, true, None),
+        (true, true, true, Some("kill-pane:%7")),
+    ] {
         let dir = tempdir().unwrap();
         let events = dir.path().join("events.jsonl");
         let killed = dir.path().join("killed");
@@ -470,7 +497,7 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
             ],
         ));
         let stub = dir.path().join("tmux");
-        fs::write(&stub, "#!/bin/sh\ncase \"$1\" in\nlist-panes) if [ \"$LIVE\" = 1 ]; then printf '%%7\\texisting\\t%s\\t%s\\n' \"$OWNER_PID\" \"$CWD\"; fi;;\nlist-windows) printf '@8\\tother\\n@9\\t%s\\n' \"$OWNED\";;\ndisplay-message) printf '@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
+        fs::write(&stub, "#!/bin/sh\ncase \"$1\" in\nlist-panes)\n  if [ \"$LINKED\" = 1 ]; then printf '%%7\\texisting\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi\n  if [ \"$OTHER\" = 1 ]; then printf '%%8\\tswitched\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi;;\nlist-windows) printf '@8\\tother\\n@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
         let done = |answer: &[u8]| {
             let mut child = Command::new(env!("CARGO_BIN_EXE_td"))
@@ -481,7 +508,8 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
                 .env("OWNER_PID", std::process::id().to_string())
                 .env("CWD", dir.path())
                 .env("OWNED", if owned { "existing" } else { "" })
-                .env("LIVE", if live { "1" } else { "0" })
+                .env("LINKED", if linked_pane { "1" } else { "0" })
+                .env("OTHER", if other_pane { "1" } else { "0" })
                 .env("KILLED", &killed)
                 .env(
                     "PATH",
@@ -499,21 +527,21 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
             child.stdin.take().unwrap().write_all(answer).unwrap();
             child.wait_with_output().unwrap()
         };
-        let before = fs::read(&events).unwrap();
-        let cancelled = done(b"n\n");
-        assert!(!cancelled.status.success());
-        assert!(String::from_utf8_lossy(&cancelled.stderr).contains("[y/N]"));
-        assert_eq!(fs::read(&events).unwrap(), before);
-        assert!(!killed.exists());
-        ok(done(b"y\n"));
-        assert_eq!(
-            fs::read_to_string(&killed).unwrap(),
-            if owned {
-                "kill-window:@9"
-            } else {
-                "kill-pane:%7"
-            }
-        );
+        if let Some(expected_close) = expected_close {
+            let before = fs::read(&events).unwrap();
+            let cancelled = done(b"n\n");
+            assert!(!cancelled.status.success());
+            assert!(String::from_utf8_lossy(&cancelled.stderr).contains("[y/N]"));
+            assert_eq!(fs::read(&events).unwrap(), before);
+            assert!(!killed.exists());
+            ok(done(b"y\n"));
+            assert_eq!(fs::read_to_string(&killed).unwrap(), expected_close);
+        } else {
+            let completed = done(b"n\n");
+            assert!(!String::from_utf8_lossy(&completed.stderr).contains("[y/N]"));
+            ok(completed);
+            assert!(!killed.exists());
+        }
         let task: Value = serde_json::from_str(&ok(td(&events, &["show", id]))).unwrap();
         assert_eq!(task["status"], "completed");
         assert_eq!(task["agent"]["session_id"], "existing");

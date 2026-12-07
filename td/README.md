@@ -84,8 +84,10 @@ popup, invoke sessionizer, or create workspace windows.
 Each task saves one Pi session ID, worktree path, and agent name. If exactly one
 live Pi pane has that ID, td shows it as active and `c` jumps to it even if its
 worktree changed. If multiple live panes share the ID, close the extra panes and
-retry. If none are live, `c` uses the saved worktree to restart Pi. With prefix +
-`t`, the popup closes after a successful launch or jump.
+retry. If none are live, `c` uses the saved worktree to restart Pi. If the
+existing task window is running another conversation, switch back to the linked
+conversation or close the other Pi pane before retrying. With prefix + `t`, the
+popup closes after a successful launch or jump.
 
 New windows go into the agent worktree's tmux workspace, not the calling
 session. `tmux-sessionizer --ensure` reuses a workspace by path or creates a tmux
@@ -124,8 +126,9 @@ launches do not switch or reset an existing checkout. Existing Pi sessions need
 
 `s` → Done (or `td done <task-id>`) asks before closing a linked Pi pane or a
 window owned by td. Confirming closes the whole td-owned window, including
-Diffview and every other pane, even if Pi has already exited. Without td's
-ownership tag, only the running Pi pane closes. Closing can discard unsaved work.
+Diffview and every other pane, even if Pi has already exited. If the window
+contains another live Pi conversation or lacks td's ownership tag, td closes
+only the linked Pi pane, if it is running. Closing can discard unsaved work.
 
 Cancel leaves the task and session unchanged. Completing a PR review in tmux also removes its launcher-created detached worktree if it is still at the original commit and no other task or review uses it. td keeps existing checkouts, tracked edits, and local commits. If the worktree has untracked or ignored items, td asks before deleting them. Press `k` in the TUI to finish and keep the worktree. In `td done`, answer `n` to the deletion prompt.
 

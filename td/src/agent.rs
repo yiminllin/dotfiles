@@ -294,6 +294,8 @@ pub struct RunningSession {
     pub session_id: String,
     pub worktree: PathBuf,
     pub pane: String,
+    pub(crate) window: String,
+    pub(crate) window_owner: String,
 }
 
 impl RunningSession {
@@ -321,13 +323,13 @@ pub fn live_sessions() -> Result<Vec<RunningSession>> {
         "list-panes",
         "-a",
         "-F",
-        "#{pane_id}\t#{@pi_session_id}\t#{@pi_session_owner}\t#{@pi_session_cwd}",
+        "#{pane_id}\t#{@pi_session_id}\t#{@pi_session_owner}\t#{@pi_session_cwd}\t#{@td_agent_session}\t#{window_id}",
     ])?;
     let candidates: Vec<_> = panes
         .lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split('\t').collect();
-            if fields.len() != 4 || fields[1].is_empty() || fields[3].is_empty() {
+            if fields.len() != 6 || fields[1].is_empty() || fields[3].is_empty() {
                 return None;
             }
             let pid = fields[2].parse::<u32>().ok()?;
@@ -337,6 +339,8 @@ pub fn live_sessions() -> Result<Vec<RunningSession>> {
                     pane: fields[0].to_owned(),
                     session_id: fields[1].to_owned(),
                     worktree: PathBuf::from(fields[3]),
+                    window_owner: fields[4].to_owned(),
+                    window: fields[5].to_owned(),
                 },
             ))
         })
@@ -379,6 +383,12 @@ impl CloseTarget {
     }
 }
 
+fn window_has_other_session(sessions: &[RunningSession], window: &str, session_id: &str) -> bool {
+    sessions
+        .iter()
+        .any(|session| session.window == window && session.session_id != session_id)
+}
+
 pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
     let Some(agent) = &task.agent else {
         return Ok(None);
@@ -408,21 +418,20 @@ pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
         return Ok(owned.next().and_then(|window| {
             owned
                 .all(|other| other == window)
-                .then(|| CloseTarget::Window(window.to_owned()))
+                .then_some(window)
+                .filter(|window| !window_has_other_session(&sessions, window, &agent.session_id))
+                .map(|window| CloseTarget::Window(window.to_owned()))
         }));
     };
-    let window = tmux(&[
-        "display-message",
-        "-pt",
-        &session.pane,
-        "#{window_id}\t#{@td_agent_session}",
-    ])?;
-    let (window, owner) = window.split_once('\t').unwrap_or((&window, ""));
-    Ok(Some(if owner == agent.session_id {
-        CloseTarget::Window(window.to_owned())
-    } else {
-        CloseTarget::Pane(session.pane.clone())
-    }))
+    Ok(Some(
+        if session.window_owner == agent.session_id
+            && !window_has_other_session(&sessions, &session.window, &agent.session_id)
+        {
+            CloseTarget::Window(session.window.clone())
+        } else {
+            CloseTarget::Pane(session.pane.clone())
+        },
+    ))
 }
 
 fn worktree_in_use(
@@ -647,8 +656,19 @@ pub(crate) fn open_with_status(
     };
     let sessions = live_sessions()?;
     let running = find_live_session(&sessions, &agent.session_id)?;
-    if running.is_none() && !agent.worktree.is_dir() {
-        bail!("saved worktree is missing; choose another existing directory");
+    if running.is_none() {
+        if let Some(other) = sessions
+            .iter()
+            .find(|session| session.window_owner == agent.session_id)
+        {
+            bail!(
+                "This task's tmux window {} is running another Pi conversation. Switch back to the linked conversation or close the other Pi pane, then retry.",
+                other.window
+            );
+        }
+        if !agent.worktree.is_dir() {
+            bail!("saved worktree is missing; choose another existing directory");
+        }
     }
     let name = if agent.name.is_empty() {
         default_name(task)

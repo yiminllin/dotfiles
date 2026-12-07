@@ -460,6 +460,8 @@ mod tests {
             session_id: "session-0".into(),
             worktree,
             pane: "%1".into(),
+            window: "@1".into(),
+            window_owner: String::new(),
         }];
         let expected = [
             ("●", Color::Rgb(75, 105, 77)),
