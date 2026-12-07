@@ -380,22 +380,23 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
                 cleanup.untracked
             )
         };
+        let mut lines = vec![Line::from(detail)];
+        if cleanup.bazel_output.is_some() {
+            lines.push(Line::from("Also remove this worktree's Bazel outputs."));
+        }
+        lines.push(Line::from(vec![
+            Span::styled("y", key),
+            Span::raw(" Remove · "),
+            Span::styled("k", key),
+            Span::raw(" Keep worktree · "),
+            Span::styled("Esc", key),
+            Span::raw(" Cancel"),
+        ]));
         let width = 58;
-        let height = if frame.area().width < width { 6 } else { 4 };
+        let height = lines.len() as u16 + if frame.area().width < width { 4 } else { 2 };
         let inner = sized_popup_panel(frame, title, width, height);
         frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(detail),
-                Line::from(vec![
-                    Span::styled("y", key),
-                    Span::raw(" Remove · "),
-                    Span::styled("k", key),
-                    Span::raw(" Keep worktree · "),
-                    Span::styled("Esc", key),
-                    Span::raw(" Cancel"),
-                ]),
-            ])
-            .wrap(ratatui::widgets::Wrap { trim: true }),
+            Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),
             inner,
         );
         return;

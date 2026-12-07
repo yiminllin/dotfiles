@@ -1840,17 +1840,13 @@ fn append_selected(app: &mut App, event: Event) -> Result<()> {
         if matches!(event, Event::TaskCompleted) {
             let target = crate::agent::close_target(&task.task)?;
             let cleanup = crate::agent::review_cleanup(&app.path, &task.task, target.as_ref())?;
-            if target.is_some()
-                || cleanup
-                    .as_ref()
-                    .is_some_and(|candidate| candidate.untracked > 0)
-            {
+            if target.is_some() || cleanup.is_some() {
                 app.close_target = target;
                 app.review_cleanup = cleanup;
                 app.mode = Mode::ConfirmDone(id);
                 return Ok(());
             }
-            crate::agent::complete(&app.path, &task.task, None, cleanup.as_ref(), "tui")?;
+            crate::agent::complete(&app.path, &task.task, None, None, "tui")?;
         } else {
             append_event(&app.path, &new_envelope(id, "tui", event)?)?;
         }

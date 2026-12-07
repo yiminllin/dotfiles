@@ -298,12 +298,18 @@ pub fn run() -> Result<()> {
             } else {
                 None
             };
-            if let Some(candidate) = cleanup.as_ref().filter(|candidate| candidate.untracked > 0) {
-                eprint!(
-                    "Remove review worktree {} and its {} untracked or ignored item(s)? [y/N] ",
-                    candidate.root.display(),
-                    candidate.untracked
-                );
+            if let Some(candidate) = &cleanup {
+                eprint!("Remove review worktree {}", candidate.root.display());
+                if candidate.untracked > 0 {
+                    eprint!(
+                        " and its {} untracked or ignored item(s)",
+                        candidate.untracked
+                    );
+                }
+                if let Some(base) = &candidate.bazel_output {
+                    eprint!(" and Bazel outputs at {}", base.display());
+                }
+                eprint!("? [y/N] ");
                 std::io::stderr().flush()?;
                 let mut answer = String::new();
                 std::io::stdin().read_line(&mut answer)?;

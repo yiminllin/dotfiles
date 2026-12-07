@@ -130,7 +130,9 @@ Diffview and every other pane, even if Pi has already exited. If the window
 contains another live Pi conversation or lacks td's ownership tag, td closes
 only the linked Pi pane, if it is running. Closing can discard unsaved work.
 
-Cancel leaves the task and session unchanged. Completing a PR review in tmux also removes its launcher-created detached worktree if it is still at the original commit and no other task or review uses it. td keeps existing checkouts, tracked edits, and local commits. If the worktree has untracked or ignored items, td asks before deleting them. Press `k` in the TUI to finish and keep the worktree. In `td done`, answer `n` to the deletion prompt.
+Cancel leaves the task and session unchanged. When you finish a PR review in tmux, td asks before removing its launcher-created detached worktree, even if it is clean. The prompt warns about untracked or ignored items. Press `k` in the TUI or answer `n` to the CLI cleanup prompt to mark the task Done and keep the worktree. td keeps existing checkouts and worktrees with tracked edits, local commits, or another active task or review.
+
+If `bazel-out` points to a verified output base for that worktree under `~/.cache/bazel/`, the same prompt includes its Bazel outputs. td uses the cached Bazel binary to expunge that output base before removing the worktree. If expunge fails, td keeps the worktree. Shared Bazel caches are not removed.
 
 Completion keeps the saved session ID and history. To reopen a review after cleanup, select an existing checkout of the repository in `C` settings. tmux-resurrect skips td-owned windows instead of restoring them as shells. If closing fails after completion was saved, td reports that the item is Done but the agent could not be closed.
 

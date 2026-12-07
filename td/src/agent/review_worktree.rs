@@ -1,4 +1,5 @@
 use std::{
+    fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     process::Command,
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Cleanup {
     pub(crate) root: PathBuf,
     pub(crate) untracked: usize,
+    pub(crate) bazel_output: Option<PathBuf>,
     head: String,
     status_hash: u64,
 }
@@ -31,12 +33,84 @@ fn git_path(root: &Path, args: &[&str]) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
+fn bazel_output(root: &Path, home: &Path) -> Option<PathBuf> {
+    let link = root.join("bazel-out");
+    fs::read_link(&link).ok()?;
+    let out = link.canonicalize().ok()?;
+    let execroot = out.parent()?.parent()?;
+    let base = execroot.parent()?;
+    let cache = home.join(".cache/bazel").canonicalize().ok()?;
+    let user_root = base.parent()?;
+    if out.file_name()? != "bazel-out"
+        || execroot.file_name()? != "execroot"
+        || user_root.parent()? != cache
+        || !user_root.file_name()?.to_str()?.starts_with("_bazel_")
+        || !base
+            .file_name()?
+            .to_str()?
+            .split('-')
+            .all(|part| part.len() == 32 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let readme = fs::read_to_string(base.join("README")).ok()?;
+    let workspace = readme.lines().next()?.strip_prefix("WORKSPACE: ")?;
+    (Path::new(workspace) == root).then(|| base.to_owned())
+}
+
+fn expunge_bazel(root: &Path, base: &Path) -> Result<()> {
+    // Use the cached Bazel version that owns the output base. Do not run the
+    // repository's Bazel wrapper or let Bazelisk download a binary.
+    let version = fs::read_to_string(base.join("install/build-label.txt"))?;
+    let version = version.trim();
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux-x86_64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("macos", "x86_64") => "darwin-x86_64",
+        ("macos", "aarch64") => "darwin-arm64",
+        _ => bail!("no cached Bazel lookup for this platform"),
+    };
+    if version.is_empty()
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        bail!("invalid Bazel version {version:?}");
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    let downloads = home.join(".cache/bazelisk/downloads");
+    let digest = fs::read_to_string(
+        downloads.join(format!("metadata/bazelbuild/bazel-{version}-{platform}")),
+    )
+    .with_context(|| format!("Bazel {version} is not cached"))?;
+    let digest = digest.trim();
+    if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("invalid cached Bazel digest");
+    }
+    let output = Command::new(downloads.join("sha256").join(digest).join("bin/bazel"))
+        .current_dir(root)
+        .args(["--ignore_all_rc_files", "--noblock_for_lock"])
+        .arg(format!("--output_base={}", base.display()))
+        .args(["clean", "--expunge"])
+        .output()?;
+    if !output.status.success() || base.exists() {
+        bail!(
+            "Bazel did not remove {}: {}",
+            base.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 impl Cleanup {
     pub(crate) fn inspect(root: &Path) -> Option<Self> {
-        let parent = PathBuf::from(std::env::var_os("HOME")?)
-            .join(".pi/review-worktrees")
-            .canonicalize()
-            .ok()?;
+        Self::inspect_after_expunge(root, None)
+    }
+
+    fn inspect_after_expunge(root: &Path, removed_output: Option<&Path>) -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let parent = home.join(".pi/review-worktrees").canonicalize().ok()?;
         if !root.starts_with(parent)
             || root.canonicalize().ok()?.as_path() != root
             || !root.join(".git").is_file()
@@ -44,7 +118,7 @@ impl Cleanup {
             return None;
         }
         let admin = git_path(root, &["rev-parse", "--absolute-git-dir"])?;
-        let head = std::fs::read_to_string(admin.join("pi-review-head")).ok()?;
+        let head = fs::read_to_string(admin.join("pi-review-head")).ok()?;
         let head = head.trim();
         if git(root, &["rev-parse", "--verify", "HEAD"])?.strip_suffix(b"\n")? != head.as_bytes()
             || git(root, &["branch", "--show-current"])? != b""
@@ -55,6 +129,7 @@ impl Cleanup {
                 "rebase-merge",
                 "rebase-apply",
                 "sequencer",
+                "locked",
             ]
             .iter()
             .any(|marker| admin.join(marker).exists())
@@ -72,7 +147,13 @@ impl Cleanup {
                 "--ignore-submodules=none",
             ],
         )?;
+        let bazel_output = bazel_output(root, &home);
+        let bazel_execroot = bazel_output
+            .as_deref()
+            .or(removed_output)
+            .map(|base| base.join("execroot"));
         let mut untracked = 0;
+        let mut hasher = DefaultHasher::new();
         for entry in status
             .split(|byte| *byte == 0)
             .filter(|entry| !entry.is_empty())
@@ -84,13 +165,24 @@ impl Cleanup {
             if entry != b"!! rust-project.json" {
                 untracked += 1;
             }
+            // Bazel can remove its own workspace symlinks during expunge.
+            if !bazel_execroot.as_ref().is_some_and(|execroot| {
+                let Ok(name) = std::str::from_utf8(&entry[3..]) else {
+                    return false;
+                };
+                name.starts_with("bazel-")
+                    && !name.contains('/')
+                    && fs::read_link(root.join(name))
+                        .is_ok_and(|target| target.starts_with(execroot))
+            }) {
+                entry.hash(&mut hasher);
+            }
         }
-        let mut hasher = DefaultHasher::new();
-        status.hash(&mut hasher);
         Some(Self {
             root: root.to_owned(),
             head: head.to_owned(),
             untracked,
+            bazel_output,
             status_hash: hasher.finish(),
         })
     }
@@ -104,12 +196,26 @@ impl Cleanup {
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )
         .context("could not find the review repository")?;
+        let untracked = if let Some(base) = &self.bazel_output {
+            expunge_bazel(&self.root, base)
+                .with_context(|| format!("could not clean Bazel output {}", base.display()))?;
+            Self::inspect_after_expunge(&self.root, Some(base))
+                .filter(|current| {
+                    current.head == self.head
+                        && current.status_hash == self.status_hash
+                        && current.bazel_output.is_none()
+                })
+                .context("review worktree changed during Bazel cleanup; it was kept")?
+                .untracked
+        } else {
+            self.untracked
+        };
         let mut command = Command::new("git");
         command
             .arg("--git-dir")
             .arg(&common)
             .args(["worktree", "remove"]);
-        if self.untracked > 0 {
+        if untracked > 0 {
             command.arg("--force");
         }
         let output = command

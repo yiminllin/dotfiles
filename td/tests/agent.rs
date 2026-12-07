@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{symlink, PermissionsExt},
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -108,8 +108,27 @@ fn done_only_removes_safe_managed_review_worktrees() {
         id.to_owned()
     };
 
-    for (case, answer, prompt, removed) in [
-        ("clean", "", false, true),
+    let downloads = home.join(".cache/bazelisk/downloads");
+    let metadata = downloads.join("metadata/bazelbuild");
+    let digest = "a".repeat(64);
+    let bin = downloads.join("sha256").join(&digest).join("bin");
+    fs::create_dir_all(&metadata).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    for platform in [
+        "linux-x86_64",
+        "linux-arm64",
+        "darwin-x86_64",
+        "darwin-arm64",
+    ] {
+        fs::write(metadata.join(format!("bazel-9.3.3-{platform}")), &digest).unwrap();
+    }
+    let bazel = bin.join("bazel");
+    fs::write(&bazel, "#!/bin/sh\nset -eu\n[ \"$*\" = \"--ignore_all_rc_files --noblock_for_lock --output_base=$BAZEL_TEST_BASE clean --expunge\" ]\n[ \"${PWD##*/}\" != bazel-busy ] || exit 1\nmv \"$BAZEL_TEST_BASE\" \"$BAZEL_TEST_BASE.removed\"\nrm bazel-out\n").unwrap();
+    fs::set_permissions(&bazel, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (i, (case, answer, prompt, removed)) in [
+        ("clean", "y\n", true, true),
+        ("clean-keep", "", true, false),
         ("keep", "n\n", true, false),
         ("discard", "y\n", true, true),
         ("ignored", "n\n", true, false),
@@ -118,7 +137,14 @@ fn done_only_removes_safe_managed_review_worktrees() {
         ("unmarked", "y\n", false, false),
         ("shared", "y\n", false, false),
         ("editor", "y\n", false, false),
-    ] {
+        ("bazel", "y\n", true, true),
+        ("bazel-keep", "n\n", true, false),
+        ("bazel-other", "y\n", true, true),
+        ("bazel-busy", "y\n", true, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let tree = managed.join(case);
         git(
             &repo,
@@ -144,6 +170,20 @@ fn done_only_removes_safe_managed_review_worktrees() {
             }
             _ => {}
         }
+        let base = home.join(format!(".cache/bazel/_bazel_test/{i:032x}"));
+        if case.starts_with("bazel") {
+            let out = base.join("execroot/_main/bazel-out");
+            fs::create_dir_all(&out).unwrap();
+            fs::create_dir(base.join("install")).unwrap();
+            fs::write(base.join("install/build-label.txt"), "9.3.3\n").unwrap();
+            let owner = if case == "bazel-other" { &repo } else { &tree };
+            fs::write(
+                base.join("README"),
+                format!("WORKSPACE: {}\n", owner.display()),
+            )
+            .unwrap();
+            symlink(out, tree.join("bazel-out")).unwrap();
+        }
         let id = link_review(&tree);
         let mut child = Command::new(env!("CARGO_BIN_EXE_td"))
             .arg("--events")
@@ -151,6 +191,7 @@ fn done_only_removes_safe_managed_review_worktrees() {
             .args(["done", &id])
             .env("HOME", &home)
             .env("TMUX", "fixture")
+            .env("BAZEL_TEST_BASE", &base)
             .env(
                 "REVIEW_EDITOR",
                 if case == "editor" {
@@ -176,11 +217,27 @@ fn done_only_removes_safe_managed_review_worktrees() {
             .unwrap();
         let output = child.wait_with_output().unwrap();
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr).contains("untracked or ignored"),
+            String::from_utf8_lossy(&output.stderr).contains("Remove review worktree"),
             prompt,
             "{case}"
         );
-        ok(output);
+        if case.starts_with("bazel") {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                stderr.contains("and Bazel outputs"),
+                case != "bazel-other",
+                "{case}"
+            );
+            assert_eq!(!base.exists(), case == "bazel", "{case}");
+        }
+        if case == "bazel-busy" {
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("could not clean Bazel output")
+            );
+        } else {
+            ok(output);
+        }
         assert_eq!(!tree.exists(), removed, "{case}");
         let task: Value = serde_json::from_str(&ok(td(&events, &["show", &id]))).unwrap();
         assert_eq!(task["status"], "completed", "{case}");
