@@ -98,6 +98,18 @@ vim.cmd.runtime("plugin/diffview.lua")
 local review = require("utils.diffview_review")
 require("diffview").setup({ use_icons = false, keymaps = review.diffview_keymaps() })
 review.setup()
+local legacy_path = root .. "/diffview-review.json"
+vim.fn.writefile({ '{"comments":[{"file":"a.lua","line":2,"side":"RIGHT","body":"Migrated note"}]}' }, legacy_path)
+vim.cmd("DiffviewOpen " .. base .. ".." .. head)
+local migrated_path = vim.fs.joinpath(vim.fn.stdpath("state"), "diffview-review",
+  vim.fn.sha256(vim.uv.fs_realpath(root)), "diffview-review.json")
+assert(vim.wait(5000, function()
+  review.refresh_visible()
+  return vim.fn.filereadable(migrated_path) == 1
+end, 20), "Opening a review without a guide migrates worktree state")
+assert(vim.fn.filereadable(legacy_path) == 0)
+assert(vim.json.decode(vim.fn.readfile(migrated_path)[1]).comments[1].body == "Migrated note")
+vim.cmd.DiffviewClose()
 local function open(head_oid)
   review.set_active_guide_context({
     repo = root,
@@ -169,8 +181,8 @@ await_file("b.lua")
 assert_order({ "b.lua", "a.lua", "renamed.lua", "c.lua" })
 for _, file in ipairs(view.cur_entry.layout:files()) do
   vim.api.nvim_buf_call(file.bufnr, function()
-    assert(vim.fn.maparg("<Tab>", "n") == "" and vim.fn.maparg("<S-Tab>", "n") == "",
-      "native code must not bind Tab")
+    assert(vim.fn.maparg("<Tab>", "n", false, true).desc == "Next review hunk"
+      and vim.fn.maparg("<S-Tab>", "n", false, true).desc == "Previous review hunk", "native code uses Tab for hunks")
   end)
 end
 tab()
@@ -191,8 +203,9 @@ local function focus(side)
   end
   error("side is not visible")
 end
+local state_path = root .. "/diffview-review.json" -- Explicit guide in the fixture root.
 local function state()
-  return vim.json.decode(table.concat(vim.fn.readfile(root .. "/diffview-review.json"), "\n"))
+  return vim.json.decode(table.concat(vim.fn.readfile(state_path), "\n"))
 end
 local review_tab = vim.api.nvim_get_current_tabpage()
 local refresh_review = review.refresh_review
@@ -341,7 +354,7 @@ vim.fn.writefile(
   { vim.json.encode({ cwd = root, updated_at = vim.fn.localtime() * 1000 }) },
   root .. "/review-service.json"
 )
-vim.fn.writefile({ vim.json.encode(with_attention) }, root .. "/diffview-review.json")
+vim.fn.writefile({ vim.json.encode(with_attention) }, state_path)
 review.refresh_visible()
 for _, file in ipairs(view.cur_entry.layout:files()) do
   for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(
@@ -381,7 +394,7 @@ for i, level in ipairs({ "critical", "medium", "low", "info" }) do
   assert(title == "… Needs a check · " .. expected and icon == "…" and hl == "DiffviewReviewGuide" .. expected)
 end
 assert(format.comment_preview({ body = "界界界" }, 5) == "界界…", "truncation preserves wide characters")
-vim.fn.writefile({ vim.json.encode(original_state) }, root .. "/diffview-review.json")
+vim.fn.writefile({ vim.json.encode(original_state) }, state_path)
 review.refresh_visible()
 review.open_review_source()
 assert(vim.api.nvim_get_current_tabpage() ~= review_tab, "matching source opens outside the pinned diff")
@@ -439,7 +452,7 @@ assert(
 -- Saved data from the retired file-progress controls remains readable.
 local legacy = state()
 legacy.viewed["a.lua"] = true
-vim.fn.writefile({ vim.json.encode(legacy) }, root .. "/diffview-review.json")
+vim.fn.writefile({ vim.json.encode(legacy) }, state_path)
 review.refresh_visible()
 -- Working-tree ownership must not affect the immutable review.
 vim.fn.writefile({ "* @nobody" }, root .. "/.github/CODEOWNERS")
@@ -561,7 +574,7 @@ settle()
 -- Ignore a legacy saved Phoenix scope, including at a head with no Phoenix files.
 local saved = state()
 saved.ownership_filter = "phoenix"
-vim.fn.writefile({ vim.json.encode(saved) }, root .. "/diffview-review.json")
+vim.fn.writefile({ vim.json.encode(saved) }, state_path)
 local empty_head = commit("ownership changes")
 document.context.head_oid = empty_head
 write_guide()

@@ -127,9 +127,18 @@ pub fn render(
         .unwrap_or(0)
         .saturating_sub(width);
     *left = (*left).min(overflow);
-    for row in notes.code_rows {
-        let line = &mut notes.lines[row];
-        line.spans = vec![Span::raw(code_slice(&line.to_string(), *left, width))];
+    // Do not pan past the end of a shorter code block just because another block is wider.
+    for block in notes.code_rows.chunk_by(|a, b| *b == *a + 1) {
+        let block_width = block
+            .iter()
+            .map(|&row| notes.lines[row].width())
+            .max()
+            .unwrap_or(0);
+        let pan = (*left).min(block_width.saturating_sub(width));
+        for &row in block {
+            let line = &mut notes.lines[row];
+            line.spans = vec![Span::raw(code_slice(&line.to_string(), pan, width))];
+        }
     }
     (notes.lines, overflow)
 }
@@ -371,6 +380,32 @@ mod tests {
         assert_eq!(lines[0].to_string(), "Prose stays wrapped.");
         assert_eq!(lines[2].to_string(), " end");
         assert_eq!(lines[2].style.bg, Some(Color::White));
+    }
+
+    #[test]
+    fn pan_keeps_shorter_blocks_and_message_rows_visible() {
+        let styles = Styles {
+            heading: Style::default(),
+            accent: Style::default(),
+            muted: Style::default(),
+            code: Style::default(),
+        };
+        let messages = [Message {
+            author: "Pi".into(),
+            role: "agent".into(),
+            body: "```\nshort\n```\n\n```\n012345678901234567890123456789\n```".into(),
+        }];
+        let (first, _, before) = conversation("Details", &messages, &styles, 16, &mut 0);
+        let mut pan = usize::MAX;
+        let (panned, _, after) = conversation("Details", &messages, &styles, 16, &mut pan);
+        assert_eq!(first.len(), panned.len());
+        assert_eq!(
+            (before[0].start, before[0].end),
+            (after[0].start, after[0].end)
+        );
+        assert!(panned
+            .iter()
+            .any(|line| line.to_string().trim_end() == "short"));
     }
 
     #[test]

@@ -6,6 +6,7 @@ local review_threads = require("utils.diffview_review_threads")
 local guide_view = require("utils.diffview_review_guide")
 local ownership_scope = require("utils.diffview_review_scope")
 local chunk_workspace = require("utils.diffview_review_chunk_workspace")
+local chunk_model = require("utils.diffview_review_chunks")
 
 local NS = vim.api.nvim_create_namespace("diffview_review")
 local AFTER_LABELS = vim.api.nvim_create_namespace("DiffviewReviewAfterLabels")
@@ -152,12 +153,18 @@ local function active_guide_path(ctx)
 	return active_guide_context.path
 end
 
+local function private_state_path(ctx)
+	local root = vim.uv.fs_realpath(ctx.root) or ctx.root
+	return vim.fs.joinpath(vim.fn.stdpath("state"), "diffview-review", vim.fn.sha256(root), "diffview-review.json")
+end
+
 local function review_state_path(ctx)
 	local guide_path = active_guide_path(ctx)
 	if guide_path then
 		return join_path(vim.fn.fnamemodify(guide_path, ":p:h"), "diffview-review.json")
 	end
-	return join_path(ctx.root, "diffview-review.json")
+	ctx.legacy_state_path = join_path(ctx.root, "diffview-review.json")
+	return private_state_path(ctx)
 end
 
 local function repo_context(view)
@@ -2150,8 +2157,7 @@ function M.add_comment(opts)
 
 	ctx.file = file_for_buffer(vim.api.nvim_get_current_buf(), ctx, ctx.view) or ctx.file
 	local line, end_line = range_from_opts(opts)
-	local state = load_state_with_guide(ctx)
-	local existing = find_comment(state, ctx.file, line, { manual_only = true, side = side_from_current_buffer(ctx.view) })
+	local existing = opts and opts.existing
 	local provided = opts and opts.args and opts.args ~= "" and opts.args or nil
 	local side = side_from_current_buffer(ctx.view)
 	local pr = active_pr_context(ctx)
@@ -2167,8 +2173,9 @@ function M.add_comment(opts)
 			return
 		end
 
-		state = load_state_with_guide(ctx)
+		local state = load_state_with_guide(ctx)
 		local comment = existing and find_comment_by_identity(state, existing) or nil
+		if existing and not comment then return notify("This private note no longer exists", vim.log.levels.WARN) end
 		if comment then
 			comment.body = input
 			if side then
@@ -2196,8 +2203,10 @@ function M.add_comment(opts)
 		end
 
 		comment.local_id = comment.local_id or require("utils.diffview_review_agent").new_id("local")
-		comment.anchor = anchor
-		comment.anchor_status = comment.anchor and "anchored" or "legacy_unverified"
+		if not existing then
+			comment.anchor = anchor
+			comment.anchor_status = comment.anchor and "anchored" or "legacy_unverified"
+		end
 		if opts and opts.ask then
 			M.dispatch_agent_reply(ctx, state, comment)
 		elseif save_state(ctx, state) then
@@ -2213,6 +2222,40 @@ function M.add_comment(opts)
 
 	local title = opts and opts.ask and "Ask Pi" or (existing and "Edit private note" or "Private note")
 	open_comment_editor(ctx, line, end_line, existing and existing.body or "", save_comment, title)
+end
+
+local function github_review(ctx, file, side, line, last)
+	local pr, err = active_pr_context(ctx, "drafting a GitHub review")
+	local view = ctx.view
+	if not pr then return notify(err, vim.log.levels.WARN) end
+	if not (view and view.left and view.right and pr.base_oid == view.left.commit and pr.head_oid == view.right.commit) then
+		return notify("Open the full pinned PR diff before drafting a GitHub review", vim.log.levels.WARN)
+	end
+	local anchor
+	if file and (side == "LEFT" or side == "RIGHT") and line then
+		local catalog = chunk_model.inventory(ctx.root, pr.base_oid, pr.head_oid)
+		local prefix = side:lower()
+		for _, hunk in ipairs(catalog and catalog.hunks or {}) do
+			local start = hunk[prefix .. "_start"]
+			local diff_path = side == "LEFT" and (hunk.oldpath or hunk.path) or hunk.path
+			if start and diff_path == file and line >= start and (last or line) < start + hunk[prefix .. "_count"] then
+				anchor = { path = hunk.path, side = side, line = last or line }
+				if line ~= anchor.line then anchor.startLine, anchor.startSide = line, side end
+				break
+			end
+		end
+	end
+	require("utils.diffview_review_github").open(pr, ctx, function() return load_state_with_guide(ctx) end,
+		function(state) return save_state(ctx, state) end, anchor)
+end
+
+function M.open_github_review(visual)
+	local ctx = current_file_context()
+	local line, last = range_from_opts(visual and { line = vim.fn.line("v"), end_line = vim.fn.line(".") } or nil)
+	if not ctx.view then return notify("Open a PR Diffview first", vim.log.levels.WARN) end
+	local file = file_for_buffer(vim.api.nvim_get_current_buf(), ctx, ctx.view) or ctx.file
+	if visual then vim.cmd.normal({ args = { "\27" }, bang = true }) end
+	github_review(ctx, file, side_from_current_buffer(ctx.view), line, last)
 end
 
 function M.add_comment_visual(ask)
@@ -3019,7 +3062,8 @@ function M.diffview_keymaps()
 	}
 	local view = vim.deepcopy(shared)
 	vim.list_extend(view, {
-		{ "n", "<tab>", false },
+		{ "n", "<tab>", function() if not M.chunk_step(1, "hunk") then vim.cmd("normal! ]c") end end,
+			{ desc = "Next review hunk" } },
 		{ "n", "<leader>gdo", function()
 				local view = current_view()
 				if not view then
@@ -3029,7 +3073,8 @@ function M.diffview_keymaps()
 				balance_diff_panes()
 				M.refresh_visible()
 		end, { desc = "Toggle After-only review" } },
-		{ "n", "<s-tab>", false },
+		{ "n", "<s-tab>", function() if not M.chunk_step(-1, "hunk") then vim.cmd("normal! [c") end end,
+			{ desc = "Previous review hunk" } },
 		{ "n", "<leader>gdV", function()
 			local ctx = current_file_context()
 			local state = load_state_with_guide(ctx)
@@ -3068,10 +3113,17 @@ function M.diffview_keymaps()
 				if #comments == 0 then
 					return review_format.change_to_line_end()
 				end
-			review_threads.pick(comments, function(comment)
+			local function open(comment)
 				M.open_review_tui("read_thread", review_threads.identity(comment))
+			end
+			if #comments == 1 then return open(comments[1]) end
+			review_threads.pick(comments, open, nil, M.add_comment, function(comment, check)
+				if check then return is_local_manual_comment(comment) end
+				M.add_comment({ existing = comment })
 			end)
 		end, { desc = "Read review comment or change to end of line" } },
+		{ "n", "<leader>gds", M.open_github_review, { desc = "GitHub Review & Submit" } },
+		{ "x", "<leader>gds", function() M.open_github_review(true) end, { desc = "GitHub Review & Submit for range" } },
 		{ "n", "<leader>gda", M.add_comment, { desc = "Add review comment" } },
 		{ "x", "<leader>gda", M.add_comment_visual, { desc = "Add range review comment" } },
 		{
@@ -3129,8 +3181,9 @@ function M.open_review_tui(mode, thread_id, stay_in_code)
 			and active_guide_context or false
 	end
 	ctx.tui_guide = pinned
+	ctx.legacy_state_path = not pinned and join_path(ctx.root, "diffview-review.json") or nil
 	ctx.state_path = pinned and join_path(vim.fn.fnamemodify(pinned.path, ":p:h"), "diffview-review.json")
-		or join_path(ctx.root, "diffview-review.json")
+		or private_state_path(ctx)
 	if not route.id and (mode == "threads" or mode == "reply" or mode == "read_thread" or mode == "done_thread") then
 		local comment = ctx.file and thread_at_cursor(ctx, load_state_with_guide(ctx))
 		if comment then
@@ -3279,6 +3332,9 @@ function M.open_review_tui(mode, thread_id, stay_in_code)
 			end
 			vim.ui.select(choices, { prompt = "Review thread", format_item = function(choice) return choice.label end },
 				function(choice) if choice then choice.run() end end)
+		end,
+		github_review = function(item, side, last)
+			github_review(ctx, item and item.path, side, item and item.line, last)
 		end,
 		submit_reply = function(comment, body)
 			return reply_to_thread(ctx, comment, body)

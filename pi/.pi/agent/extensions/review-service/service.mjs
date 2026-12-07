@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, existsSync, realpathSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export function readJson(path) {
   try {
@@ -18,15 +18,15 @@ const GUIDE_TERMINAL = ["completed", "failed"];
 const safeId = (value) => typeof value === "string" && /^[\w.-]+$/.test(value);
 const textOf = (message) => (message?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
 
-export const REVIEW_TOOLS = ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit"];
+export const REVIEW_TOOLS = ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit", "review_create_file"];
 
-export function checkEditTarget(root, head, path) {
+export function checkEditTarget(root, head, path, create = false) {
   if (typeof path !== "string" || path !== path.trim() || path.includes("\\") || /[\u0000-\u001f]/.test(path)
     || path.startsWith("@") || path.split("/").some((part) => !part || [".", "..", ".git"].includes(part.toLowerCase()))
     || !/^[a-f0-9]{40,64}$/.test(head ?? "")) {
     throw new Error("Edit locally requires a repository-relative file and a pinned head");
   }
-  if (["guide.json", "diffview-review.json", "review-hunks.json", "review-service.json"].includes(path.split("/").at(-1))) {
+  if (["guide.json", "diffview-review.json", "review-history.json", "review-hunks.json", "review-service.json"].includes(path.split("/").at(-1))) {
     throw new Error("Review threads cannot modify review artifacts");
   }
   const git = (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], {
@@ -35,11 +35,27 @@ export function checkEditTarget(root, head, path) {
   if (git("rev-parse", "HEAD").trim() !== head) {
     throw new Error("The checkout does not match the reviewed head. Open the matching checkout before editing.");
   }
-  const file = join(realpathSync(root), path);
+  const checkout = realpathSync(root);
+  const file = join(checkout, path);
+  if (create) {
+    const parent = dirname(file);
+    if (realpathSync(parent) !== parent || !lstatSync(parent).isDirectory()) {
+      throw new Error("Create a file in an existing repository directory, not through a symlink");
+    }
+    if (git("-C", parent, "rev-parse", "--show-toplevel").trim() !== checkout) {
+      throw new Error("Cannot create a file in a nested checkout");
+    }
+    if (git("ls-files", "-z", "--", path)) throw new Error("Cannot create a tracked path");
+    return file;
+  }
   if (realpathSync(file) !== file || !lstatSync(file).isFile() || lstatSync(file).nlink !== 1
     || !/^100(?:644|755) [a-f0-9]+ 0\t/.test(git("ls-files", "--stage", "-z", "--", path))) {
     throw new Error("Edit locally requires a regular tracked file, not a link");
   }
+}
+
+export function createReviewFile(root, head, path, content) {
+  writeFileSync(checkEditTarget(root, head, path, true), content, { flag: "wx" });
 }
 
 export function guidePrompt(directory, request) {

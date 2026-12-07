@@ -35,33 +35,58 @@ local function author_name(author, fallback)
   return author:lower() == "pi" and "Pi" or author
 end
 
-function M.pick(comments, open, prompt)
-  if #comments == 1 then
+function M.pick(comments, open, prompt, new, edit)
+  if #comments == 1 and not new then
     return open(comments[1])
   end
   local ordered = {}
-  for _, unread in ipairs({ true, false }) do
+  local icons = { Unread = "●", ["Needs input"] = "?", Done = "✓", Replying = "↻", Queued = "…" }
+  local colors = { Unread = "DiagnosticError", ["Needs input"] = "DiagnosticWarn", Done = "DiagnosticOk" }
+  for rank = 1, 3 do
     for _, comment in ipairs(comments) do
-      if format.thread_unread(comment) == unread then
-        ordered[#ordered + 1] = comment
-      end
+      local state = format.thread_state(comment)
+      local priority = state == "Unread" and 1 or (state == "Needs input" and 2 or 3)
+      if priority == rank then ordered[#ordered + 1] = comment end
     end
   end
+  if new then ordered[#ordered + 1] = { new_comment = true } end
+  local function label(comment)
+    if comment.new_comment then return "+  New comment here" end
+    local range = comment.file_level and "file" or tostring(comment.line or "?")
+    if comment.end_line and comment.end_line ~= comment.line then range = range .. "–" .. comment.end_line end
+    local state = format.thread_state(comment)
+    return ("%s  %s · %s · %s"):format(icons[state] or "○", state, range, format.thread_summary(comment, 80))
+  end
+  local function choose(comment)
+    if not comment then return end
+    if comment.new_comment then return new() end
+    if not edit or not edit(comment, true) then return open(comment) end
+    vim.ui.select({ "Open conversation", "Edit private note" }, { prompt = "Review thread" }, function(action)
+      if action == "Open conversation" then open(comment) end
+      if action == "Edit private note" then edit(comment) end
+    end)
+  end
+  if new and _G.Snacks and pcall(function()
+    local items = vim.tbl_map(function(comment) return { text = label(comment), comment = comment } end, ordered)
+    Snacks.picker.pick({
+      title = prompt or "Review threads at cursor",
+      items = items,
+      layout = { preset = "select" },
+      format = function(item)
+        local state = not item.comment.new_comment and format.thread_state(item.comment)
+        return { { item.text, colors[state] or "Normal" } }
+      end,
+      confirm = function(picker, item)
+        picker:close()
+        if item then vim.schedule(function() choose(item.comment) end) end
+      end,
+    })
+  end) then return end
   vim.ui.select(ordered, {
     prompt = prompt or "Review threads at cursor",
     snacks = { focus = "list", win = { list = { keys = { ["<esc>"] = "cancel" } } } },
-    format_item = function(comment)
-      local range = comment.file_level and "file" or tostring(comment.line or "?")
-      if comment.end_line and comment.end_line ~= comment.line then
-        range = range .. "–" .. comment.end_line
-      end
-      return ("%s · %s · %s"):format(format.thread_state(comment), range, format.thread_summary(comment, 80))
-    end,
-  }, function(comment)
-    if comment then
-      open(comment)
-    end
-  end)
+    format_item = label,
+  }, choose)
 end
 
 function M.messages(comment)
@@ -84,6 +109,16 @@ function M.messages(comment)
   end
   if comment.agent_partial and comment.agent_partial ~= "" then
     table.insert(messages, { author = "Pi · investigating", body = comment.agent_partial, role = "agent" })
+  end
+  if comment.agent_input then
+    local input = comment.agent_input
+    local body = { input.title or input.message or "Input requested" }
+    for _, option in ipairs(input.options or (input.method == "confirm" and { "Deny", "Allow" } or {})) do
+      body[#body + 1] = "- " .. option
+    end
+    body[#body + 1] = ""
+    body[#body + 1] = "Press **a** to answer."
+    table.insert(messages, { author = "Pi · needs input", body = table.concat(body, "\n"), role = "agent" })
   end
   return messages
 end

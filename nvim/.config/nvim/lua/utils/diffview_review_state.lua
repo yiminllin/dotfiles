@@ -41,11 +41,15 @@ local function merge_nested_reviews(document, ctx)
 end
 
 function M.load(ctx, notify)
-  if vim.fn.filereadable(ctx.state_path) ~= 1 then
-    return ensure_state(nil, ctx)
+  local path = ctx.state_path
+  if vim.fn.filereadable(path) ~= 1 then
+    path = ctx.legacy_state_path
+    if not path or vim.fn.filereadable(path) ~= 1 then
+      return ensure_state(nil, ctx)
+    end
   end
 
-  local read_ok, lines = pcall(vim.fn.readfile, ctx.state_path)
+  local read_ok, lines = pcall(vim.fn.readfile, path)
   if not read_ok then
     notify("Could not read review state: " .. ctx.state_path, vim.log.levels.WARN)
     return ensure_state(nil, ctx)
@@ -57,6 +61,16 @@ function M.load(ctx, notify)
     return ensure_state(nil, ctx)
   end
 
+  if path ~= ctx.state_path then
+    vim.fn.mkdir(vim.fs.dirname(ctx.state_path), "p", 448)
+    local copied, err = vim.uv.fs_copyfile(path, ctx.state_path, { excl = true })
+    if copied then
+      local removed, remove_err = vim.uv.fs_unlink(path)
+      if not removed then notify("Migrated review state but kept the old copy: " .. remove_err, vim.log.levels.WARN) end
+    else
+      notify("Could not migrate review state: " .. err, vim.log.levels.WARN)
+    end
+  end
   if type(decoded.reviews) == "table" then
     return merge_nested_reviews(decoded, ctx)
   end
@@ -73,7 +87,7 @@ function M.save(ctx, state, notify)
     return false
   end
 
-  vim.fn.mkdir(vim.fn.fnamemodify(ctx.state_path, ":h"), "p")
+  vim.fn.mkdir(vim.fn.fnamemodify(ctx.state_path, ":h"), "p", 448)
   local write_ok, result = pcall(vim.fn.writefile, { encoded }, ctx.state_path)
   if not write_ok or result ~= 0 then
     notify("Could not write review state: " .. ctx.state_path, vim.log.levels.ERROR)

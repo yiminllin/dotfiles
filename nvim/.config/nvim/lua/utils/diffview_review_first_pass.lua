@@ -726,7 +726,7 @@ end
 
 M.focus = focus
 
-function M.open(view, workspace, patch, row, side, add_comment, load_marks)
+function M.open(view, workspace, patch, row, side, add_comment, load_marks, github_review)
   local owner = view.tabpage
   if
     workspace
@@ -760,9 +760,6 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
       end
     end
     local width = #tostring(max_line)
-    local file_rows = vim.tbl_map(function(file)
-      return file.row
-    end, patch.files)
     for _, half in ipairs({ "LEFT", "RIGHT" }) do
       local win = wins[half]
       local buf = vim.api.nvim_create_buf(false, true)
@@ -846,17 +843,14 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
       for _, direction in ipairs({ 1, -1 }) do
         local prefix = direction > 0 and "]" or "["
         local tab_key = direction > 0 and "<Tab>" or "<S-Tab>"
-        local function jump_file()
-          local current = active_file(workspace, vim.api.nvim_win_get_cursor(win)[1])
-          local target = next_item(file_rows, direction, function(row) return row - (current and current.row or 0) end)
-          if target then focus(workspace, half, target) end
-        end
-        vim.keymap.set("n", tab_key, jump_file, { buffer = buf, desc = "Cycle changed files" })
-        vim.keymap.set("n", prefix .. "c", function()
+        local function jump_hunk()
           local current = vim.api.nvim_win_get_cursor(win)[1]
           local target = next_item(patch.hunk_rows, direction, function(row) return row - current end)
           if target then focus(workspace, half, target) end
-        end, { buffer = buf, desc = "Cycle hunks across all files" })
+        end
+        for _, key in ipairs({ tab_key, prefix .. "c" }) do
+          vim.keymap.set("n", key, jump_hunk, { buffer = buf, desc = "Cycle hunks across all files" })
+        end
         vim.keymap.set("n", prefix .. "t", function()
           local current = vim.api.nvim_win_get_cursor(win)[1]
           local anchors = vim.tbl_filter(function(item)
@@ -901,21 +895,45 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
         if #comments == 0 then
           return format.change_to_line_end()
         end
-        threads.pick(comments, function(comment)
+        local function open(comment)
           require("utils.diffview_review").open_review_tui("read_thread", threads.identity(comment))
+        end
+        if #comments == 1 then return open(comments[1]) end
+        threads.pick(comments, open, nil, function()
+          local item = rows[row]
+          if item.line then
+            add_comment(workspace, half, item, item.line)
+          elseif item.kind == "file" then
+            add_comment(workspace, "RIGHT", active_file(workspace, row))
+          end
+        end, function(comment, check)
+          if check then return not format.is_guide_comment(comment) and not format.is_imported_github_comment(comment) end
+          add_comment(workspace, half, { path = comment.file, line = comment.line }, comment.end_line, comment)
         end)
       end, { buffer = buf, desc = "Focus review conversation or change to end of line" })
       vim.keymap.set({ "n", "x" }, "q", function()
         quit(workspace)
       end, { buffer = buf, desc = "Return to native Diffview" })
-      vim.keymap.set({ "n", "x" }, "<leader>gda", function()
+      local function selection()
         local current = vim.api.nvim_win_get_cursor(win)[1]
         local other = vim.fn.mode() == "V" or vim.fn.mode() == "v" or vim.fn.mode() == "\22"
         other = other and vim.fn.line("v") or current
         if vim.fn.mode() ~= "n" then
           vim.cmd.normal({ args = { "\27" }, bang = true })
         end
-        local first, last = math.min(current, other), math.max(current, other)
+        return math.min(current, other), math.max(current, other)
+      end
+      if github_review then
+        vim.keymap.set({ "n", "x" }, "<leader>gds", function()
+          local first, last = selection()
+          local item = rows[first]
+          local anchored = patch.commit.key == "range" and item.hunk and item.hunk == rows[last].hunk and rows[last].line
+          if not anchored then return github_review() end
+          github_review(item, half, rows[last].line)
+        end, { buffer = buf, desc = "GitHub Review & Submit" })
+      end
+      vim.keymap.set({ "n", "x" }, "<leader>gda", function()
+        local first, last = selection()
         local item = rows[first]
         if first == last and item.kind == "file" then
           add_comment(workspace, "RIGHT", active_file(workspace, first))

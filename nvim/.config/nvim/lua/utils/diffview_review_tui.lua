@@ -299,6 +299,13 @@ function M.open(tab, handler, dispose, route, balance)
       resize_dock(server)
       request.op = "snapshot"
     end
+    if request.op == "focus_down" then
+      if vim.api.nvim_get_current_win() ~= server.win then return nil, "Focus the review dock first" end
+      if vim.env.TMUX_PANE and vim.env.TMUX then
+        vim.system({ "tmux", "select-pane", "-D", "-t", vim.env.TMUX_PANE }, { text = true }, function() end)
+      end
+      request.op = "snapshot"
+    end
     if request.op == "focus_left" or request.op == "focus_right" then
       if vim.api.nvim_get_current_win() ~= server.win or vim.api.nvim_get_mode().mode ~= "t" then
         return nil, "Focus the review dock first"
@@ -389,12 +396,11 @@ function M.session(ctx, actions)
     return patch_comments(state), state.read_hunks
   end
 
-  local function note(ws, side, item, last)
+  local function note(ws, side, item, last, original)
     local shared = ws.patch.commit.key == "range"
     local function list(state)
       return shared and state.comments or comments(state)
     end
-    local saved = list(actions.load())
     local target = {
       commit = not shared and ws.patch.commit.id or nil,
       parent = not shared and ws.patch.commit.base or nil,
@@ -404,26 +410,18 @@ function M.session(ctx, actions)
       line = item.line,
       end_line = last,
     }
-    local function matches(comment)
-      return comment.commit == target.commit
-        and comment.parent == target.parent
-        and (not shared or actions.manual(comment))
-        and comment.side == side
-        and comment.file == item.path
-        and (comment.file_level == true) == (target.file_level == true)
-        and comment.line == item.line
-        and (comment.end_line or comment.line) == (last or item.line)
-    end
-    local old = vim.iter(saved):find(matches)
-    actions.edit({ file = item.path }, item.line, last, old and old.body or "", function(body)
+    actions.edit({ file = item.path }, item.line, last, original and original.body or "", function(body)
       body = vim.trim(body)
       if body == "" then
         return
       end
       local state = actions.load()
       local notes = list(state)
-      local existing = vim.iter(notes):find(matches)
-      if existing then
+      if original then
+        local existing = vim.iter(notes):find(function(comment)
+          return threads.identity(comment) == threads.identity(original)
+        end)
+        if not existing then return end
         existing.body = body
       else
         target.local_id = require("utils.diffview_review_agent").new_id("local")
@@ -574,6 +572,12 @@ function M.session(ctx, actions)
       if semantic.catalog then
         local read, total = chunks.read_count(semantic.catalog.hunks, state)
         data.progress = { done = read, total = total, position = hunk_pos }
+        data.lines = { viewed_add = 0, viewed_del = 0, unread_add = 0, unread_del = 0 }
+        for id, lines in pairs(semantic.catalog.changed_lines) do
+          local prefix = state.read_hunks[id] and "viewed_" or "unread_"
+          data.lines[prefix .. "add"] = data.lines[prefix .. "add"] + #lines.RIGHT
+          data.lines[prefix .. "del"] = data.lines[prefix .. "del"] + #lines.LEFT
+        end
       end
       if semantic.plan then
         local done, total = chunks.section_count(semantic.plan, state)
@@ -901,7 +905,7 @@ function M.session(ctx, actions)
     save_range_view()
     local key = section and section.id or "overview"
     local saved = range_views[key]
-    workspace = first.open(ctx.view, workspace, range_patch, row, saved and saved.side, note, load_patch_marks)
+    workspace = first.open(ctx.view, workspace, range_patch, row, saved and saved.side, note, load_patch_marks, actions.github_review)
     workspace.range_section = key
     if saved then
       for side, win in pairs(workspace.wins) do
@@ -1122,6 +1126,15 @@ function M.session(ctx, actions)
       state, guide = actions.load()
       return refresh_marks()
     end
+    if comment and comment.agent_input and request.op == "answer" then
+      vim.schedule(function()
+        local current = threads.find(actions.load(), threads.identity(comment))
+        if current and current.agent_input and current.agent_input.id == comment.agent_input.id then
+          threads.respond(ctx.state_path, current)
+        end
+      end)
+      return data
+    end
     if comment and not comment.commit and request.op == "thread_actions" then
       vim.schedule(function() actions.thread_actions(comment) end)
       return snapshot(state, guide)
@@ -1165,7 +1178,7 @@ function M.session(ctx, actions)
         return nil, "The line is not in the commit patch"
       end
       vim.api.nvim_set_current_tabpage(tab)
-      workspace = first.open(ctx.view, workspace, next_patch, row, target.side, note, load_patch_marks)
+      workspace = first.open(ctx.view, workspace, next_patch, row, target.side, note, load_patch_marks, actions.github_review)
       workspace.review_action = review_action
       if not move_dock(tab, workspace.tab, workspace.wins.LEFT) then first.balance(workspace) end
       patch = next_patch

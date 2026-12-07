@@ -52,6 +52,7 @@ struct Snapshot {
     scope: Option<String>,
     progress: Option<Progress>,
     sections: Option<Progress>,
+    lines: Option<LineProgress>,
     guide_cursor: Option<String>,
     guide_status: Option<String>,
     #[serde(default)]
@@ -77,6 +78,14 @@ struct Progress {
     done: usize,
     total: usize,
     position: Option<usize>,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct LineProgress {
+    viewed_add: usize,
+    viewed_del: usize,
+    unread_add: usize,
+    unread_del: usize,
 }
 
 impl Progress {
@@ -654,7 +663,7 @@ impl App {
         };
         let [header, progress_area, body, footer] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(progress_height),
+            Constraint::Length(progress_height + u16::from(self.snapshot.lines.is_some())),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
@@ -748,6 +757,30 @@ impl App {
         }
         if !progress_spans.is_empty() {
             progress_lines.push(Line::from(progress_spans));
+        }
+        if let Some(lines) = &self.snapshot.lines {
+            let viewed = Style::new().fg(self.color("viewed"));
+            let compact = width < 40;
+            progress_lines.push(Line::from(vec![
+                Span::styled(
+                    format!(
+                        " {} +{} −{}",
+                        if compact { "V" } else { "Viewed" },
+                        lines.viewed_add,
+                        lines.viewed_del
+                    ),
+                    viewed,
+                ),
+                Span::styled(
+                    format!(
+                        " · {} +{} −{}",
+                        if compact { "U" } else { "Unviewed" },
+                        lines.unread_add,
+                        lines.unread_del
+                    ),
+                    muted,
+                ),
+            ]));
         }
         frame.render_widget(
             Paragraph::new(progress_lines).style(base.bg(surface)),
@@ -1061,7 +1094,12 @@ impl App {
 
         let list_key = if self.vertical() { "Ctrl-k" } else { "Ctrl-h" };
         let detail_key = if self.vertical() { "Ctrl-j" } else { "Ctrl-l" };
-        let hints: &[(&str, &str)] = if self.tab == 1 && self.wide && self.draft.is_none() {
+        let hints: &[(&str, &str)] = if thread
+            .is_some_and(|row| row.state.as_deref() == Some("Needs input"))
+            && self.draft.is_none()
+        {
+            &[("a", "Answer Pi"), ("C", "Conversation")]
+        } else if self.tab == 1 && self.wide && self.draft.is_none() {
             if thread.is_some_and(|row| row.replyable) {
                 &[("C", "Threads"), ("r", "Reply"), ("S", "State")]
             } else {
@@ -1121,8 +1159,15 @@ impl App {
             let mut line = vec![Span::raw(left)];
             let rest = after.split('\n').next().unwrap_or("");
             if self.draft_insert {
-                line.push(Span::styled("▏", accent));
-                line.push(Span::raw(rest));
+                if let Some(ch) = next {
+                    line.push(Span::styled(
+                        ch.to_string(),
+                        accent.add_modifier(Modifier::UNDERLINED),
+                    ));
+                    line.push(Span::raw(&rest[ch.len_utf8()..]));
+                } else {
+                    line.push(Span::styled("▏", accent));
+                }
             } else {
                 let cell = next.unwrap_or(' ');
                 line.push(Span::styled(
@@ -1257,6 +1302,13 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         } else {
                             -half
                         });
+                        continue;
+                    }
+                    if app.draft.is_some()
+                        && key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.code == KeyCode::Char('j')
+                    {
+                        app.update(request(&path, "focus_down", None, None));
                         continue;
                     }
                     if let Some((id, body)) = &mut app.draft {
@@ -1419,11 +1471,12 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                 app.update(request(&path, "focus_right", None, None));
                             }
                             KeyCode::Char('l') => app.detail = true,
-                            KeyCode::Char('j') if app.zoomed_thread() => {
-                                app.wide = false;
-                                app.detail = false;
+                            KeyCode::Char('j') if app.vertical() && !app.detail => {
+                                app.detail = true
                             }
-                            KeyCode::Char('j') if app.vertical() => app.detail = true,
+                            KeyCode::Char('j') => {
+                                app.update(request(&path, "focus_down", None, None));
+                            }
                             KeyCode::Char('h') if app.vertical() || !app.detail => {
                                 app.update(request(&path, "focus_left", None, None));
                             }
@@ -1467,10 +1520,21 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         KeyCode::Tab => app.switch((app.tab + 1) % TABS.len()),
                         KeyCode::BackTab => app.switch((app.tab + TABS.len() - 1) % TABS.len()),
                         KeyCode::Char('h') if app.zoomed_thread() => {
+                            app.message_jump = None;
                             app.horizontal = app.horizontal.saturating_sub(8);
                         }
                         KeyCode::Char('l') if app.zoomed_thread() => {
+                            app.message_jump = None;
                             app.horizontal = app.horizontal.saturating_add(8);
+                        }
+                        KeyCode::Char('a')
+                            if app.tab == 1
+                                && app.selected().is_some_and(|row| {
+                                    row.state.as_deref() == Some("Needs input")
+                                }) =>
+                        {
+                            let id = app.selected().map(|row| row.id.as_str());
+                            app.update(request(&path, "answer", id, None));
                         }
                         KeyCode::Left if app.detail => {
                             app.horizontal = app.horizontal.saturating_sub(8);

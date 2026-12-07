@@ -376,7 +376,7 @@ local function assert_native_section(id, text)
   end, 20), "Expected native section " .. id)
   assert_focused_header(api.nvim_get_current_win(), true)
 end
-press("<Tab>")
+assert(result(server, "jump", "file:new.lua"))
 assert_banner("new.lua")
 press("]r")
 assert_native_section("behavior", "return 'two'")
@@ -404,13 +404,13 @@ press("gg]c")
 local first_change = api.nvim_win_get_cursor(0)[1]
 assert(api.nvim_get_current_line():find("+  return 'two'", 1, true))
 assert(result(server, "snapshot").guide_cursor == "overview", "Scrollview keeps Guide on Overview")
-press("]c")
+press("<Tab>")
 assert(api.nvim_get_current_line():find("+  return 'rename'", 1, true))
 assert(vim.w.diffview_review_code_bar.text:find("2/2", 1, true))
 for _, win in ipairs(code_panes()) do
   assert(api.nvim_win_get_cursor(win)[1] == api.nvim_win_get_cursor(0)[1], "hunk jump aligns both panes")
 end
-press("[c")
+press("<S-Tab>")
 assert(api.nvim_win_get_cursor(0)[1] == first_change)
 local tab_enters = 0
 local count_enters = api.nvim_create_autocmd("TabEnter", {
@@ -419,6 +419,9 @@ local count_enters = api.nvim_create_autocmd("TabEnter", {
 press((vim.g.mapleader or "\\") .. "gdv")
 api.nvim_del_autocmd(count_enters)
 assert(tab_enters == 0, "Marking a hunk in Scrollview never switches tabs")
+local line_counts = result(server, "snapshot").lines
+assert(line_counts.viewed_add == 1 and line_counts.viewed_del == 1 and line_counts.unread_add >= 1,
+  "Changed line totals follow the hunk's viewed state")
 local hunk_marks = api.nvim_get_namespaces().DiffviewReviewFirstPassHunks
 for _, win in ipairs(code_panes()) do
   local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), hunk_marks,
@@ -428,10 +431,7 @@ for _, win in ipairs(code_panes()) do
   end), "Scrollview updates the viewed rail on both sides without reopening")
 end
 press((vim.g.mapleader or "\\") .. "gdv")
-press("gg")
-press("<Tab>")
-assert_banner("new.lua")
-press("<S-Tab>")
+assert(result(server, "jump", "file:a.lua"))
 assert_banner("a.lua")
 local namespace = api.nvim_get_namespaces().DiffviewReviewFirstPassSyntax
 local marks = api.nvim_buf_get_extmarks(0, namespace, 0, -1, { details = true })
@@ -674,7 +674,7 @@ assert(snapshot.thread_tree[3].id == file_note.id and snapshot.thread_tree[3].in
 press("C")
 assert(route.mode == "read_thread" and route.id == file_note.id and not route.stay_in_code)
 assert_banner("▰ 1/3  A  │  a.lua")
-press("<Tab>")
+assert(result(tree, "jump", "file:src/shared/d/B.lua"))
 assert_banner("2/3  A  │  B.lua")
 local landing = api.nvim_get_namespaces().DiffviewReviewFileLanding
 vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
@@ -685,9 +685,9 @@ assert(vim.iter(marks):any(function(mark) return mark[4].line_hl_group == "Diffv
 assert(vim.iter(marks):any(function(mark) return vim.trim(mark[4].sign_text or "") == "→" end))
 assert(vim.fn.maparg("K", "n", false, true).buffer ~= 1, "Review does not shadow LSP hover")
 press("<Tab><Tab>")
-assert_banner("▰ 1/3  A  │  a.lua")
+assert(api.nvim_get_current_line():find("return 3", 1, true), "Tab cycles hunks, not file headers")
 press("<S-Tab>")
-assert_banner("3/3  A  │  Z.lua")
+assert(api.nvim_get_current_line():find("return 1", 1, true))
 press("]c]c")
 assert(api.nvim_get_current_line():find("return 2", 1, true), "Hunk cycling wraps to the first file")
 press("]t")
@@ -701,7 +701,7 @@ assert(not preview, "inline comment previews stay disabled")
 assert(result(tree, "jump", file_note.id))
 assert_banner("▰ 1/3  A  │  a.lua")
 press((vim.g.mapleader or "\\") .. "gda")
-assert(vim.api.nvim_get_current_line() == "Inspect this whole file", "The file banner opens the same saved note")
+assert(vim.api.nvim_get_current_line() == "", "The file banner opens a new private note")
 vim.cmd("q!")
 local saved_file_note =
   vim.json.decode(table.concat(vim.fn.readfile(tree_state), "\n")).comments[1]
@@ -752,7 +752,7 @@ api.nvim_set_current_win(native_win)
 api.nvim_win_set_cursor(native_win, { 1, 0 })
 local pick_overlap = false
 vim.ui.select = function(items, opts, done)
-  assert(opts.prompt == "Review threads at cursor" and #items == 2)
+  assert(opts.prompt == "Review threads at cursor" and #items == 3 and items[3].new_comment)
   assert(items[1].local_id == overlap.local_id, "Unread matches come first")
   pick_overlap = true
   done(nil)
@@ -762,12 +762,40 @@ assert(pick_overlap and api.nvim_get_current_win() == native_win, "Cancel keeps 
 assert(result(tree, "continuous"))
 assert(result(tree, "jump", file_note.id))
 vim.ui.select = function(items, opts, done)
-  assert(opts.prompt == "Review threads at cursor" and #items == 2)
+  if opts.prompt == "Review thread" then return done("Open conversation") end
+  assert(opts.prompt == "Review threads at cursor" and #items == 3 and items[3].new_comment)
   assert(items[1].local_id == overlap.local_id, "Cancel did not acknowledge the unread match")
   done(items[2])
 end
 press("C")
 assert(route.id == file_note.id, "Scrollview C can select the Done match")
+vim.ui.select = function(items, opts, done)
+  if opts.prompt == "Review thread" then return done("Edit private note") end
+  done(items[1])
+end
+press("C")
+assert(api.nvim_get_current_line() == "Unread overlap", "Edit targets the chosen note, not the first saved note")
+vim.cmd("q!")
+vim.ui.select = function(items, _, done) done(items[#items]) end
+press("C")
+assert(api.nvim_get_current_line() == "", "New comment opens an empty draft even when notes overlap")
+vim.cmd("q!")
+local blocked = overlap_state.comments[2]
+blocked.agent_status, blocked.agent_request_id = "blocked", "waiting-fixture"
+blocked.agent_input = { method = "select", id = "prompt-1", title = "Which file?", options = { "A.lua", "B.lua" } }
+vim.fn.writefile({ vim.json.encode(overlap_state) }, tree_state)
+local blocked_id = "thread:" .. blocked.local_id
+local blocked_thread = assert(vim.iter(result(tree, "snapshot").threads):find(function(row) return row.id == blocked_id end))
+assert(blocked_thread.state == "Needs input")
+assert(blocked_thread.messages[#blocked_thread.messages].body:find("- B.lua", 1, true))
+vim.ui.select = function(items, opts, done)
+  assert(opts.prompt == "Which file?")
+  done(items[2])
+end
+assert(result(tree, "answer", blocked_id))
+local control_path = vim.fs.dirname(tree_state) .. "/agent-controls/waiting-fixture.json"
+assert(vim.wait(1000, function() return vim.fn.filereadable(control_path) == 1 end))
+assert(vim.json.decode(vim.fn.readfile(control_path)[1]).value == "B.lua")
 vim.ui.select = select
 press("q")
 tree.dispose()

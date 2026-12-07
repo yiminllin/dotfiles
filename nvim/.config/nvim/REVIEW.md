@@ -7,7 +7,7 @@ From the dotfiles root, run `cargo install --locked --path review-tui`. Then run
 `Tab` switches Guide and Threads. Move with `j`/`k`, `gg`/`G`, or `Ctrl-d`/`Ctrl-u`. Press `?` for shortcuts. `Z` toggles full screen. Use `Ctrl-j`/`Ctrl-k` for stacked details/list, or `Ctrl-h`/`Ctrl-l` side by side in full screen. `Ctrl-h` from the wide list or balanced dock returns to code. `z` expands Guide details; use `←`/`→` to pan and `Esc` to return. A blue `◆` marks the focused pane.
 
 - **Guide:** `go` selects Overview; `gs` selects the current section; `=` selects the current hunk. `Space` folds sections and groups. `j`/`k` preview the selected section, hunk, or file in code without leaving Guide. Overview and folder rows do not move the code cursor. `Enter` moves focus into pinned code. In code, only changed lines select a specific hunk. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff. Press `r` to update the guide or `gu` to give Pi feedback.
-- **Threads:** `]t`/`[t` wrap through unread threads without moving the code cursor or marking them read. `j`/`k` browse all threads; `Enter` jumps to code. `Space` marks a thread read. `C` expands the conversation and marks it read; `h`/`l` pan and `Ctrl-j` returns to the list. Red means unread, yellow means queued or replying, and green means read or done. `S` cycles local state.
+- **Threads:** `]t`/`[t` wrap through unread threads without moving the code cursor or marking them read. `j`/`k` browse all threads; `Enter` jumps to code. `Space` marks a thread read. `C` expands the conversation and marks it read; `h`/`l` pan, `C` returns to the list, and `Ctrl-j` focuses the tmux pane below. If Pi needs input, the conversation shows the question and options. Press `a` to answer. Red means unread, yellow means queued or replying, and green means read or done. `S` cycles local state.
 - **Thread actions:** `gm` opens **Review thread**. Edit a private note, answer a waiting Pi prompt, or queue all open unreplied private notes in one Pi session. The menu shows the note count before you start.
 - **Replies:** Press `r` in Threads, with or without zoom. The editor starts in Insert mode. `Enter` adds a line, and `Ctrl-u`/`Ctrl-d` scroll the conversation. In Normal mode, `dd` deletes a line and `dw` deletes a word. `:wq` saves without switching threads; `:q!` discards. New replies scroll into view only if you were at the bottom.
 
@@ -22,11 +22,11 @@ From native Diffview, select Guide Overview and press `Enter` to return to the f
 | `]r` / `[r` | Cycle Overview and in-scope sections; focus Guide | Same | Same |
 | `]c` / `[c` | Move across all hunks in the active section without marking them; regular diff jumps outside section focus | Move across all hunks | Select the hunk in Guide and show its group details |
 | `]t` / `[t` | Next / previous unread comment in the active section | Next / previous comment across the patch | Threads: next / previous unread thread |
-| `Tab` / `Shift-Tab` | Cycle files in the Files panel only | Cycle files | Switch Guide and Threads |
+| `Tab` / `Shift-Tab` | Cycle hunks in code or files in the Files panel | Cycle hunks | Switch Guide and Threads |
 
 The Scrollview file tree opens fully expanded. Folder folds last until you close the review.
 
-Native section focus folds unrelated lines without changing the source buffers. A double rail `║` marks every changed line in a viewed hunk. Unviewed hunks use a single rail `┃`. The current hunk group is amber; all other groups are green. Conversations keep their gutter signs until Done. Done conversations remain available in Threads and through `C`. Section and hunk totals cover the pinned patch regardless of scope. The `|` in each bar shows position, not progress.
+Native section focus folds unrelated lines without changing the source buffers. A double rail `║` marks every changed line in a viewed hunk. Unviewed hunks use a single rail `┃`. The current hunk group is amber; all other groups are green. Conversations keep their gutter signs until Done. Done conversations remain available in Threads and through `C`. Section, hunk, and viewed/unviewed added and removed line totals cover the pinned patch regardless of scope. The `|` in each bar shows position, not progress.
 
 | Key in code | Action |
 | --- | --- |
@@ -36,11 +36,16 @@ Native section focus folds unrelated lines without changing the source buffers. 
 | `<leader>gdv` / `<leader>gdV` | Toggle the current hunk viewed in either view / toggle the whole active section in native Diffview |
 | `<leader>gda` / `<leader>gdA` | Add a private note / ask Pi about a line or range |
 | `<leader>gdr` | Refresh the diff and saved review data without regenerating |
-| `C` | Open the conversation at the cursor. For overlaps, select from an unread-first picker. With no comment, change to end of line. |
+| `<leader>gds` | Open **Review & Submit** for a GitHub PR; use a line or visual range to add an inline draft |
+| `C` | Open the conversation at the cursor. For overlaps, use the unread-first picker to open, edit a private note, or add a new one. With no comment, change to end of line. |
 
 Diffview restores the last code position in each section. Scrollview restores its last patch position when you return. Code-pane `]t`/`[t` leave focus in code.
 
 In the note editor, press `Esc` then `:wq` to save or `:q!` to discard. Use `:DiffviewReviewReanchor` to relocate a stale comment, with a range for a multi-line anchor. `K` remains available for LSP. Use `:DiffviewReviewAllChanges` to leave native section focus. Normal Diffview commands remain available.
+
+## Submit a GitHub review
+
+Open a GitHub PR review, then press `<leader>gds` in code. The menu lists all queued inline drafts and lets you edit the top-level review message. Choose **Preview and submit**, select **Comment**, **Approve**, or **Request changes**, then confirm the exact batch. A failed or stale submission keeps the draft. If GitHub did not confirm submission, check the PR before retrying. Private notes and Pi conversations are never included.
 
 ## Main Pi and guide updates
 
@@ -58,19 +63,20 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
 - Workers use `review_source` for pinned Git source. They can read the current
   worktree and the shared guide under `~/notes/`. Each request includes recent
   replies from its own thread and a summary from the matching guide, when available.
-  Workers use `ask_user_question` to ask for clarification. Ask the main session
-  for edits, commands, or external research.
+  Workers use `ask_user_question` to ask for clarification. If you explicitly ask for a file change, workers can edit tracked files or create a new file in an existing directory of the matching checkout. Creation cannot overwrite a file. Ask the main session for commands or external research.
 - Workers have no tmux panes or Agent Board entries. Only the main review agent
   remains visible on the board.
 - Closing Diffview leaves work running in the main Pi session. Closing or
   reloading that Pi session stops its workers. Reopen review and retry to resume
   a thread. Do not resume the same child manually while it is running.
 - The host owns reply artifacts; Neovim owns comments; only the main agent owns
-  guide updates. GitHub access is read-only. There is no comment-publishing action.
+  guide updates. Only the user-confirmed **Review & Submit** action writes to GitHub.
 
 The service stores requests, replies, controls, and child histories beside
 `guide.json`. This includes inherited main-session context. Treat these files as
 private review data. They persist until you remove the review directory.
+
+Without a guide, Diffview stores live state in Neovim's private state directory. It migrates a readable legacy `diffview-review.json` from the worktree root when no current state file exists.
 
 Diffview automatically saves comments, questions, replies, and source anchors in
 `review-history.json`. Stage it with the guide. The archive does not restore live

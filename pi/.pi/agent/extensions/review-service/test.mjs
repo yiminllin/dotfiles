@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, parse } from "node:path";
-import { ReviewService, atomicJson, checkEditTarget, readJson } from "./service.mjs";
+import { ReviewService, atomicJson, checkEditTarget, createReviewFile, readJson } from "./service.mjs";
 
 const directory = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "review-service-"));
 const children = [];
@@ -20,7 +20,7 @@ const service = new ReviewService({
   spawnWorker: (command, args, options) => {
     assert.equal(command, "pi");
     assert(args.includes("--review-worker"));
-    assert.deepEqual(args[args.indexOf("--tools") + 1].split(","), ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit"]);
+    assert.deepEqual(args[args.indexOf("--tools") + 1].split(","), ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit", "review_create_file"]);
     assert.equal(options.env.TMUX_PANE, undefined);
     assert.equal(options.env.TMUX, undefined);
     assert.equal(options.env.PI_PROGRAM_STATUS, undefined);
@@ -232,7 +232,7 @@ const title = process.title;
 for (const handler of extension.handlers.get("session_start")) await handler({}, { mode: "rpc" });
 assert.equal(process.title, "pi-review-worker", "workers retain a distinct process identity even when Pi replaces argv");
 process.title = title;
-assert.deepEqual(activeTools, ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit"]);
+assert.deepEqual(activeTools, ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit", "review_create_file"]);
 const source = extension.tools.get("review_source").definition;
 const previousHead = process.env.PI_REVIEW_HEAD;
 try {
@@ -271,6 +271,11 @@ try {
   writeFileSync(join(editRoot, "README.md"), "Before\nLocal work\n");
   writeFileSync(join(editRoot, "other.md"), "Untracked\n");
   process.env.PI_REVIEW_HEAD = head;
+  createReviewFile(editRoot, head, "new.md", "New file\n");
+  assert.equal(readFileSync(join(editRoot, "new.md"), "utf8"), "New file\n");
+  assert.throws(() => createReviewFile(editRoot, head, "other.md", "Overwrite"), /EEXIST/);
+  assert.throws(() => createReviewFile(editRoot, head, "README.md", "Overwrite"), /tracked path/);
+  assert.throws(() => createReviewFile(editRoot, head, "../new.md", "Escape"), /repository-relative/);
   for (const handler of extension.handlers.get("tool_call")) {
     const ctx = { cwd: editRoot };
     assert((await handler({ toolName: "edit", input: { path: "other.md" } }, ctx)).block);

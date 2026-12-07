@@ -93,7 +93,8 @@ pub fn shortcuts(guide: bool, vertical: bool, accent: Style, heading: Style) -> 
                 ("dd / dw", "Delete a line or word in reply Normal mode"),
                 ("gm", "Review thread actions"),
                 ("h/l", "Pan a zoomed conversation"),
-                ("Ctrl-j", "Return from an expanded conversation"),
+                ("a", "Answer the waiting Pi question"),
+                ("Ctrl-j", "Focus the tmux pane below the conversation"),
                 ("Ctrl-u/d", "Scroll the conversation"),
             ],
         );
