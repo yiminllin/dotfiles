@@ -15,7 +15,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
             Style::default().add_modifier(Modifier::DIM)
         };
         Span::styled(
-            format!(" {index} {label:<width$} ", width = TAB_WIDTH - 4),
+            format!("f{index} {label:<width$} ", width = TAB_WIDTH - 4),
             style,
         )
     };
@@ -187,8 +187,11 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("p", "Switch project"),
     ("/ / Esc", "Search / Clear applied filter"),
     ("Tab", "Switch between Pending and Done"),
-    ("0–6", "Filter by category (Work and Improve; 0 shows all)"),
-    ("j / k / ↑ / ↓", "Move between tasks"),
+    (
+        "f0–f6",
+        "Filter by category (Work and Improve; f0 shows all)",
+    ),
+    ("j / k / ↑ / ↓", "Move between tasks (e.g. 5j or 5k)"),
     (
         "gg / G / zz",
         "First task / Last task / Center selected task",
@@ -1981,6 +1984,7 @@ mod tests {
         let mut app = App::new(path.clone()).unwrap();
         app.select_project(Some("work"));
         for view in '0'..='5' {
+            handle_key(&mut app, KeyCode::Char('f')).unwrap();
             handle_key(&mut app, KeyCode::Char(view)).unwrap();
             handle_key(&mut app, KeyCode::Char('a')).unwrap();
             assert_eq!(app.form.work.category, WorkCategory::Uncategorized);
@@ -2029,6 +2033,7 @@ mod tests {
         }
         let mut app = App::new(path).unwrap();
         app.select_project(Some("work"));
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('4')).unwrap();
         assert_eq!(app.visible_tasks().len(), 2);
         assert_eq!(app.selected_task().unwrap().task.state, TaskState::None);
@@ -2065,12 +2070,12 @@ mod tests {
             .map(|row| row.iter().map(|cell| cell.symbol()).collect())
             .collect();
         for label in [
-            "0 All",
-            "1 Features",
-            "2 Reviews",
-            "3 Design",
-            "4 Admin",
-            "5 Uncat",
+            "f0 All",
+            "f1 Features",
+            "f2 Reviews",
+            "f3 Design",
+            "f4 Admin",
+            "f5 Uncat",
         ] {
             assert!(
                 tabs.iter().any(|line| line.contains(label)),
@@ -2080,7 +2085,7 @@ mod tests {
         let (y, x) = tabs
             .iter()
             .enumerate()
-            .find_map(|(row, line)| line.find("4 Admin").map(|col| (row + 1, col)))
+            .find_map(|(row, line)| line.find("f4 Admin").map(|col| (row + 1, col)))
             .unwrap();
         assert_eq!(buffer[(x as u16, y as u16)].bg, accent());
         handle_key(&mut app, KeyCode::Char('j')).unwrap();
@@ -2293,12 +2298,15 @@ mod tests {
             assert!(!screen.contains(header));
         }
         for (key, category) in ('1'..='5').zip(WorkCategory::ALL) {
+            handle_key(&mut app, KeyCode::Char('f')).unwrap();
             handle_key(&mut app, KeyCode::Char(key)).unwrap();
             assert_eq!(app.visible_tasks().len(), 1);
             assert_eq!(app.selected_task().unwrap().task.work.category, category);
         }
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('0')).unwrap();
         assert_eq!(app.visible_tasks().len(), 5);
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('2')).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         assert_eq!(

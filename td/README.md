@@ -186,7 +186,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `p` then project initial: switch project view (`i` improve, `w` work, `c` code,
   `n` note, `r` read, `o` opensource, `u` recurring); `-` selects No project, `a` selects All projects
 - In the project picker, use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. `✓` marks the applied project.
-- `j`/`k` or arrows: move
+- `j`/`k` or arrows: move one task. Type a count before `j` or `k` to move more (for example, `5j` or `12k`). Esc cancels a pending count.
 - `gg` / `G`: first / last task in the current view
 - `zz`: center the selected task without changing the selection
 - Ctrl-U / Ctrl-D: move up / down half a page (based on the visible table height)
@@ -291,7 +291,7 @@ new task is visible. Use ordinary `e` afterward to change any other field.
 
 Use `p`, then `i` to open Improve. The tabs filter its categories.
 
-- `0` / `1` / `2` / `3` / `4` / `5` / `6`: All / td / nvim / agents / terminal / system / Uncategorized
+- `f0` / `f1` / `f2` / `f3` / `f4` / `f5` / `f6`: All / td / nvim / agents / terminal / system / Uncategorized
 - Add or edit an Improve task to choose Category with `1`–`6` or arrows.
 - Tab switches Pending / Done within the selected category; `/` filters descriptions.
 
@@ -306,7 +306,7 @@ Old events need no rewrite: category changes append update events.
 
 Use `p`, then `w` to open Work. Other project views keep the original table.
 
-- `0` / `1` / `2` / `3` / `4` / `5`: All / Features / Reviews / Design and learning / Administrative / Uncategorized
+- `f0` / `f1` / `f2` / `f3` / `f4` / `f5`: All / Features / Reviews / Design and learning / Administrative / Uncategorized
 - `a` / `e`: add / edit; ordinary add starts as Uncategorized / No state
 - `A`: quick-add from a template with a preset category
 - `r`: refresh the selected task's PR and document titles in the background

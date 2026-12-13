@@ -101,6 +101,7 @@ struct App {
     row_heights: Vec<usize>,
     half_page: usize,
     list_prefix: Option<char>,
+    move_count: usize,
     note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
@@ -868,6 +869,7 @@ impl App {
             row_heights: Vec::new(),
             half_page: 1,
             list_prefix: None,
+            move_count: 0,
             note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
@@ -1288,6 +1290,7 @@ fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
     {
         // In a tmux popup the application receives the prefix key.
         app.list_prefix = Some(' ');
+        app.move_count = 0;
         return Ok(false);
     }
     if app.list_prefix == Some(' ') && !key.modifiers.is_empty() {
@@ -1295,6 +1298,7 @@ fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
     }
     if control {
         app.list_prefix = None;
+        app.move_count = 0;
         if matches!(app.mode, Mode::Agent) {
             app.agent_form.unlink_pending = false;
             match key.code {
@@ -1317,6 +1321,19 @@ fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
 
 fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
     let list_prefix = app.list_prefix.take();
+    let move_count = std::mem::take(&mut app.move_count);
+    if matches!(app.mode, Mode::Normal | Mode::Merge) && list_prefix != Some('f') {
+        match key {
+            KeyCode::Char(digit @ '0'..='9') => {
+                app.move_count = move_count
+                    .saturating_mul(10)
+                    .saturating_add(digit as usize - '0' as usize);
+                return Ok(false);
+            }
+            KeyCode::Esc if move_count > 0 => return Ok(false),
+            _ => {}
+        }
+    }
     if matches!(app.mode, Mode::Normal) && list_prefix == Some(' ') && key == KeyCode::Char('e') {
         app.note_files = app
             .selected_task()
@@ -1643,7 +1660,12 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         app.selected_line = 0;
     }
     match key {
-        KeyCode::Char(ch @ '0'..='6') if app.project == Some("improve") => {
+        KeyCode::Char('f') if matches!(app.project, Some("work" | "improve")) => {
+            app.list_prefix = Some('f');
+        }
+        KeyCode::Char(ch @ '0'..='6')
+            if list_prefix == Some('f') && app.project == Some("improve") =>
+        {
             app.improve_category = ch
                 .to_digit(10)
                 .and_then(|index| index.checked_sub(1))
@@ -1652,7 +1674,9 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             app.selected_line = 0;
             app.table_state = TableState::default();
         }
-        KeyCode::Char(ch @ '0'..='5') if app.project == Some("work") => {
+        KeyCode::Char(ch @ '0'..='5')
+            if list_prefix == Some('f') && app.project == Some("work") =>
+        {
             app.work_category = (ch as usize - '0' as usize)
                 .checked_sub(1)
                 .map(|index| WorkCategory::ALL[index]);
@@ -1713,11 +1737,24 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             app.focus_dashboard_start();
         }
         KeyCode::Down | KeyCode::Char('j') => {
-            if app.selected + 1 < app.visible_tasks().len() {
-                app.selected += 1;
-            }
+            let step = if key == KeyCode::Down {
+                1
+            } else {
+                move_count.max(1)
+            };
+            app.selected = app
+                .selected
+                .saturating_add(step)
+                .min(app.visible_tasks().len().saturating_sub(1));
         }
-        KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
+        KeyCode::Up | KeyCode::Char('k') => {
+            let step = if key == KeyCode::Up {
+                1
+            } else {
+                move_count.max(1)
+            };
+            app.selected = app.selected.saturating_sub(step);
+        }
         KeyCode::Char('A') => {
             app.template_selected = 0;
             app.mode = Mode::Templates;
@@ -2942,6 +2979,7 @@ mod tests {
             handle_key(&mut app, KeyCode::Char((b'1' + index as u8) as char)).unwrap();
             assert!(app.form.has_changes(&app.initial_form));
             write_and_quit(&mut app);
+            handle_key(&mut app, KeyCode::Char('f')).unwrap();
             handle_key(&mut app, KeyCode::Char((b'1' + index as u8) as char)).unwrap();
             assert_eq!(app.visible_tasks().len(), 1);
             assert_eq!(app.selected_task().unwrap().task.improve_category, category);
@@ -2950,6 +2988,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('e')).unwrap();
         app.form.improve_category = ImproveCategory::Td;
         write_and_quit(&mut app);
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('1')).unwrap();
         assert_eq!(app.visible_tasks().len(), 2);
         app.selected = app
@@ -2977,9 +3016,9 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("1 td"));
-        assert!(terminal.backend().buffer().content.windows(4).any(|cells| {
-            cells.iter().map(|cell| cell.symbol()).collect::<String>() == "1 td"
+        assert!(screen.contains("f1 td"));
+        assert!(terminal.backend().buffer().content.windows(5).any(|cells| {
+            cells.iter().map(|cell| cell.symbol()).collect::<String>() == "f1 td"
                 && cells.iter().all(|cell| cell.bg == accent())
         }));
         assert!(!screen.contains("Proj"));
@@ -3031,12 +3070,14 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         let mut app = App::new(path.clone()).unwrap();
         app.select_project(Some("improve"));
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('6')).unwrap();
         assert_eq!(
             app.selected_task().unwrap().task.improve_category,
             ImproveCategory::Uncategorized
         );
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('1')).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
         app.form.values[0] = "New uncategorized task".into();
@@ -3062,6 +3103,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::ConfirmDiscard(_)));
         handle_key(&mut app, KeyCode::Char('y')).unwrap();
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('0')).unwrap();
         assert_eq!(app.improve_category, None);
     }
@@ -3337,6 +3379,32 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('m')).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(std::fs::read(&app.path).unwrap(), before);
+    }
+
+    #[test]
+    fn dashboard_jk_counts_move_by_tasks_and_stop_at_the_ends() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.select_project(Some("work"));
+        for index in 0..15 {
+            app.form.values = [format!("Task {index}"), "work".into()];
+            save_form(&mut app, None).unwrap();
+        }
+        app.selected = 0;
+        let press = |app: &mut App, keys: &str| {
+            for key in keys.chars() {
+                assert!(!handle_key(app, KeyCode::Char(key)).unwrap());
+            }
+        };
+        for (keys, expected) in [("12j", 12), ("5k", 7), ("99j", 14), ("99k", 0), ("j", 1)] {
+            press(&mut app, keys);
+            assert_eq!(app.selected, expected);
+        }
+        press(&mut app, "5");
+        assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
+        press(&mut app, "mj2j");
+        assert!(matches!(app.mode, Mode::Merge));
+        assert_eq!(app.selected, 4);
     }
 
     #[test]
@@ -3917,6 +3985,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.select_project(Some("work"));
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('2')).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
         handle_key(&mut app, KeyCode::BackTab).unwrap();
