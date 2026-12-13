@@ -183,7 +183,7 @@ readable.
 
 Press `?` on the dashboard, in Agent settings, or in a task form or Useful links list to see shortcuts. While typing in a text field, press `F1` so `?` stays available as text. Press Esc to return to your draft.
 
-- Tab / Shift-Tab: toggle between Pending and Done within the current project view
+- Tab cycles Pending → No state → Next → In progress → Waiting → Done. Shift-Tab cycles backward. Both wrap around.
 - `p` then project initial: switch project view (`i` improve, `w` work, `c` code,
   `n` note, `r` read, `o` opensource, `u` recurring); `-` selects No project, `a` selects All projects
 - In the project picker, use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. `✓` marks the applied project.
@@ -219,9 +219,9 @@ cannot be marked. Selection and preview do not write changes.
 Compact rows show a bold title and up to one description preview line. If a task has no title, its first non-empty description line is the headline. `…` marks hidden text.
 
 The dashboard header shows the current project view. Each project view matches the
-project field exactly, not words in the description. Pending/Done and `/` text
-filtering work within that view. Switching projects keeps the status and text
-filter. New tasks default to the current project; you can change it in the form.
+project field exactly, not words in the description. Task views and `/` text
+filtering work within that project. Switching projects keeps the task view and
+text filter. Each workflow view shows only pending tasks in that state. New tasks default to the current project; you can change it in the form.
 Project views are session-only; starting `td` opens All projects. In Pending,
 opening a dashboard selects and centers the first pending task in the current sort order.
 
@@ -294,7 +294,7 @@ Use `p`, then `i` to open Improve. The tabs filter its categories.
 
 - `f0` / `f1` / `f2` / `f3` / `f4` / `f5` / `f6`: All / td / nvim / agents / terminal / system / Uncategorized
 - Add or edit an Improve task to choose Category with `1`–`6` or arrows.
-- Tab switches Pending / Done within the selected category; `/` filters descriptions.
+- Tab / Shift-Tab cycle task views within the selected category; `/` filters descriptions.
 
 New and existing tasks default to Uncategorized. Adding from a focused category
 still starts Uncategorized; saving switches the filter to the new task's category.
@@ -311,7 +311,7 @@ Use `p`, then `w` to open Work. Other project views keep the original table.
 - `a` / `e`: add / edit; ordinary add starts as Uncategorized / No state
 - `A`: quick-add from a template with a preset category
 - `r`: refresh the selected task's PR and document titles in the background
-- Tab: Pending / Done within the selected category
+- Tab / Shift-Tab: cycle task views within the selected category
 - `/`: search descriptions and link references
 - Esc from the dashboard: All projects; `q`: quit
 

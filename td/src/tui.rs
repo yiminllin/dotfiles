@@ -92,6 +92,37 @@ impl Drop for TerminalCleanup {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DashboardView {
+    Pending,
+    State(TaskState),
+    Done,
+}
+
+impl DashboardView {
+    fn from_status(status: TaskStatus) -> Self {
+        if status == TaskStatus::Completed {
+            Self::Done
+        } else {
+            Self::Pending
+        }
+    }
+
+    fn cycle(self, backwards: bool) -> Self {
+        let views = [
+            Self::Pending,
+            Self::State(TaskState::None),
+            Self::State(TaskState::Next),
+            Self::State(TaskState::InProgress),
+            Self::State(TaskState::Waiting),
+            Self::Done,
+        ];
+        let index = views.iter().position(|&view| view == self).unwrap();
+        let step = if backwards { views.len() - 1 } else { 1 };
+        views[(index + step) % views.len()]
+    }
+}
+
 struct App {
     path: PathBuf,
     tasks: Vec<TaskView>,
@@ -106,7 +137,7 @@ struct App {
     table_state: TableState,
     center_selected_task: bool,
     expanded_details: Option<Uuid>,
-    status: TaskStatus,
+    view: DashboardView,
     filter: String,
     project: Option<&'static str>,
     work_category: Option<WorkCategory>,
@@ -874,7 +905,7 @@ impl App {
             table_state: TableState::default(),
             center_selected_task: false,
             expanded_details: None,
-            status: TaskStatus::Pending,
+            view: DashboardView::Pending,
             filter: String::new(),
             project: None,
             work_category: None,
@@ -911,7 +942,7 @@ impl App {
         let status = task.status;
         let is_work = task.project.as_deref() == Some("work");
         self.select_project(is_work.then_some("work"));
-        self.status = status;
+        self.view = DashboardView::from_status(status);
         self.selected = self
             .visible_tasks()
             .iter()
@@ -963,13 +994,21 @@ impl App {
             self.tasks
                 .iter()
                 .filter(|view| {
-                    (view.task.status == self.status
-                        || (self.status == TaskStatus::Pending
-                            && view.task.status == TaskStatus::Completed
-                            && view.task.completed_at.as_deref().is_some_and(|at| {
-                                OffsetDateTime::parse(at, &Rfc3339)
-                                    .is_ok_and(|at| at > cutoff && at <= now)
-                            })))
+                    let matches_view = match self.view {
+                        DashboardView::Pending => {
+                            view.task.status == TaskStatus::Pending
+                                || (view.task.status == TaskStatus::Completed
+                                    && view.task.completed_at.as_deref().is_some_and(|at| {
+                                        OffsetDateTime::parse(at, &Rfc3339)
+                                            .is_ok_and(|at| at > cutoff && at <= now)
+                                    }))
+                        }
+                        DashboardView::State(state) => {
+                            view.task.status == TaskStatus::Pending && view.task.state == state
+                        }
+                        DashboardView::Done => view.task.status == TaskStatus::Completed,
+                    };
+                    matches_view
                         && self.project.is_none_or(|project| {
                             view.task.project.as_deref().unwrap_or_default() == project
                         })
@@ -1004,7 +1043,7 @@ impl App {
                             }))
                 })
                 .collect();
-        if self.status == TaskStatus::Completed {
+        if self.view == DashboardView::Done {
             tasks.sort_by_cached_key(|view| {
                 let completed = view
                     .task
@@ -1046,7 +1085,7 @@ impl App {
     fn focus_dashboard_start(&mut self) {
         self.reset_selection();
         self.center_selected_task = false;
-        if self.status == TaskStatus::Pending {
+        if self.view == DashboardView::Pending {
             let first_pending = self
                 .visible_tasks()
                 .iter()
@@ -1067,32 +1106,25 @@ impl App {
         self.row_heights.clear();
     }
 
-    fn status_name(&self) -> &str {
-        if self.status == TaskStatus::Completed {
-            "Done"
-        } else {
-            "Pending"
+    fn status_name(&self) -> &'static str {
+        match self.view {
+            DashboardView::Pending => "Pending",
+            DashboardView::State(state) => state.label(),
+            DashboardView::Done => "Done",
         }
     }
 
     fn status_label(&self) -> Span<'static> {
-        let (foreground, background) = if self.status == TaskStatus::Completed {
-            (
-                paper_color("green", Color::Rgb(38, 88, 53)),
-                paper_color("green_wash", Color::Rgb(195, 222, 203)),
-            )
-        } else {
-            (
-                paper_color("amber", Color::Rgb(111, 74, 21)),
-                paper_color("amber_wash", Color::Rgb(239, 216, 164)),
-            )
+        let style = match self.view {
+            DashboardView::Pending => Style::default()
+                .fg(paper_color("amber", Color::Rgb(111, 74, 21)))
+                .bg(paper_color("amber_wash", Color::Rgb(239, 216, 164))),
+            DashboardView::State(state) => work_view::state_style(state),
+            DashboardView::Done => work_view::task_done_style(),
         };
         Span::styled(
             format!(" {} ", self.status_name()),
-            Style::default()
-                .fg(foreground)
-                .bg(background)
-                .add_modifier(Modifier::BOLD),
+            style.add_modifier(Modifier::BOLD),
         )
     }
 
@@ -1729,12 +1761,9 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Esc if app.project.is_some() => app.select_project(None),
         KeyCode::Char('q') | KeyCode::Esc => return Ok(true),
         KeyCode::Tab | KeyCode::BackTab => {
-            app.status = if app.status == TaskStatus::Pending {
-                TaskStatus::Completed
-            } else {
-                TaskStatus::Pending
-            };
+            app.view = app.view.cycle(key == KeyCode::BackTab);
             app.focus_dashboard_start();
+            app.row_heights.clear();
         }
         KeyCode::Down | KeyCode::Char('j') => {
             let step = if key == KeyCode::Down {
@@ -1769,7 +1798,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             app.initial_form = app.form.clone();
             app.mode = Mode::Form(None);
         }
-        KeyCode::Char('m') if app.status == TaskStatus::Pending => {
+        KeyCode::Char('m') if app.view != DashboardView::Done => {
             app.merge_ids.clear();
             toggle_merge_task(app);
             app.mode = Mode::Merge;
@@ -1964,7 +1993,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     let reveal_new_category = reveal_improve_category
         || (id.is_none() && is_work && app.project == Some("work") && app.work_category.is_some());
     if id.is_none() {
-        app.status = TaskStatus::Pending;
+        app.view = DashboardView::Pending;
     }
     if reveal_new_category && is_work {
         app.work_category = Some(app.form.work.category);
@@ -3002,7 +3031,7 @@ mod tests {
             ImproveCategory::Td
         );
         pick_task_state(&mut app, 'd');
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         assert_eq!(app.selected_task().unwrap().task.id, id);
         pick_task_state(&mut app, 's');
@@ -3375,7 +3404,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('m')).unwrap();
         assert!(app.merge_ids.is_empty());
         handle_key(&mut app, KeyCode::Esc).unwrap();
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         handle_key(&mut app, KeyCode::Char('m')).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(std::fs::read(&app.path).unwrap(), before);
@@ -3436,13 +3465,13 @@ mod tests {
             assert_eq!(app.visible_tasks()[0].task.status, TaskStatus::Completed);
             assert_eq!(app.selected_task().unwrap().task.description, expected);
             assert!(std::mem::take(&mut app.center_selected_task));
-            handle_key(&mut app, KeyCode::Tab).unwrap();
+            handle_key(&mut app, KeyCode::BackTab).unwrap();
             assert_eq!(
                 app.selected_task().unwrap().task.status,
                 TaskStatus::Completed
             );
             assert!(!app.center_selected_task);
-            handle_key(&mut app, KeyCode::BackTab).unwrap();
+            handle_key(&mut app, KeyCode::Tab).unwrap();
             assert_eq!(app.selected_task().unwrap().task.description, expected);
             assert!(std::mem::take(&mut app.center_selected_task));
         }
@@ -3612,19 +3641,19 @@ mod tests {
         app.filter = "missing".into();
         assert!(app.visible_tasks().is_empty());
         app.filter.clear();
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.project, Some("work"));
         assert!(app.visible_tasks().is_empty());
-        handle_key(&mut app, KeyCode::BackTab).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         pick_task_state(&mut app, 'd');
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         assert_eq!(
             app.selected_task().unwrap().task.project.as_deref(),
             Some("work")
         );
-        handle_key(&mut app, KeyCode::BackTab).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
         let after_completion = std::fs::read_to_string(&app.path).unwrap();
         assert_ne!(before, after_completion);
         assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
@@ -4222,7 +4251,7 @@ mod tests {
     }
 
     #[test]
-    fn task_views_switch_only_pending_done_without_recompleting_tasks() {
+    fn viewing_done_does_not_recomplete_tasks() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.form.values[0] = "done task".to_string();
@@ -4232,7 +4261,7 @@ mod tests {
         let before = std::fs::read_to_string(&app.path).unwrap();
         pick_task_state(&mut app, 'd');
         assert!(matches!(app.mode, Mode::Normal));
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.status_name(), "Done");
         assert_eq!(app.visible_tasks()[0].task.status, TaskStatus::Completed);
         handle_key(&mut app, KeyCode::Char('s')).unwrap();
@@ -4251,6 +4280,53 @@ mod tests {
             handle_key(&mut app, key).unwrap();
             assert!(app.visible_tasks().is_empty());
         }
+    }
+
+    #[test]
+    fn tab_cycles_workflow_views_without_changing_tasks_or_filters() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for (description, project, state) in [
+            ("match no state", "work", TaskState::None),
+            ("match next", "work", TaskState::Next),
+            ("match in progress", "work", TaskState::InProgress),
+            ("match waiting", "work", TaskState::Waiting),
+            ("excluded by search", "work", TaskState::None),
+            ("match other project", "note", TaskState::None),
+            ("match done", "work", TaskState::Waiting),
+        ] {
+            app.form.values = [description.into(), project.into()];
+            app.form.state = state;
+            save_form(&mut app, None).unwrap();
+        }
+        app.select_project(Some("work"));
+        app.filter = "match done".into();
+        pick_task_state(&mut app, 'd');
+        app.filter = "match".into();
+        let before = std::fs::read(&app.path).unwrap();
+        let check_view = |app: &App, name: &str| {
+            assert_eq!(app.status_name(), name);
+            let tasks = app.visible_tasks();
+            assert_eq!(tasks.len(), 1);
+            assert_eq!(
+                tasks[0].task.description,
+                format!("match {}", name.to_lowercase())
+            );
+        };
+        for state in TaskState::ALL {
+            handle_key(&mut app, KeyCode::Tab).unwrap();
+            check_view(&app, state.label());
+        }
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        check_view(&app, "Done");
+        for state in TaskState::ALL.into_iter().rev() {
+            handle_key(&mut app, KeyCode::BackTab).unwrap();
+            check_view(&app, state.label());
+        }
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
+        assert_eq!(app.status_name(), "Pending");
+        assert_eq!(app.visible_tasks().len(), 5);
+        assert_eq!(std::fs::read(&app.path).unwrap(), before);
     }
 
     #[test]
@@ -4388,14 +4464,14 @@ mod tests {
                 .count(),
             1
         );
-        for view in [TaskStatus::Pending, TaskStatus::Completed] {
-            app.status = view;
+        for view in [DashboardView::Pending, DashboardView::Done] {
+            app.view = view;
             pick_task_state(&mut app, 's');
             let task = &app.tasks[0].task;
             assert_eq!(task.id, id);
             assert_eq!(task.status, TaskStatus::Pending);
             assert!(task.completed_at.is_none());
-            app.status = TaskStatus::Pending;
+            app.view = DashboardView::Pending;
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
             assert!(terminal
                 .backend()
@@ -4416,7 +4492,14 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         let pending = app.status_label().style;
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
-        for name in ["Pending", "Done"] {
+        for name in [
+            "Pending",
+            "Done",
+            "Waiting",
+            "In progress",
+            "Next",
+            "No state",
+        ] {
             let style = app.status_label().style;
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
             let title = &terminal.backend().buffer().content[..80];
@@ -4424,11 +4507,12 @@ mod tests {
                 && Some(cell.fg) == style.fg
                 && Some(cell.bg) == style.bg
                 && cell.modifier.contains(Modifier::BOLD)));
-            handle_key(&mut app, KeyCode::Tab).unwrap();
+            if name == "Done" {
+                assert_ne!(pending.bg, style.bg);
+                assert_ne!(pending.fg, style.fg);
+            }
+            handle_key(&mut app, KeyCode::BackTab).unwrap();
         }
-        handle_key(&mut app, KeyCode::Tab).unwrap();
-        assert_ne!(pending.bg, app.status_label().style.bg);
-        assert_ne!(pending.fg, app.status_label().style.fg);
     }
 
     #[test]
@@ -4459,7 +4543,7 @@ mod tests {
         }
         app.reload().unwrap();
         assert_eq!(app.visible_tasks()[0].task.description, "pending");
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(
             app.visible_tasks()
                 .iter()

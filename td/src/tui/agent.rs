@@ -573,7 +573,7 @@ mod tests {
         ] {
             app.project = project;
             for status in [TaskStatus::Pending, TaskStatus::Completed] {
-                app.status = status;
+                app.view = DashboardView::from_status(status);
                 for view in &mut app.tasks {
                     view.task.project =
                         project.filter(|value| !value.is_empty()).map(str::to_owned);

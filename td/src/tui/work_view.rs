@@ -121,24 +121,30 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     let status_gap = " ".repeat(11usize.saturating_sub(status.width()));
     let mut heading = vec![project, Span::raw(" "), status, Span::raw(status_gap)];
     let status_end: usize = heading.iter().map(Span::width).sum();
-    if app.status == TaskStatus::Pending {
-        for state in [TaskState::InProgress, TaskState::Next, TaskState::Waiting] {
-            let total = visible
-                .iter()
-                .filter(|view| view.task.status == TaskStatus::Pending && view.task.state == state)
-                .count();
-            heading.extend([
-                count(state_icon(state), total, state_style(state)),
-                Span::raw(" "),
-            ]);
+    match app.view {
+        DashboardView::Pending => {
+            for state in [TaskState::InProgress, TaskState::Next, TaskState::Waiting] {
+                let total = visible
+                    .iter()
+                    .filter(|view| {
+                        view.task.status == TaskStatus::Pending && view.task.state == state
+                    })
+                    .count();
+                heading.extend([
+                    count(state_icon(state), total, state_style(state)),
+                    Span::raw(" "),
+                ]);
+            }
+            heading.push(count("✓", done, task_done_style()));
+            heading.push(Span::styled(
+                " (24h)",
+                Style::default().add_modifier(Modifier::DIM),
+            ));
         }
-    }
-    heading.push(count("✓", done, task_done_style()));
-    if app.status == TaskStatus::Pending {
-        heading.push(Span::styled(
-            " (24h)",
-            Style::default().add_modifier(Modifier::DIM),
-        ));
+        DashboardView::State(state) => {
+            heading.push(count(state_icon(state), visible.len(), state_style(state)));
+        }
+        DashboardView::Done => heading.push(count("✓", done, task_done_style())),
     }
     if searching || !app.filter.is_empty() {
         heading.push(Span::raw("  "));
@@ -186,7 +192,7 @@ fn keycap(key: &str) -> Span<'static> {
 pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("p", "Switch project"),
     ("/ / Esc", "Search / Clear applied filter"),
-    ("Tab", "Switch between Pending and Done"),
+    ("Tab / S-Tab", "Cycle task views forward / backward"),
     (
         "f0–f6",
         "Filter by category (Work and Improve; f0 shows all)",
@@ -899,14 +905,14 @@ pub(super) fn task_state_style(task: &crate::data::Task) -> Style {
     }
 }
 
-fn task_done_style() -> Style {
+pub(super) fn task_done_style() -> Style {
     Style::default()
         .fg(paper_color("green", Color::Rgb(75, 105, 77)))
         .bg(paper_color("green_wash", Color::Rgb(232, 240, 228)))
         .remove_modifier(Modifier::DIM)
 }
 
-fn state_style(state: TaskState) -> Style {
+pub(super) fn state_style(state: TaskState) -> Style {
     let (foreground, background) = match state {
         TaskState::None => (
             paper_color("muted", Color::Rgb(100, 100, 96)),
@@ -1361,8 +1367,8 @@ mod tests {
         app.select_project(Some("work"));
         let work = app.selected_task().unwrap().task.work.clone();
         pick_task_state(&mut app, 'd');
-        handle_key(&mut app, KeyCode::Tab).unwrap();
-        assert_eq!(app.status, TaskStatus::Completed);
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
+        assert_eq!(app.view, DashboardView::Done);
         assert_eq!(app.selected_task().unwrap().task.work, work);
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -1408,7 +1414,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Up).unwrap();
         handle_key(&mut app, KeyCode::Enter).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
-        assert_eq!(app.status, TaskStatus::Pending);
+        assert_eq!(app.view, DashboardView::Pending);
         assert_eq!(app.selected_task().unwrap().task.work, work);
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert!(terminal.backend().buffer().content.iter().any(
