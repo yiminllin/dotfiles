@@ -321,7 +321,7 @@ function M.open(tab, handler, dispose, route, balance)
       request.op = "snapshot"
     end
     local data, reason = handler(request)
-    if data and server.wide and (request.op == "jump" or request.op == "continuous" or request.op == "thread_actions" or request.op == "step_section") then
+    if data and server.wide and (request.op == "jump" or request.op == "continuous" or request.op == "thread_actions") then
       server.wide = false
       resize_dock(server)
     end
