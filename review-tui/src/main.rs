@@ -60,6 +60,8 @@ struct Snapshot {
     #[serde(default)]
     dock_focused: bool,
     #[serde(default)]
+    dock_resize_generation: u64,
+    #[serde(default)]
     scrollview: bool,
     section_cursor: Option<String>,
     thread_cursor: Option<String>,
@@ -1218,10 +1220,17 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
     };
     app.update(Ok(request(&path, "snapshot", None, None)?));
     let mut refreshed = Instant::now();
+    let mut drawn_resize_generation = app.snapshot.dock_resize_generation;
     let mut redraw = true;
     loop {
         if redraw {
+            let resize_generation = app.snapshot.dock_resize_generation;
+            // A resize and its reversal can change the screen without changing its final size.
+            if resize_generation != drawn_resize_generation {
+                terminal.clear()?;
+            }
             terminal.draw(|frame| app.draw(frame))?;
+            drawn_resize_generation = resize_generation;
             redraw = false;
         }
         if event::poll(Duration::from_millis(100))? {

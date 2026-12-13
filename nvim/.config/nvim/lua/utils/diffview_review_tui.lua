@@ -328,6 +328,7 @@ function M.open(tab, handler, dispose, route, balance)
     if type(data) == "table" then
       data.dock_wide, data.dock_route = server.wide == true, server.route
       data.dock_focused = vim.api.nvim_get_current_win() == server.win
+      data.dock_resize_generation = server.resize_generation
     end
     return data, reason
   end)
@@ -336,6 +337,7 @@ function M.open(tab, handler, dispose, route, balance)
   end
   server.exe, server.balance, server.owner = exe, balance, tab
   server.handle = handler
+  server.resize_generation = 0
   running[tab] = server
   local group = vim.api.nvim_create_augroup("DiffviewReviewTui" .. tab, { clear = true })
   local function stop()
@@ -360,6 +362,7 @@ function M.open(tab, handler, dispose, route, balance)
     callback = function()
       local current = vim.api.nvim_get_current_tabpage()
       if server.win and vim.api.nvim_win_is_valid(server.win) and vim.api.nvim_win_get_tabpage(server.win) == current then
+        server.resize_generation = server.resize_generation + 1
         resize_dock(server)
       end
     end,
