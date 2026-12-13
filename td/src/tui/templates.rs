@@ -62,7 +62,7 @@ impl Template {
         match self {
             Self::PrReview => "PR link",
             Self::Improvement | Self::CodeIdea => "Description",
-            Self::Reading => "Web link",
+            Self::Reading => "Web link | optional tag",
             Self::Recurring => "Description + cadence",
             Self::Feature => "Jira key",
             Self::DocumentReview => "Description + doc link",
@@ -93,10 +93,7 @@ impl Template {
         match self {
             Self::PrReview => "PR",
             Self::Feature => "Jira",
-            Self::Reading => "Link",
-            Self::Improvement | Self::DocumentReview | Self::CodeIdea | Self::Recurring => {
-                UiField::Description.label()
-            }
+            _ => UiField::Description.label(),
         }
     }
 
@@ -139,7 +136,7 @@ impl QuickAdd {
             form.cadence = Some(Cadence::Daily);
         }
         form.insert = true;
-        Self {
+        let mut quick = Self {
             template,
             initial_form: form.clone(),
             form,
@@ -148,6 +145,22 @@ impl QuickAdd {
             error: String::new(),
             confirm_discard: false,
             pending_save: None,
+        };
+        if template == Template::Reading {
+            quick.focus(0);
+            quick.open_links();
+            handle_reference_key(&mut quick.form, KeyCode::Enter);
+        }
+        quick
+    }
+
+    fn open_links(&mut self) {
+        if self.template == Template::Reading {
+            self.form
+                .references
+                .get_or_insert_with(|| references::ReferenceEditor::for_reading(&self.form.work));
+        } else {
+            open_reference_editor(&mut self.form);
         }
     }
 
@@ -162,7 +175,8 @@ impl QuickAdd {
     fn fields(&self) -> &[usize] {
         match self.template {
             Template::DocumentReview => &[0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD],
-            Template::CodeIdea | Template::Reading => &[0, STATE_FIELD],
+            Template::CodeIdea => &[0, STATE_FIELD],
+            Template::Reading => &[LINKS_FIELD, STATE_FIELD],
             Template::Recurring => &[0, CADENCE_FIELD],
             _ => &[0, STATE_FIELD, CATEGORY_FIELD],
         }
@@ -196,6 +210,13 @@ impl QuickAdd {
 
     fn prepare(&self) -> std::result::Result<(Form, String), &'static str> {
         let mut form = self.form.clone();
+        if self.template == Template::Reading {
+            if !references::web_url(&form.work.design_docs) {
+                return Err("Enter one HTTP or HTTPS link in Useful links.");
+            }
+            form.values[0] = form.work.design_docs.clone();
+            return Ok((form, String::new()));
+        }
         let input = form.values[0].trim().to_string();
         if input.is_empty() {
             return Err("Enter the required text or reference.");
@@ -221,12 +242,6 @@ impl QuickAdd {
                 {
                     return Err("Add at least one design document link.");
                 }
-                if template == Template::Reading {
-                    if !web_url(&input) {
-                        return Err("Enter one HTTP or HTTPS link.");
-                    }
-                    form.work.design_docs = input.clone();
-                }
                 form.values[0] = input;
                 String::new()
             }
@@ -235,20 +250,11 @@ impl QuickAdd {
     }
 }
 
-fn web_url(value: &str) -> bool {
-    value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .is_some_and(|rest| {
-            !rest.is_empty() && !rest.starts_with('/') && !rest.chars().any(char::is_whitespace)
-        })
-}
-
 fn single_reference(input: &str, pr: bool) -> Option<Reference> {
     if input.chars().any(char::is_whitespace) || input.contains([';', '>', ',']) {
         return None;
     }
-    if input.contains("://") && !web_url(input) {
+    if input.contains("://") && !references::web_url(input) {
         return None;
     }
     let normalized = if pr {
@@ -270,7 +276,7 @@ pub(super) fn paste(app: &mut App, value: &str) {
             if let Some(command) = quick.command.as_mut() {
                 command.push_str(value);
             } else if quick.form.active == LINKS_FIELD {
-                open_reference_editor(&mut quick.form);
+                quick.open_links();
                 quick.form.references.as_mut().unwrap().paste(value);
                 quick.error.clear();
             } else if quick.form.is_text() {
@@ -371,7 +377,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
     if quick.form.active == LINKS_FIELD
         && (key == KeyCode::Enter || matches!(key, KeyCode::Char(ch) if ch != ':'))
     {
-        open_reference_editor(&mut quick.form);
+        quick.open_links();
+        quick.error.clear();
         if key != KeyCode::Enter {
             handle_reference_key(&mut quick.form, key);
         }
@@ -583,16 +590,22 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     }
     let inner = popup_panel(frame, &title);
     let width = inner.width as usize;
-    let (mut lines, cursor) = form_text_lines(
-        &quick.form,
-        width,
-        quick.template.input_label(),
-        FORM_TEXT_ROWS,
-    );
+    let has_text = quick.fields()[0] == 0;
+    let (mut lines, cursor) = if has_text {
+        let (mut lines, cursor) = form_text_lines(
+            &quick.form,
+            width,
+            quick.template.input_label(),
+            FORM_TEXT_ROWS,
+        );
+        lines.push(form_divider(width));
+        (lines, cursor)
+    } else {
+        (Vec::new(), (0, 0))
+    };
     let field_start = lines.len();
-    lines.push(form_divider(width));
     let state = quick.form.state;
-    for &field in &quick.fields()[1..] {
+    for &field in &quick.fields()[usize::from(has_text)..] {
         let (label, value) = match field {
             LINKS_FIELD => (UiField::Links, "Enter to manage"),
             STATE_FIELD => (UiField::State, state.label()),
@@ -649,7 +662,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(footer_height.min(inner.height.saturating_sub(1))),
     ])
     .areas(inner);
-    let focus = if quick.active == 0 {
+    let focus = if has_text && quick.active == 0 {
         cursor.1
     } else if let Some(choice) = selected {
         if lines.len() <= body.height as usize {
@@ -658,11 +671,12 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             options_start + choice
         }
     } else {
-        field_start + quick.active
+        field_start + quick.active - usize::from(has_text)
     };
     let scroll = focus.saturating_sub(body.height.saturating_sub(1) as usize);
     frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
-    if quick.active == 0
+    if has_text
+        && quick.active == 0
         && !quick.confirm_discard
         && !quick.is_saving()
         && body.width > 0
@@ -802,6 +816,9 @@ mod tests {
             super::super::handle_key(&mut app, KeyCode::Char(template.shortcut())).unwrap();
             assert_eq!(app.quick_add.as_ref().unwrap().template, template);
             assert!(matches!(app.mode, Mode::QuickAdd));
+            if template == Template::Reading {
+                handle_key(&mut app, KeyCode::Tab).unwrap();
+            }
             super::super::handle_key(&mut app, KeyCode::Esc).unwrap();
             super::super::handle_key(&mut app, KeyCode::Esc).unwrap();
         }
@@ -842,12 +859,6 @@ mod tests {
             (Template::Feature, "not-a-ticket"),
             (Template::DocumentReview, "file:///etc/passwd"),
             (Template::DocumentReview, "https://"),
-            (Template::Reading, "example.com"),
-            (Template::Reading, "file:///tmp/article"),
-            (
-                Template::Reading,
-                "https://example.com/a https://example.com/b",
-            ),
         ] {
             let mut quick = QuickAdd::new(template);
             quick.form.values[0] = input.into();
@@ -912,7 +923,16 @@ mod tests {
             ),
             ('r', "read", url, url),
         ] {
-            enter(&mut app, shortcut, input);
+            if shortcut == 'r' {
+                enter(&mut app, shortcut, "file:///tmp/article");
+                handle_key(&mut app, KeyCode::Tab).unwrap();
+                assert!(app.quick_add.as_ref().unwrap().form.references.is_some());
+                handle_key(&mut app, KeyCode::Esc).unwrap();
+                handle_key(&mut app, KeyCode::Esc).unwrap();
+                paste(&mut app, &format!("{url} | Research"));
+            } else {
+                enter(&mut app, shortcut, input);
+            }
             handle_key(&mut app, KeyCode::Tab).unwrap();
             assert_eq!(app.quick_add.as_ref().unwrap().form.active, STATE_FIELD);
             run_command(&mut app, ":wq");
@@ -925,6 +945,9 @@ mod tests {
                 .unwrap();
             assert_eq!(task.description, input);
             assert_eq!(task.work.design_docs, link);
+            if shortcut == 'r' {
+                assert_eq!(task.work.link_tags[url], "Research");
+            }
         }
     }
 

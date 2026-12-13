@@ -238,9 +238,31 @@ fn parse_link(token: &str) -> Option<Artifact> {
     })
 }
 
-fn parse_draft(draft: &str) -> Option<Vec<Artifact>> {
+pub(super) fn web_url(value: &str) -> bool {
+    value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .is_some_and(|rest| {
+            !rest.is_empty() && !rest.starts_with('/') && !rest.chars().any(char::is_whitespace)
+        })
+}
+
+fn parse_draft(draft: &str, reading: bool) -> Option<Vec<Artifact>> {
     let (links, tag) = draft.split_once(" |").unwrap_or((draft, ""));
     let tag = tag.trim();
+    if reading {
+        let url = links.trim();
+        if url.is_empty() && tag.is_empty() {
+            return Some(Vec::new());
+        }
+        return (web_url(url) && !tag.chars().any(char::is_control)).then(|| {
+            vec![Artifact {
+                kind: Kind::Document,
+                urls: vec![url.into()],
+                tag: (!tag.is_empty()).then(|| tag.into()),
+            }]
+        });
+    }
     let mut entries: Vec<Artifact> = Vec::new();
     let mut pr_index: Option<usize> = None;
     for token in links.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';')) {
@@ -269,6 +291,7 @@ fn parse_draft(draft: &str) -> Option<Vec<Artifact>> {
 #[derive(Clone)]
 pub(super) struct ReferenceEditor {
     entries: Vec<Artifact>,
+    reading: bool,
     selected: usize,
     draft: String,
     cursor: usize,
@@ -307,12 +330,21 @@ impl ReferenceEditor {
         Self {
             selected: entries.len(),
             entries,
+            reading: false,
             draft: String::new(),
             cursor: 0,
             editing: false,
             insert: false,
             delete_pending: false,
             error: false,
+        }
+    }
+
+    pub(super) fn for_reading(work: &WorkDetails) -> Self {
+        Self {
+            reading: true,
+            selected: 0,
+            ..Self::new(work)
         }
     }
 
@@ -345,8 +377,16 @@ impl ReferenceEditor {
             .collect();
     }
 
+    fn last_index(&self) -> usize {
+        if self.reading {
+            0
+        } else {
+            self.entries.len()
+        }
+    }
+
     fn accept(&mut self) -> bool {
-        let Some(mut entries) = parse_draft(&self.draft) else {
+        let Some(mut entries) = parse_draft(&self.draft, self.reading) else {
             self.error = true;
             return false;
         };
@@ -369,7 +409,7 @@ impl ReferenceEditor {
             }
             entries.retain(|entry| !entry.urls.is_empty());
             self.entries.splice(self.selected..end, entries);
-            self.selected = self.entries.len();
+            self.selected = self.last_index();
         }
         self.clear_draft();
         true
@@ -415,7 +455,7 @@ impl ReferenceEditor {
         match key {
             KeyCode::Esc => return true,
             KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (index + 1).min(self.entries.len())
+                self.selected = (index + 1).min(self.last_index())
             }
             KeyCode::Up | KeyCode::Char('k') => self.selected = index.saturating_sub(1),
             KeyCode::Char('J' | 'K') if index < self.entries.len() => {
@@ -494,7 +534,7 @@ impl ReferenceEditor {
         let start = self
             .selected
             .saturating_sub(inner.height.saturating_sub(1) as usize);
-        for index in (start..=self.entries.len()).take(inner.height as usize) {
+        for index in (start..=self.last_index()).take(inner.height as usize) {
             let text = self.entries.get(index).map_or_else(
                 || "+ Add link".into(),
                 |entry| {
@@ -530,7 +570,9 @@ impl ReferenceEditor {
         frame.render_widget(Paragraph::new(form_divider(area.width as usize)), divider);
         if self.editing {
             let mode = if self.insert { "INSERT" } else { "NORMAL" };
-            let message = if self.error {
+            let message = if self.error && self.reading {
+                format!("{mode}  Enter one HTTP or HTTPS link, with an optional | tag")
+            } else if self.error {
                 format!("{mode}  Check links and use only one entry per tag")
             } else {
                 mode.to_owned()

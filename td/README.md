@@ -246,14 +246,14 @@ or arrows and Enter. Each template offers State and, when available, Category.
 | `f` | Feature work | One Jira ticket link or key | Work / Features |
 | `d` | Design doc review | Description, document list | Work / Reviews |
 | `c` | Code idea | Description | Code |
-| `r` | Reading | One HTTP or HTTPS link | Read |
+| `r` | Reading | One HTTP or HTTPS link with an optional tag | Read |
 | `u` | Recurring | Description and cadence | Recurring |
 
 Templates start with No state. Bare PR numbers use FlightSystems; bare Jira numbers use `FSW`.
 Improve tasks default to Uncategorized.
 
 Templates use the same editing keys as ordinary add. Type or paste the input;
-multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line PR, Jira, and Reading link fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
+multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line PR and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
 accepts the current link and moves to State. Choose a state with its bracketed letter or the arrows.
 Choose a category with the displayed number or the arrows. Text fields support the same Vim keys.
 Esc leaves insert mode, then `:wq` and Enter save. `:q!` and Enter discard.
@@ -267,7 +267,8 @@ Existing authentication is used; quick-add does not log in. Esc during lookup
 returns to the draft without saving.
 
 Design doc review keeps your Description and requires a document link in **Useful links**.
-Reading uses the URL as the Description and saves it in **Useful links**.
+Reading opens **Useful links** directly. Enter `URL | tag` or just the URL, then press Tab.
+The URL becomes the Description. The optional tag stays on the link.
 
 For a recurring task, press `A`, then `u`. Enter a description, press Tab, and
 pick Daily (`d`), Weekly (`w`), or Monthly (`m`). Save with `:wq`. The task starts
