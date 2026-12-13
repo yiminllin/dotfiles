@@ -135,7 +135,6 @@ impl QuickAdd {
         if template == Template::Recurring {
             form.cadence = Some(Cadence::Daily);
         }
-        form.insert = true;
         let mut quick = Self {
             template,
             initial_form: form.clone(),
@@ -146,10 +145,12 @@ impl QuickAdd {
             confirm_discard: false,
             pending_save: None,
         };
+        quick.focus(0);
         if template == Template::Reading {
-            quick.focus(0);
             quick.open_links();
             handle_reference_key(&mut quick.form, KeyCode::Enter);
+        } else {
+            quick.form.insert = true;
         }
         quick
     }
@@ -174,11 +175,11 @@ impl QuickAdd {
 
     fn fields(&self) -> &[usize] {
         match self.template {
-            Template::DocumentReview => &[0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD, TITLE_FIELD],
-            Template::CodeIdea => &[0, STATE_FIELD, TITLE_FIELD],
+            Template::DocumentReview => &[TITLE_FIELD, 0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD],
+            Template::CodeIdea => &[TITLE_FIELD, 0, STATE_FIELD],
             Template::Reading => &[LINKS_FIELD, STATE_FIELD],
-            Template::Recurring => &[0, CADENCE_FIELD, TITLE_FIELD],
-            Template::Improvement => &[0, STATE_FIELD, CATEGORY_FIELD, TITLE_FIELD],
+            Template::Recurring => &[TITLE_FIELD, 0, CADENCE_FIELD],
+            Template::Improvement => &[TITLE_FIELD, 0, STATE_FIELD, CATEGORY_FIELD],
             _ => &[0, STATE_FIELD, CATEGORY_FIELD],
         }
     }
@@ -602,8 +603,9 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     let width = inner.width as usize;
     let mut lines = Vec::new();
     let mut cursor = None;
-    let has_text = quick.fields()[0] == 0;
-    if quick.template.multiline() {
+    let has_title = quick.template.multiline();
+    let has_text = quick.template != Template::Reading;
+    if has_title {
         let (title, position) =
             form_text_lines(&quick.form, TITLE_FIELD, width, UiField::Title.label(), 1);
         lines.extend(title);
@@ -697,7 +699,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             options_start + choice
         }
     } else {
-        field_start + quick.active - usize::from(has_text)
+        field_start + quick.active - usize::from(has_text) - usize::from(has_title)
     };
     let scroll = focus.saturating_sub(body.height.saturating_sub(1) as usize);
     frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
@@ -752,6 +754,12 @@ mod tests {
     fn enter(app: &mut App, choice: char, input: &str) {
         super::super::handle_key(app, KeyCode::Char('A')).unwrap();
         super::super::handle_key(app, KeyCode::Char(choice)).unwrap();
+        if app.quick_add.as_ref().unwrap().template.multiline() {
+            assert_eq!(app.quick_add.as_ref().unwrap().form.active, TITLE_FIELD);
+            assert!(app.quick_add.as_ref().unwrap().form.insert);
+            super::super::handle_key(app, KeyCode::Tab).unwrap();
+            super::super::handle_key(app, KeyCode::Char('i')).unwrap();
+        }
         paste(app, input);
     }
 
@@ -1004,7 +1012,9 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         for choice in ['p', 'i', 'f', 'd'] {
             enter(&mut app, choice, "https://example.com/pull/42");
-            let count = app.quick_add.as_ref().unwrap().fields().len();
+            let quick = app.quick_add.as_ref().unwrap();
+            let count = quick.fields().len();
+            let active = quick.active;
             for _ in 0..count * 2 {
                 super::super::handle_key_event(
                     &mut app,
@@ -1027,7 +1037,7 @@ mod tests {
                 assert!(!app.quick_add.as_ref().unwrap().is_saving());
                 assert!(load_tasks(&app.path).unwrap().is_empty());
             }
-            assert_eq!(app.quick_add.as_ref().unwrap().active, 0);
+            assert_eq!(app.quick_add.as_ref().unwrap().active, active);
             assert!(!app.quick_add.as_ref().unwrap().form.insert);
             run_command(&mut app, ":q!");
         }

@@ -201,7 +201,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("c / C", "Open Pi chat / Agent settings"),
     ("R", "Open Diffview and Pi without a guide"),
     ("y", "Copy title and description"),
-    ("L", "Expand or collapse links for this task"),
+    ("L", "Expand or collapse description and links"),
     ("m", "Mark tasks to merge"),
     ("r", "Refresh link titles (Work, Read, Improve)"),
     ("x", "Delete task"),
@@ -326,8 +326,9 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                     })
             })
             .flatten();
+        let expanded = task_index == app.selected && app.expanded_details == Some(task.id);
         let mut layout = LinkLayout::new(usize::from(links_column.width));
-        if task_index == app.selected && app.expanded_links == Some(task.id) {
+        if expanded {
             links.sort_by_key(LinkGroup::of);
             layout.expand(links, work, &app.pr_titles);
         } else {
@@ -347,41 +348,15 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let state_entry = if done { "✓" } else { state_icon(task.state) };
 
         let mark = app.merge_ids.iter().position(|&id| id == task.id);
-        let mut text_lines = task
-            .title
-            .as_deref()
-            .map_or_else(Vec::new, |title| wrap_description(title, text_width).lines);
-        let title_height = text_lines.len();
-        let recurrence;
-        let body = if let Some(cadence) = task.cadence {
+        let body = reading_label.as_deref().unwrap_or(&task.description);
+        let (mut text_lines, title_height) =
+            task_text(task.title.as_deref(), body, text_width, expanded);
+        if let Some(cadence) = task.cadence {
             let next = task
                 .waiting_until
                 .map_or_else(String::new, |date| format!(" · Next: {date}"));
-            let separator = if task.description.is_empty() {
-                ""
-            } else {
-                "\n"
-            };
-            recurrence = format!("{}{separator}{}{next}", task.description, cadence.label());
-            recurrence.as_str()
-        } else {
-            reading_label.as_deref().unwrap_or(&task.description)
-        };
-        if !body.is_empty() {
-            let mut description = wrap_description(body, text_width);
-            if (title_height > 0 || description.lines.len() > 1) && text_width > 4 {
-                description = wrap_description(body, text_width - 2);
-                for line in description
-                    .lines
-                    .iter_mut()
-                    .skip(usize::from(title_height == 0))
-                {
-                    if line.width() > 0 {
-                        line.spans.insert(0, Span::raw("  "));
-                    }
-                }
-            }
-            text_lines.extend(description.lines);
+            text_lines
+                .extend(wrap_description(&format!("{}{next}", cadence.label()), text_width).lines);
         }
         if done {
             for line in &mut text_lines {
@@ -429,12 +404,20 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                 } else {
                     Cell::default()
                 },
-                Cell::from(line).style(task_description_style(
-                    style,
-                    index < title_height,
-                    task.status == TaskStatus::Pending && task.state == TaskState::None,
-                    done,
-                )),
+                Cell::from(line).style({
+                    let is_title = index < title_height;
+                    let text_style = task_description_style(
+                        style,
+                        is_title,
+                        task.status == TaskStatus::Pending && task.state == TaskState::None,
+                        done,
+                    );
+                    if !expanded && !is_title && !done {
+                        text_style.fg(paper_color("secondary", Color::Rgb(114, 125, 134)))
+                    } else {
+                        text_style
+                    }
+                }),
                 Cell::from(link_lines.get(index).cloned().unwrap_or_default()).style(
                     Style::default()
                         .fg(paper_color("secondary", Color::Rgb(114, 125, 134)))
@@ -678,7 +661,7 @@ impl LinkLayout {
             };
             let label = references::link_label(group.icon(), &count);
             line.spans
-                .extend(compact_link(&label, self.width - col).spans);
+                .extend(compact_line(&label, self.width - col).spans);
         }
     }
 
@@ -696,7 +679,7 @@ impl LinkLayout {
             let group = LinkGroup::of(&link);
             let (icon, kind, reference, tag) = link;
             if mixed && previous != Some(group) {
-                let mut heading = compact_link(group.heading(), self.width);
+                let mut heading = compact_line(group.heading(), self.width);
                 for span in &mut heading.spans {
                     span.style = Style::default()
                         .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
@@ -747,7 +730,7 @@ impl LinkLayout {
                         link_detail(heading, detail.as_deref().or(title), width),
                     )
                 } else {
-                    let heading = compact_link(&label, self.width);
+                    let heading = compact_line(&label, self.width);
                     (
                         0,
                         link_detail(heading, detail.as_deref().or(title), self.width),
@@ -813,7 +796,7 @@ fn pr_link(label: String, status: Option<PrStatus>, width: usize) -> Line<'stati
     let badge = Span::styled(icon, Style::default().fg(color));
     let heading_width = Line::from(label.as_str()).width() + 1 + badge.width();
     if heading_width > width {
-        return compact_link(&label, width);
+        return compact_line(&label, width);
     }
     Line::from(vec![Span::raw(label), Span::raw(" "), badge])
 }
@@ -831,7 +814,54 @@ fn wrap_link_label(label: &str, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn compact_link(label: &str, width: usize) -> Line<'static> {
+fn task_text(
+    title: Option<&str>,
+    body: &str,
+    width: usize,
+    expanded: bool,
+) -> (Vec<Line<'static>>, usize) {
+    let body = body.trim();
+    let has_title = title.is_some();
+    let (title, body) = title.map_or_else(
+        || body.split_once('\n').unwrap_or((body, "")),
+        |title| (title, body),
+    );
+    let mut lines = if title.is_empty() {
+        Vec::new()
+    } else if expanded {
+        wrap_description(title, width).lines
+    } else {
+        vec![compact_line(title, width)]
+    };
+    let title_height = if has_title {
+        lines.len()
+    } else {
+        lines.len().min(1)
+    };
+    let body = body.trim();
+    if !body.is_empty() {
+        let indent = if width > 4 { "  " } else { "" };
+        let body_width = width - indent.len();
+        let mut description = if expanded {
+            wrap_description(body, body_width).lines
+        } else {
+            let first = body.split_once('\n').map_or_else(
+                || body.to_owned(),
+                |(first, _)| format!("{}…", first.trim_end()),
+            );
+            vec![compact_line(&first, body_width)]
+        };
+        for line in &mut description {
+            if line.width() > 0 {
+                line.spans.insert(0, Span::raw(indent));
+            }
+        }
+        lines.extend(description);
+    }
+    (lines, title_height)
+}
+
+fn compact_line(label: &str, width: usize) -> Line<'static> {
     let label = label
         .split(|ch: char| ch.is_whitespace() && ch != '\u{2002}')
         .filter(|word| !word.is_empty())
@@ -1047,6 +1077,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
         type_text(&mut app, "Review startup");
         handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Char('w')).unwrap();
         app.form.focus(CATEGORY_FIELD);
         handle_key(&mut app, KeyCode::Char('2')).unwrap();
@@ -1089,6 +1120,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Char('w')).unwrap();
         app.form.focus(CATEGORY_FIELD);
@@ -1597,9 +1629,9 @@ mod tests {
 
     #[test]
     fn compact_links_fit_the_column_without_splitting_graphemes() {
-        assert_eq!(compact_link("#73970", 6).to_string(), "#73970");
-        assert_eq!(compact_link("改善 test", 5).to_string(), "改善…");
-        assert_eq!(compact_link("👩‍💻 Project", 2).to_string(), "…");
+        assert_eq!(compact_line("#73970", 6).to_string(), "#73970");
+        assert_eq!(compact_line("改善 test", 5).to_string(), "改善…");
+        assert_eq!(compact_line("👩‍💻 Project", 2).to_string(), "…");
     }
 
     #[test]
@@ -1721,7 +1753,7 @@ mod tests {
     fn expanded_titles_wrap_and_keep_each_pr_linked_without_changing_tasks() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
-        app.form.values = ["Original task".into(), "work".into()];
+        app.form.values = ["Original task\nPreview\nFull details".into(), "work".into()];
         app.form.work.prs = "#64310 > #64311".into();
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
@@ -1729,11 +1761,16 @@ mod tests {
         let before = std::fs::read_to_string(&app.path).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert_eq!(
-            app.row_heights,
-            [1],
-            "cold start keeps the PR count on one line"
-        );
+        assert_eq!(app.row_heights, [2]);
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Preview…"));
+        assert!(!text.contains("Full details"));
         assert!(app.hyperlinks.is_empty());
         let path = dir.path().join("pr-titles.json");
         let cache = serde_json::json!({
@@ -1761,6 +1798,7 @@ mod tests {
             assert!(app.row_heights[0] > 2);
             assert!(text.contains("Camera"));
             if width > 45 {
+                assert!(text.contains("Full details"));
                 let link = &app.hyperlinks[0];
                 let buffer = terminal.backend().buffer();
                 let marker = &buffer[(link.area.x, link.area.y)];

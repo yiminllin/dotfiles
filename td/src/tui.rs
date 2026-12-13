@@ -104,7 +104,7 @@ struct App {
     note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
-    expanded_links: Option<Uuid>,
+    expanded_details: Option<Uuid>,
     status: TaskStatus,
     filter: String,
     project: Option<&'static str>,
@@ -871,7 +871,7 @@ impl App {
             note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
-            expanded_links: None,
+            expanded_details: None,
             status: TaskStatus::Pending,
             filter: String::new(),
             project: None,
@@ -1687,7 +1687,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Char('z') if repeated => app.center_selected_task = true,
         KeyCode::Char('L') => {
             let id = app.selected_task().map(|view| view.task.id);
-            app.expanded_links = id.filter(|_| id != app.expanded_links);
+            app.expanded_details = id.filter(|_| id != app.expanded_details);
             app.selected_line = 0;
         }
         KeyCode::Char(prefix @ ('g' | 'z')) => app.list_prefix = Some(prefix),
@@ -1726,6 +1726,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         KeyCode::Char('a') => {
             app.form = Form {
+                active: TITLE_FIELD,
                 insert: true,
                 ..Form::default()
             };
@@ -3185,6 +3186,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Char('i')).unwrap();
         for ch in "dd dw".chars() {
             handle_key(&mut app, KeyCode::Char(ch)).unwrap();
         }
@@ -3692,6 +3695,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        assert_eq!(app.form.active, TITLE_FIELD);
+        handle_key(&mut app, KeyCode::Char('T')).unwrap();
+        handle_key(&mut app, KeyCode::Enter).unwrap();
+        handle_key(&mut app, KeyCode::Char('i')).unwrap();
         for value in ["test", "w"] {
             for ch in value.chars() {
                 handle_key(&mut app, KeyCode::Char(ch)).unwrap();
@@ -3703,6 +3710,7 @@ mod tests {
         let task = &app.tasks[0].task;
         let id = task.id;
         assert_eq!(task.description, "test");
+        assert_eq!(task.title.as_deref(), Some("T"));
         assert_eq!(task.project.as_deref(), Some("work"));
         assert_eq!(task.state, TaskState::Next);
 
@@ -3722,7 +3730,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_title_is_the_only_bold_task_text() {
+    fn title_or_untitled_headline_is_bold() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.form.values[0] = "Legacy body\nSecond line".into();
@@ -3740,7 +3748,8 @@ mod tests {
                 .all(|cell| cell.modifier.contains(Modifier::BOLD))
         };
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert!(!bold(terminal.backend().buffer(), "Legacy body"));
+        assert!(bold(terminal.backend().buffer(), "Legacy body"));
+        assert!(!bold(terminal.backend().buffer(), "Second line"));
         open_task_form(&mut app, id);
         assert!(app.form.title.is_empty());
         handle_key(&mut app, KeyCode::BackTab).unwrap();
@@ -3768,7 +3777,6 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
-        handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.form.active, TITLE_FIELD);
         write_and_quit(&mut app);
         assert!(matches!(app.mode, Mode::Form(None)));
@@ -3810,7 +3818,7 @@ mod tests {
             assert!(matches!(app.mode, Mode::ConfirmDiscard(None)));
             handle_key(&mut app, cancel).unwrap();
             assert!(matches!(app.mode, Mode::Form(None)));
-            assert_eq!(app.form.values[0], "draft");
+            assert_eq!(app.form.title, "draft");
             assert!(!app.path.exists());
         }
         handle_key(&mut app, KeyCode::Esc).unwrap();
@@ -3835,6 +3843,8 @@ mod tests {
         assert!(matches!(app.mode, Mode::Normal));
         assert!(!app.path.exists());
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Char('i')).unwrap();
         for ch in "saved".chars() {
             handle_key(&mut app, KeyCode::Char(ch)).unwrap();
         }
@@ -3864,7 +3874,7 @@ mod tests {
         app.select_project(Some("work"));
         handle_key(&mut app, KeyCode::Char('2')).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
@@ -3885,6 +3895,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Char('i')).unwrap();
         for ch in "fix tests".chars() {
             handle_key(&mut app, KeyCode::Char(ch)).unwrap();
         }
@@ -3979,6 +3991,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Char('i')).unwrap();
         for ch in "test".chars() {
             handle_key(&mut app, KeyCode::Char(ch)).unwrap();
         }
@@ -4215,6 +4229,7 @@ mod tests {
         save_form(&mut app, None).unwrap();
         let id = app.selected_task().unwrap().task.id;
         pick_task_state(&mut app, 'd');
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let background = project_row_style("work").bg;
@@ -4483,7 +4498,7 @@ mod tests {
             assert!(!backgrounds.contains(&style.bg));
             backgrounds.push(style.bg);
             app.form.values = [
-                format!("{project} {}endmarker", "wrapped description ".repeat(4)),
+                format!("{project}\nDescription preview\nLast line"),
                 project.to_string(),
             ];
             save_form(&mut app, None).unwrap();
@@ -4576,7 +4591,8 @@ mod tests {
                     let marker_y = (0..30).find(|&y| buffer[(2, y)].symbol() == "▶").unwrap();
                     assert!(top[0] < marker_y && marker_y < bottom[0]);
                     if width >= 80 {
-                        for label in ["second task", "  with wrapped"] {
+                        for (label, headline) in [("second task", true), ("  with wrapped", false)]
+                        {
                             let cells = buffer
                                 .content
                                 .windows(label.len())
@@ -4586,10 +4602,16 @@ mod tests {
                                 })
                                 .unwrap();
                             assert!(cells.iter().all(|cell| {
-                                matches!((cell.fg, cell.bg), (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb))
-                                    if (r, g, b) == (15u8.midpoint(br), 23u8.midpoint(bg), 32u8.midpoint(bb)))
+                                let matches_fg = if headline {
+                                    matches!((cell.fg, cell.bg), (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb))
+                                        if (r, g, b) == (15u8.midpoint(br), 23u8.midpoint(bg), 32u8.midpoint(bb)))
+                                } else {
+                                    cell.fg == Color::Rgb(114, 125, 134)
+                                };
+                                matches_fg
                                     && Some(cell.bg) == task_row_style(project, second_index).bg
-                                    && !cell.modifier.intersects(Modifier::BOLD | Modifier::DIM)
+                                    && cell.modifier.contains(Modifier::BOLD) == headline
+                                    && !cell.modifier.contains(Modifier::DIM)
                             }));
                         }
                     }
@@ -4604,6 +4626,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Char('I')).unwrap();
         assert_eq!(app.form.values[1], "improve");
@@ -4721,6 +4744,15 @@ mod tests {
         save_form(&mut app, None).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert_eq!(app.row_heights, [1]);
+        assert!(terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|cell| cell.symbol() == "…"));
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert!(app.row_heights[0] > 7);
         handle_key_event(
             &mut app,
@@ -4745,6 +4777,9 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(text.contains("endmarker"));
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert_eq!(app.row_heights, [1]);
         assert_eq!(app.selected_task().unwrap().task.description, description);
         handle_key(&mut app, KeyCode::Char('g')).unwrap();
         handle_key(&mut app, KeyCode::Char('g')).unwrap();
@@ -4792,15 +4827,15 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
-        app.form.values[0] = "你好".to_string();
-        app.form.cursor = app.form.values[0].len();
+        app.form.title = "你好".to_string();
+        app.form.cursor = app.form.title.len();
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
         let buffer = terminal.backend().buffer();
         let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("ADD TASK"));
-        assert!(text.contains(">  Description:"));
+        assert!(text.contains(">  Title:"));
         assert!(text.contains("INSERT"));
         let label = &buffer[(cursor.x - 6, cursor.y - 1)];
         assert_eq!(label.symbol(), ">");
@@ -4810,9 +4845,9 @@ mod tests {
             buffer[(cursor.x - 4, cursor.y - 1)].bg,
             focus_style().bg.unwrap()
         );
-        let description = &buffer[(cursor.x - 4, cursor.y)];
-        assert_eq!(description.symbol(), "你");
-        assert_eq!(description.bg, label.bg);
+        let title = &buffer[(cursor.x - 4, cursor.y)];
+        assert_eq!(title.symbol(), "你");
+        assert_eq!(title.bg, label.bg);
         assert_eq!(buffer[(cursor.x - 2, cursor.y)].symbol(), "好");
         app.form.focus(STATE_FIELD);
         let mut terminal = Terminal::new(TestBackend::new(80, 5)).unwrap();

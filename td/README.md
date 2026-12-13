@@ -189,10 +189,10 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `gg` / `G`: first / last task in the current view
 - `zz`: center the selected task without changing the selection
 - Ctrl-U / Ctrl-D: move up / down half a page (based on the visible table height)
-- `a`: open the add form
+- `a`: open the add form with the cursor in Title
 - `A` (Shift+a): add from a preset template
 - `e`: open the edit form for the selected task
-- `L`: expand or collapse links for the selected task
+- `L`: expand or collapse the description and links for the selected task
 - `c`: open or jump to the task's Pi chat. Opening a new agent window moves a pending task to In progress.
 - `R`: open a single-PR review in Diffview with Pi, without generating a guide.
 - `C`: agent settings; Session ID + Enter links through Agent Board, `dd` unlinks
@@ -213,6 +213,8 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 Merge mode shows `[1]` for the task that keeps its ID and metadata, and `+2`, `+3`, … for tasks that join it. Merging keeps the first task's title and appends the other tasks' titles and descriptions in marking order. All fields remain editable in the preview. Saving soft-deletes
 the other tasks, preserving their original data in the event log. Completed tasks
 cannot be marked. Selection and preview do not write changes.
+
+Compact rows show a bold title and up to one description preview line. If a task has no title, its first non-empty description line is the headline. `…` marks hidden text.
 
 The dashboard header shows the current project view. Each project view matches the
 project field exactly, not words in the description. Pending/Done and `/` text
@@ -255,8 +257,8 @@ or arrows and Enter. Each template offers State and, when available, Category.
 Templates start with No state. Bare PR numbers use FlightSystems; bare Jira numbers use `FSW`.
 Improve tasks default to Uncategorized.
 
-Templates use the same editing keys as ordinary add. Type or paste the input;
-multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line Title, PR, and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
+Templates with a Title field start there. Press Tab then `i` to type or paste a description.
+PR, Jira, and reading templates start at their required reference. Multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line Title, PR, and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
 accepts the current link and moves to State. Choose a state with its bracketed letter or the arrows.
 Choose a category with the displayed number or the arrows. Text fields support the same Vim keys.
 Esc leaves insert mode, then `:wq` and Enter save. `:q!` and Enter discard.
