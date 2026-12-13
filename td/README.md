@@ -324,8 +324,8 @@ This name takes priority over fetched titles. Pass `''` to clear it.
 
 ### Cached link titles and PR status
 
-GitHub PR links start with ``, or `↳` for later PRs in a stack. After the PR
-number, a colored icon shows `` Open, `` Draft, `` Queued, `` Merged,
+GitHub PR links start with ``. Child PRs in a stack are indented and start with `↳`.
+After the PR number, a colored icon shows `` Open, `` Draft, `` Queued, `` Merged,
 `` Closed, or `` Unknown. The title appears when there is room.
 
 Work, Read, and Improve fetch uncached links in the background and refresh them

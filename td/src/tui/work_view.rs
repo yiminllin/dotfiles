@@ -308,7 +308,8 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let mut link_lines = Vec::new();
         for (icon, kind, reference, tag) in references::display_links(work) {
             let width = usize::from(links_column.width);
-            let line = if let Some(link) = &reference {
+            let mut indent = 0;
+            let mut line = if let Some(link) = &reference {
                 let title = app
                     .pr_titles
                     .title(&link.url)
@@ -325,7 +326,18 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                     });
                     let title = detail.as_deref().or(title);
                     if kind == references::Kind::Pr {
-                        pr_link(label, title, app.pr_titles.pr_status(&link.url), width)
+                        if icon.starts_with(' ') {
+                            // Leave room for the PR number and its status icon.
+                            indent = width
+                                .saturating_sub(Line::from(label.as_str()).width() + 2)
+                                .min(2);
+                        }
+                        pr_link(
+                            label,
+                            title,
+                            app.pr_titles.pr_status(&link.url),
+                            width - indent,
+                        )
                     } else {
                         let summary = match title {
                             Some(title) if width >= Line::from(label.as_str()).width() + 6 => {
@@ -340,7 +352,15 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                 compact_link(&icon, width)
             };
             if let Some(reference) = reference {
-                row_links.push((start + link_lines.len(), line.width(), reference.url));
+                row_links.push((
+                    start + link_lines.len(),
+                    indent,
+                    line.width(),
+                    reference.url,
+                ));
+            }
+            if indent > 0 {
+                line.spans.insert(0, Span::raw(" ".repeat(indent)));
             }
             link_lines.push(line);
         }
@@ -529,11 +549,12 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             }
         }
     }
-    for (row, width, url) in row_links {
+    for (row, indent, width, url) in row_links {
         if let Some(y) = border.row_y(row, app.table_state.offset(), rows_area) {
-            let width = (width as u16).min(links_column.width);
+            let indent = indent as u16;
+            let width = (width as u16).min(links_column.width - indent);
             if width > 0 {
-                let area = Rect::new(links_column.x, y, width, 1);
+                let area = Rect::new(links_column.x + indent, y, width, 1);
                 app.hyperlinks.push(Hyperlink { area, url });
             }
         }
@@ -1166,7 +1187,7 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.form.values = ["Item".into(), "work".into()];
         app.form.work.jira = "https://example.atlassian.net/browse/FSW-12345".into();
-        app.form.work.prs = "#64310 > #64311; #64312".into();
+        app.form.work.prs = "#64310 > #64311 > #64312; #64313".into();
         app.form.state = TaskState::InProgress;
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
@@ -1196,10 +1217,24 @@ mod tests {
                 .iter()
                 .position(|line| line.contains("#64310"))
                 .unwrap();
-            assert!(lines[first].contains(""));
-            assert!(lines[first + 1].contains("↳") && lines[first + 1].contains("#64311"));
-            assert!(lines[first + 2].contains(" #64312 "));
-            assert_eq!(app.row_heights, [4]);
+            let link = |number| {
+                app.hyperlinks
+                    .iter()
+                    .find(|link| link.url.ends_with(&format!("/pull/{number}")))
+                    .unwrap()
+            };
+            let root_x = link(64310).area.x;
+            assert_eq!(link(64313).area.x, root_x);
+            for number in [64311, 64312] {
+                let area = link(number).area;
+                assert_eq!(area.x, root_x + 2);
+                let buffer = terminal.backend().buffer();
+                assert_eq!(buffer[(root_x, area.y)].symbol(), " ");
+                assert_eq!(buffer[(area.x, area.y)].symbol(), "↳");
+                assert!(lines[usize::from(area.y)].contains(&format!("↳ #{number}")));
+            }
+            assert!(lines[first + 3].contains(" #64313 "));
+            assert_eq!(app.row_heights, [5]);
             let header = lines
                 .iter()
                 .find(|line| line.contains("Description") && line.contains("State"))
@@ -1432,6 +1467,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect();
             assert!(text.contains(" #64310 "));
+            let links_x = app.hyperlinks[0].area.x;
             assert_eq!(app.row_heights[0], 2);
             if width == 45 {
                 assert!(!text.contains("Camera"));
@@ -1503,7 +1539,7 @@ mod tests {
                 .iter()
                 .all(|link| link.area.right() <= width && link.area.bottom() <= height));
             for link in &app.hyperlinks {
-                let separator = &terminal.backend().buffer()[(link.area.x - 1, link.area.y)];
+                let separator = &terminal.backend().buffer()[(links_x - 1, link.area.y)];
                 assert_eq!(separator.symbol(), "│");
                 assert_eq!(separator.fg, Color::Rgb(157, 169, 178));
             }
