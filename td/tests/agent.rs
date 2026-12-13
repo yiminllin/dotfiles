@@ -518,11 +518,14 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     task.work.jira = "https://example.net/browse/FSW-456".into();
     assert_eq!(td::agent::default_name(&task), "fsw-456");
     task.work.jira.clear();
-    task.description = "Simulator Startup / Timeout for slow machines\nMore details".into();
+    task.description = "More details".into();
+    task.title = Some("Simulator Startup / Timeout for slow machines".into());
     assert_eq!(
         td::agent::default_name(&task),
         "simulator-startup-timeout-for"
     );
+    task.title = None;
+    assert_eq!(td::agent::default_name(&task), "more-details");
     task.description = "界".repeat(40);
     assert_eq!(td::agent::default_name(&task).chars().count(), 32);
     task.description = "…".into();

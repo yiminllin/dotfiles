@@ -136,7 +136,9 @@ pub fn default_name(task: &Task) -> String {
 
     const MAX_LENGTH: usize = 32;
     let title = task
-        .description
+        .title
+        .as_deref()
+        .unwrap_or(&task.description)
         .lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default();

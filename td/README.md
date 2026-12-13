@@ -56,8 +56,9 @@ It does not use sudo or install a crates.io package named `td`.
 
 Save a task, then press `c` (chat) to open its Pi agent. On first use, most tasks
 open settings without a picker. `C` opens settings without launching an agent. Suggested names use lowercase and hyphens: `review-123` for a PR
-review, `fsw-456` for a Jira task, or up to 32 characters from the first
-description line. Saved names are kept as entered.
+review, `fsw-456` for a Jira task, or up to 32 characters from the task title.
+If the task has no title, td uses the first nonblank description line. Saved
+names are kept as entered.
 
 `Tab` changes fields:
 - **Worktree:** `Enter` opens Session Finder. `F2` or `Ctrl-P` also browses;
