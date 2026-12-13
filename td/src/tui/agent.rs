@@ -508,6 +508,7 @@ mod tests {
                     "test",
                     Event::TaskCreated {
                         description: description.into(),
+                        title: None,
                         project: None,
                         priority: None,
                         estimate: None,
@@ -628,6 +629,7 @@ mod tests {
                 "test",
                 Event::TaskCreated {
                     description: "Review".into(),
+                    title: None,
                     project: Some("work".into()),
                     priority: None,
                     estimate: None,

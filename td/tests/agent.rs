@@ -78,6 +78,7 @@ fn done_only_removes_safe_managed_review_worktrees() {
                 "fixture",
                 td::data::Event::TaskUpdated {
                     description: None,
+                    title: None,
                     project: None,
                     priority: None,
                     estimate: None,
@@ -452,6 +453,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
             "test",
             td::data::Event::TaskUpdated {
                 description: None,
+                title: None,
                 project: None,
                 priority: None,
                 estimate: None,

@@ -199,7 +199,8 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("s / S", "State picker / Advance state through Done"),
     ("*", "Pin or unpin the selected pending task"),
     ("c / C", "Open Pi chat / Agent settings"),
-    ("y", "Copy description"),
+    ("y", "Copy title and description"),
+    ("L", "Expand or collapse links for this task"),
     ("m", "Mark tasks to merge"),
     ("r", "Refresh link titles (Work, Read, Improve)"),
     ("x", "Delete task"),
@@ -305,65 +306,39 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         if task.state.is_waiting() || task.status == TaskStatus::Completed {
             style = style.add_modifier(Modifier::DIM);
         }
-        let mut link_lines = Vec::new();
-        for (icon, kind, reference, tag) in references::display_links(work) {
-            let width = usize::from(links_column.width);
-            let mut indent = 0;
-            let mut line = if let Some(link) = &reference {
-                let title = app
-                    .pr_titles
-                    .title(&link.url)
-                    .filter(|_| !work.link_labels.contains_key(&link.url));
-                if kind == references::Kind::Document {
-                    let name = title.unwrap_or(&link.label);
-                    let name = tag.map_or_else(|| name.to_owned(), |tag| format!("[{tag}] {name}"));
-                    compact_link(&references::link_label(&icon, &name), width)
-                } else {
-                    let label = references::link_label(icon.trim(), &link.label);
-                    let detail = tag.map(|tag| match title {
-                        Some(title) => format!("[{tag}] {title}"),
-                        None => format!("[{tag}]"),
-                    });
-                    let title = detail.as_deref().or(title);
-                    if kind == references::Kind::Pr {
-                        if icon.starts_with(' ') {
-                            // Leave room for the PR number and its status icon.
-                            indent = width
-                                .saturating_sub(Line::from(label.as_str()).width() + 2)
-                                .min(2);
+        let mut links = references::display_links(work);
+        // Reading presets duplicate their URL in Description. Show a plain title instead.
+        let reading_label = (project == "read")
+            .then(|| {
+                links
+                    .iter()
+                    .filter_map(|link| link.2.as_ref())
+                    .find(|link| link.url == task.description.trim())
+                    .map(|link| {
+                        if task.title.is_some() {
+                            String::new()
+                        } else {
+                            link_title(link, work, &app.pr_titles)
+                                .unwrap_or(&link.label)
+                                .to_owned()
                         }
-                        pr_link(
-                            label,
-                            title,
-                            app.pr_titles.pr_status(&link.url),
-                            width - indent,
-                        )
-                    } else {
-                        let summary = match title {
-                            Some(title) if width >= Line::from(label.as_str()).width() + 6 => {
-                                format!("{label}  {title}")
-                            }
-                            _ => label,
-                        };
-                        compact_link(&summary, width)
-                    }
-                }
-            } else {
-                compact_link(&icon, width)
-            };
-            if let Some(reference) = reference {
-                row_links.push((
-                    start + link_lines.len(),
-                    indent,
-                    line.width(),
-                    reference.url,
-                ));
-            }
-            if indent > 0 {
-                line.spans.insert(0, Span::raw(" ".repeat(indent)));
-            }
-            link_lines.push(line);
+                    })
+            })
+            .flatten();
+        let mut layout = LinkLayout::new(usize::from(links_column.width));
+        if task_index == app.selected && app.expanded_links == Some(task.id) {
+            links.sort_by_key(LinkGroup::of);
+            layout.expand(links, work, &app.pr_titles);
+        } else {
+            layout.compact(&links);
         }
+        row_links.extend(
+            layout
+                .targets
+                .into_iter()
+                .map(|(row, col, width, url)| (start + row, col, width, url)),
+        );
+        let mut link_lines = layout.lines;
         if link_lines.is_empty() {
             link_lines.push(Line::from("-"));
         }
@@ -371,38 +346,52 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let state_entry = if done { "✓" } else { state_icon(task.state) };
 
         let mark = app.merge_ids.iter().position(|&id| id == task.id);
+        let mut text_lines = task
+            .title
+            .as_deref()
+            .map_or_else(Vec::new, |title| wrap_description(title, text_width).lines);
+        let title_height = text_lines.len();
         let recurrence;
-        let text = if let Some(cadence) = task.cadence {
+        let body = if let Some(cadence) = task.cadence {
             let next = task
                 .waiting_until
                 .map_or_else(String::new, |date| format!(" · Next: {date}"));
-            recurrence = format!("{}\n{}{}", task.description, cadence.label(), next);
-            &recurrence
+            let separator = if task.description.is_empty() {
+                ""
+            } else {
+                "\n"
+            };
+            recurrence = format!("{}{separator}{}{next}", task.description, cadence.label());
+            recurrence.as_str()
         } else {
-            &task.description
+            reading_label.as_deref().unwrap_or(&task.description)
         };
-        let mut description = wrap_description(text, text_width);
-        if description.lines.len() > 1 && text_width > 4 {
-            description = wrap_description(text, text_width - 2);
-            for line in description
-                .lines
-                .iter_mut()
-                .skip(1)
-                .filter(|line| line.width() > 0)
-            {
-                line.spans.insert(0, Span::raw("  "));
+        if !body.is_empty() {
+            let mut description = wrap_description(body, text_width);
+            if (title_height > 0 || description.lines.len() > 1) && text_width > 4 {
+                description = wrap_description(body, text_width - 2);
+                for line in description
+                    .lines
+                    .iter_mut()
+                    .skip(usize::from(title_height == 0))
+                {
+                    if line.width() > 0 {
+                        line.spans.insert(0, Span::raw("  "));
+                    }
+                }
             }
+            text_lines.extend(description.lines);
         }
         if done {
-            for line in &mut description.lines {
+            for line in &mut text_lines {
                 for span in &mut line.spans {
                     span.style = span.style.add_modifier(Modifier::CROSSED_OUT);
                 }
             }
         }
-        let height = description.lines.len().max(link_lines.len());
+        let height = text_lines.len().max(link_lines.len());
         for index in 0..height {
-            let line = description.lines.get(index).cloned().unwrap_or_default();
+            let line = text_lines.get(index).cloned().unwrap_or_default();
             let state_cell = if index == 0 {
                 Cell::from(state_entry).style(task_state_style(task))
             } else {
@@ -441,7 +430,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
                 },
                 Cell::from(line).style(task_description_style(
                     style,
-                    index == 0,
+                    index < title_height,
                     task.status == TaskStatus::Pending && task.state == TaskState::None,
                     done,
                 )),
@@ -561,12 +550,257 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
     }
 }
 
-fn pr_link(
-    label: String,
-    title: Option<&str>,
-    status: Option<PrStatus>,
+type DisplayLink = (String, references::Kind, Option<Reference>, Option<String>);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LinkGroup {
+    Pr,
+    Jira,
+    Document,
+    Web,
+    Video,
+}
+
+impl LinkGroup {
+    const ALL: [Self; 5] = [Self::Pr, Self::Jira, Self::Document, Self::Web, Self::Video];
+
+    fn of(link: &DisplayLink) -> Self {
+        use references::Kind;
+        match link.1 {
+            Kind::Pr => Self::Pr,
+            Kind::Jira => Self::Jira,
+            Kind::Document => {
+                let url = link.2.as_ref().map_or("", |link| link.url.as_str());
+                let extension = url
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                match hyperlinks::web_link_kind(url).0 {
+                    "Video" => Self::Video,
+                    "Google Sheet"
+                    | "Google Slides"
+                    | "Google Form"
+                    | "Google Doc"
+                    | "Google Drive folder"
+                    | "Google Drive"
+                    | "Notion"
+                    | "Confluence"
+                    | "GitHub wiki" => Self::Document,
+                    _ if url.starts_with("file://") => Self::Document,
+                    _ if matches!(
+                        extension.as_str(),
+                        "pdf"
+                            | "md"
+                            | "txt"
+                            | "doc"
+                            | "docx"
+                            | "ppt"
+                            | "pptx"
+                            | "csv"
+                            | "xls"
+                            | "xlsx"
+                    ) =>
+                    {
+                        Self::Document
+                    }
+                    _ if matches!(extension.as_str(), "mp4" | "webm" | "mov") => Self::Video,
+                    _ => Self::Web,
+                }
+            }
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        use references::Kind;
+        match self {
+            Self::Pr => Kind::Pr.icon(),
+            Self::Jira => Kind::Jira.icon(),
+            Self::Document => Kind::Document.icon(),
+            Self::Web => "",
+            Self::Video => "",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Pr => "PRs",
+            Self::Jira => "Jira",
+            Self::Document => "Docs",
+            Self::Web => "Links",
+            Self::Video => "Videos",
+        }
+    }
+}
+
+struct LinkLayout {
     width: usize,
-) -> Line<'static> {
+    lines: Vec<Line<'static>>,
+    targets: Vec<(usize, usize, usize, String)>,
+}
+
+impl LinkLayout {
+    fn new(width: usize) -> Self {
+        Self {
+            width,
+            lines: Vec::new(),
+            targets: Vec::new(),
+        }
+    }
+
+    fn compact(&mut self, links: &[DisplayLink]) {
+        const SLOT: usize = 5;
+        let columns = (self.width / SLOT).max(1);
+        let mut counts = [0; LinkGroup::ALL.len()];
+        for link in links {
+            counts[LinkGroup::of(link) as usize] += 1;
+        }
+        for (slot, (group, count)) in LinkGroup::ALL.into_iter().zip(counts).enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let row = slot / columns;
+            let col = (slot % columns) * SLOT;
+            self.lines.resize_with(row + 1, Line::default);
+            let line = &mut self.lines[row];
+            let padding = col.saturating_sub(line.width());
+            if padding > 0 {
+                line.spans.push(Span::raw(" ".repeat(padding)));
+            }
+            let count = if count > 99 {
+                "99+".into()
+            } else {
+                count.to_string()
+            };
+            let label = references::link_label(group.icon(), &count);
+            line.spans
+                .extend(compact_link(&label, self.width - col).spans);
+        }
+    }
+
+    fn expand(&mut self, links: Vec<DisplayLink>, work: &WorkDetails, cache: &pr_titles::Cache) {
+        use references::Kind;
+        if self.width == 0 {
+            return;
+        }
+        let mixed = links
+            .first()
+            .zip(links.last())
+            .is_some_and(|(a, b)| LinkGroup::of(a) != LinkGroup::of(b));
+        let mut previous = None;
+        for link in links {
+            let group = LinkGroup::of(&link);
+            let (icon, kind, reference, tag) = link;
+            if mixed && previous != Some(group) {
+                let mut heading = compact_link(group.heading(), self.width);
+                for span in &mut heading.spans {
+                    span.style = Style::default()
+                        .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
+                        .add_modifier(Modifier::BOLD)
+                        .remove_modifier(Modifier::DIM);
+                }
+                let rule_width = self.width.saturating_sub(heading.width() + 1);
+                if rule_width > 0 {
+                    heading.spans.extend([
+                        Span::raw(" "),
+                        Span::styled(
+                            "─".repeat(rule_width),
+                            Style::default().fg(form_divider_color()),
+                        ),
+                    ]);
+                }
+                self.lines.push(heading);
+            }
+            previous = Some(group);
+            let Some(link) = reference else {
+                self.lines.extend(wrap_link_label(&icon, self.width));
+                continue;
+            };
+            let title = link_title(&link, work, cache);
+            let (indent, lines) = if kind == Kind::Document {
+                let name = title.unwrap_or(&link.label);
+                let label =
+                    tagged_title(tag.as_deref(), Some(name)).unwrap_or_else(|| name.to_owned());
+                (
+                    0,
+                    wrap_link_label(&references::link_label(&icon, &label), self.width),
+                )
+            } else {
+                let label = references::link_label(icon.trim(), &link.label);
+                let detail = tagged_title(tag.as_deref(), title);
+                if kind == Kind::Pr {
+                    let indent = if icon.starts_with(' ') {
+                        self.width
+                            .saturating_sub(Line::from(label.as_str()).width() + 2)
+                            .min(2)
+                    } else {
+                        0
+                    };
+                    let width = self.width - indent;
+                    let heading = pr_link(label, cache.pr_status(&link.url), width);
+                    (
+                        indent,
+                        link_detail(heading, detail.as_deref().or(title), width),
+                    )
+                } else {
+                    let heading = compact_link(&label, self.width);
+                    (
+                        0,
+                        link_detail(heading, detail.as_deref().or(title), self.width),
+                    )
+                }
+            };
+            for mut line in lines {
+                let width = line.width();
+                if indent > 0 {
+                    line.spans.insert(0, Span::raw(" ".repeat(indent)));
+                }
+                self.targets
+                    .push((self.lines.len(), indent, width, link.url.clone()));
+                self.lines.push(line);
+            }
+        }
+    }
+}
+
+fn link_title<'a>(
+    link: &Reference,
+    work: &WorkDetails,
+    cache: &'a pr_titles::Cache,
+) -> Option<&'a str> {
+    cache
+        .title(&link.url)
+        .filter(|_| !work.link_labels.contains_key(&link.url))
+}
+
+fn tagged_title(tag: Option<&str>, title: Option<&str>) -> Option<String> {
+    tag.map(|tag| title.map_or_else(|| format!("[{tag}]"), |title| format!("[{tag}] {title}")))
+}
+
+fn link_detail(
+    mut heading: Line<'static>,
+    detail: Option<&str>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let Some(detail) = detail else {
+        return vec![heading];
+    };
+    let detail = wrap_description(detail, width).lines;
+    if detail.len() == 1 && heading.width() + 1 + detail[0].width() <= width {
+        heading.spans.push(Span::raw(" "));
+        heading
+            .spans
+            .extend(detail.into_iter().flat_map(|line| line.spans));
+        vec![heading]
+    } else {
+        std::iter::once(heading).chain(detail).collect()
+    }
+}
+
+fn pr_link(label: String, status: Option<PrStatus>, width: usize) -> Line<'static> {
     let (icon, color) = match status {
         Some(PrStatus::Open) => ("", paper_color("green", Color::Rgb(80, 118, 21))),
         Some(PrStatus::Draft) => ("", paper_color("secondary", Color::Rgb(82, 97, 116))),
@@ -580,17 +814,28 @@ fn pr_link(
     if heading_width > width {
         return compact_link(&label, width);
     }
-    let mut line = Line::from(vec![Span::raw(label), Span::raw(" "), badge]);
-    let remaining = width - heading_width;
-    if let Some(title) = title.filter(|_| remaining >= 6) {
-        line.spans.push(Span::raw(" "));
-        line.spans.extend(compact_link(title, remaining - 1).spans);
+    Line::from(vec![Span::raw(label), Span::raw(" "), badge])
+}
+
+fn wrap_link_label(label: &str, width: usize) -> Vec<Line<'static>> {
+    let mut lines = wrap_description(label, width).lines;
+    if let Some(span) = lines.first_mut().and_then(|line| line.spans.first_mut()) {
+        // Text wrapping normalizes whitespace. Keep one cell after the icon.
+        if span.content.contains(' ') {
+            span.content = span.content.replacen(' ', "\u{2002}", 1).into();
+        } else if span.width() < width {
+            span.content.to_mut().push('\u{2002}');
+        }
     }
-    line
+    lines
 }
 
 fn compact_link(label: &str, width: usize) -> Line<'static> {
-    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let label = label
+        .split(|ch: char| ch.is_whitespace() && ch != '\u{2002}')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     let line = Line::from(label.as_str());
     if line.width() <= width {
         return Line::from(label);
@@ -1192,6 +1437,7 @@ mod tests {
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
         let before = std::fs::read_to_string(&app.path).unwrap();
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
         for width in [100, 80, 45] {
             let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -1231,10 +1477,13 @@ mod tests {
                 let buffer = terminal.backend().buffer();
                 assert_eq!(buffer[(root_x, area.y)].symbol(), " ");
                 assert_eq!(buffer[(area.x, area.y)].symbol(), "↳");
-                assert!(lines[usize::from(area.y)].contains(&format!("↳ #{number}")));
+                assert!(lines[usize::from(area.y)].contains(&format!("↳\u{2002}#{number}")));
             }
-            assert!(lines[first + 3].contains(" #64313 "));
-            assert_eq!(app.row_heights, [5]);
+            assert!(lines[first - 1].contains("PRs"));
+            assert!(lines[first + 3].contains("\u{2002}#64313 "));
+            assert!(lines[first + 4].contains("Jira"));
+            assert!(lines[first + 5].contains("FSW-12345"));
+            assert_eq!(app.row_heights, [7]);
             let header = lines
                 .iter()
                 .find(|line| line.contains("Description") && line.contains("State"))
@@ -1244,7 +1493,7 @@ mod tests {
                 .map(|label| header.find(label).unwrap())
                 .collect();
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-            let positions: Vec<_> = ["▶", "Item", "FSW-12345"]
+            let positions: Vec<_> = ["▶", "Item", "PRs"]
                 .iter()
                 .map(|value| row.find(value).unwrap())
                 .collect();
@@ -1292,7 +1541,7 @@ mod tests {
             .unwrap();
         }
         small.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert_eq!(app.row_heights[0], 31); // One Jira link and 30 PR links.
+        assert_eq!(app.row_heights[0], 33); // 31 links and two group headings.
         assert_eq!(app.selected, 0);
         assert!(app
             .hyperlinks
@@ -1311,6 +1560,38 @@ mod tests {
             assert!(link.url.ends_with(&format!("/{number}")));
         }
         assert_eq!(std::fs::read_to_string(&app.path).unwrap(), before);
+    }
+
+    #[test]
+    fn compact_link_types_keep_their_slots_when_other_types_are_missing() {
+        let mixed = references::display_links(&WorkDetails {
+            prs: "#64310".into(),
+            jira: "FSW-12345".into(),
+            design_docs:
+                "https://example.org/manual.pdf https://example.org/article https://youtu.be/abc"
+                    .into(),
+            ..WorkDetails::default()
+        });
+        let reading = references::display_links(&WorkDetails {
+            design_docs: "https://example.org/article https://youtu.be/abc".into(),
+            ..WorkDetails::default()
+        });
+        for width in [25, 12] {
+            let mut full = LinkLayout::new(width);
+            let mut sparse = LinkLayout::new(width);
+            full.compact(&mixed);
+            sparse.compact(&reading);
+            for (slot, group) in LinkGroup::ALL.into_iter().enumerate() {
+                let columns = width / 5;
+                let (row, col) = (slot / columns, (slot % columns) * 5);
+                let icon = group.icon().chars().next().unwrap();
+                assert_eq!(full.lines[row].to_string().chars().nth(col), Some(icon));
+                if matches!(group, LinkGroup::Web | LinkGroup::Video) {
+                    assert_eq!(sparse.lines[row].to_string().chars().nth(col), Some(icon));
+                }
+            }
+            assert!(full.targets.is_empty() && sparse.targets.is_empty());
+        }
     }
 
     #[test]
@@ -1337,6 +1618,7 @@ mod tests {
         let mut app = App::new(events).unwrap();
         app.select_project(Some("work"));
         assert_eq!(app.selected_task().unwrap().task.work.design_docs, docs);
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert_eq!(
@@ -1407,6 +1689,7 @@ mod tests {
         app.select_project(Some("work"));
         let work = &app.selected_task().unwrap().task.work;
         assert_eq!(references::title_links(work).next().unwrap().url, url);
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
         let cache = dir.path().join("titles.json");
         let titles = serde_json::json!({(url): {"title": "Integration build", "fetched_at": 1000}});
         std::fs::write(&cache, titles.to_string()).unwrap();
@@ -1418,7 +1701,7 @@ mod tests {
         let text: String = (link.area.x..link.area.right())
             .map(|x| buffer[(x, link.area.y)].symbol())
             .collect();
-        assert_eq!(text, " [Nightly] Integration build");
+        assert_eq!(text, "\u{2002}[Nightly] Integration build");
 
         open_edit_form(&mut app);
         open_reference_editor(&mut app.form);
@@ -1434,7 +1717,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_titles_stay_compact_and_keep_each_pr_linked_without_changing_tasks() {
+    fn expanded_titles_wrap_and_keep_each_pr_linked_without_changing_tasks() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.form.values = ["Original task".into(), "work".into()];
@@ -1445,7 +1728,12 @@ mod tests {
         let before = std::fs::read_to_string(&app.path).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert_eq!(app.row_heights, [2], "cold start still shows PR numbers");
+        assert_eq!(
+            app.row_heights,
+            [1],
+            "cold start keeps the PR count on one line"
+        );
+        assert!(app.hyperlinks.is_empty());
         let path = dir.path().join("pr-titles.json");
         let cache = serde_json::json!({
             "https://github.com/ZiplineTeam/FlightSystems/pull/64310": {"title": "Camera 改善 observation interfaces ".repeat(4), "fetched_at": 1000, "pr_status": "merged"},
@@ -1453,6 +1741,7 @@ mod tests {
         });
         std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
         app.pr_titles = pr_titles::Cache::load(path);
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
         for width in [100, 80, 45] {
             let height = if width == 45 { 14 } else { 12 };
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1466,19 +1755,18 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect();
-            assert!(text.contains(" #64310 "));
+            assert!(text.contains("\u{2002}#64310 "));
             let links_x = app.hyperlinks[0].area.x;
-            assert_eq!(app.row_heights[0], 2);
-            if width == 45 {
-                assert!(!text.contains("Camera"));
-            } else {
-                assert!(text.contains("Camera"));
+            assert!(app.row_heights[0] > 2);
+            assert!(text.contains("Camera"));
+            if width > 45 {
                 let link = &app.hyperlinks[0];
                 let buffer = terminal.backend().buffer();
                 let marker = &buffer[(link.area.x, link.area.y)];
                 let number = &buffer[(link.area.x + 2, link.area.y)];
                 let badge = &buffer[(link.area.x + 9, link.area.y)];
-                let title = &buffer[(link.area.x + 11, link.area.y)];
+                let title = &buffer[(link.area.x, link.area.y + 1)];
+                assert_eq!(app.hyperlinks[1].url, link.url);
                 assert_eq!(marker.fg, number.fg);
                 assert_eq!(number.fg, Color::Rgb(114, 125, 134));
                 assert_eq!(badge.symbol(), "");
@@ -1504,13 +1792,17 @@ mod tests {
                 assert_eq!(pr_width, (usize::from(width) * 55 / 100).min(90));
                 assert!(text.contains("Agent"));
             }
-            let has_second_pr = |app: &App| {
+            let second_heading = |link: &Hyperlink, buffer: &ratatui::buffer::Buffer| {
+                link.url.ends_with("/pull/64311")
+                    && buffer[(link.area.x, link.area.y)].symbol() == "↳"
+            };
+            let has_second_pr = |app: &App, buffer: &ratatui::buffer::Buffer| {
                 app.hyperlinks
                     .iter()
-                    .any(|link| link.url.ends_with("/pull/64311"))
+                    .any(|link| second_heading(link, buffer))
             };
             for _ in 0..100 {
-                if has_second_pr(&app) {
+                if has_second_pr(&app, terminal.backend().buffer()) {
                     break;
                 }
                 handle_key_event(
@@ -1521,14 +1813,14 @@ mod tests {
                 terminal.draw(|frame| draw(frame, &mut app)).unwrap();
             }
             assert!(
-                has_second_pr(&app),
+                has_second_pr(&app, terminal.backend().buffer()),
                 "second PR is not visible at width {width}: {:?}",
                 app.hyperlinks
             );
             let second = app
                 .hyperlinks
                 .iter()
-                .find(|link| link.url.ends_with("/pull/64311"))
+                .find(|link| second_heading(link, terminal.backend().buffer()))
                 .unwrap();
             let badge = &terminal.backend().buffer()[(second.area.x + 9, second.area.y)];
             assert_eq!(badge.symbol(), "");
@@ -1559,6 +1851,7 @@ mod tests {
         app.form.values = ["Linked task".into(), "work".into()];
         app.form.work.jira = "FSW-65048".into();
         app.form.work.prs = "#64310 > #64311; https://github.com/other/repo/pull/42".into();
+        app.form.work.design_docs = "https://example.org/notes".into();
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
         for key in ['*', 'j', '*'] {
@@ -1566,10 +1859,35 @@ mod tests {
         }
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert_eq!(app.hyperlinks.len(), 4, "each PR number has its own link");
-        let pr_rows: Vec<_> = app.hyperlinks[1..].iter().map(|link| link.area.y).collect();
+        assert!(app.hyperlinks.is_empty());
+        let rows: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rows.contains("\u{2002}3  \u{2002}1       \u{2002}1"));
+        assert!(!rows.contains("#64310"));
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert_eq!(app.hyperlinks.len(), 5, "expanded links keep each target");
+        let buffer = terminal.backend().buffer();
+        for (target, name) in [(0, "PRs"), (3, "Jira"), (4, "Links")] {
+            let area = app.hyperlinks[target].area;
+            for (offset, ch) in name.chars().enumerate() {
+                let heading = &buffer[(area.x + offset as u16, area.y - 1)];
+                assert_eq!(heading.symbol(), ch.to_string());
+                assert!(heading.modifier.contains(Modifier::BOLD));
+            }
+            let rule = &buffer[(area.x + name.len() as u16 + 1, area.y - 1)];
+            assert_eq!(rule.symbol(), "─");
+            assert!(!rule.modifier.contains(Modifier::BOLD));
+            assert!(!buffer[(area.x, area.y)].modifier.contains(Modifier::BOLD));
+        }
+        let pr_rows: Vec<_> = app.hyperlinks[..3].iter().map(|link| link.area.y).collect();
         assert_eq!(pr_rows, [pr_rows[0], pr_rows[0] + 1, pr_rows[0] + 2]);
-        for (link, expected) in app.hyperlinks[1..].iter().zip(["#64310", "#64311", "#42"]) {
+        for (link, expected) in app.hyperlinks[..3].iter().zip(["#64310", "#64311", "#42"]) {
             let label = (link.area.x..link.area.right())
                 .map(|x| terminal.backend().buffer()[(x, link.area.y)].symbol())
                 .collect::<String>();
@@ -1578,7 +1896,7 @@ mod tests {
             assert_eq!(parts.next(), Some(""));
             assert!(link.url.ends_with(&format!("/{}", &expected[1..])));
         }
-        let link = &app.hyperlinks[0];
+        let link = &app.hyperlinks[3];
         assert_eq!(
             link.url,
             "https://flyzipline.atlassian.net/browse/FSW-65048"
@@ -1586,7 +1904,7 @@ mod tests {
         let label = (link.area.x..link.area.right())
             .map(|x| terminal.backend().buffer()[(x, link.area.y)].symbol())
             .collect::<String>();
-        assert_eq!(label, " FSW-65048");
+        assert_eq!(label, "\u{2002}FSW-65048");
         handle_key(&mut app, KeyCode::Enter).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let urls: std::collections::BTreeSet<_> = app
@@ -1594,13 +1912,17 @@ mod tests {
             .iter()
             .map(|link| link.url.as_str())
             .collect();
-        assert_eq!(urls.len(), 4);
+        assert_eq!(urls.len(), 5);
+        assert!(urls.contains("https://example.org/notes"));
         assert!(urls.contains("https://github.com/other/repo/pull/42"));
         assert!(urls.contains("https://github.com/ZiplineTeam/FlightSystems/pull/64310"));
         let mut painter = super::super::hyperlinks::LinkPainter::default();
         painter
             .encode(terminal.backend().buffer(), &app.hyperlinks)
             .unwrap();
+        handle_key(&mut app, KeyCode::Char('L')).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(app.hyperlinks.is_empty(), "L hides all targets again");
         handle_key(&mut app, KeyCode::Char('e')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert!(app.hyperlinks.is_empty());
@@ -1918,9 +2240,9 @@ mod tests {
             positions.windows(2).enumerate().all(|(index, pair)| {
                 let outline =
                     usize::from(index == app.selected) + usize::from(index + 1 == app.selected);
-                pair[1] == pair[0] + 3 + outline
+                pair[1] == pair[0] + 1 + outline
             }),
-            "three PR lines per task, with extra space only for the selection outline"
+            "one packed line per task, with extra space only for the selection outline"
         );
         for header in [
             "Features (1)",

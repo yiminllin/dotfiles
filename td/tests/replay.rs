@@ -10,6 +10,7 @@ fn replays_create_update_done_delete_order() {
             "2026-06-07T10:00:00Z",
             Event::TaskCreated {
                 description: "write td".to_string(),
+                title: None,
                 project: Some("dotfiles".to_string()),
                 priority: Some("H".to_string()),
                 estimate: None,
@@ -24,6 +25,7 @@ fn replays_create_update_done_delete_order() {
             "2026-06-07T11:00:00Z",
             Event::TaskUpdated {
                 description: Some("write rust td".to_string()),
+                title: None,
                 project: None,
                 priority: None,
                 estimate: Some("D".to_string()),
@@ -59,6 +61,7 @@ fn lookup_accepts_unambiguous_task_and_imported_uuid_prefixes() {
         "2026-06-07T10:00:00Z",
         Event::TaskCreated {
             description: "imported".to_string(),
+            title: None,
             project: None,
             priority: None,
             estimate: None,

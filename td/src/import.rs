@@ -79,6 +79,7 @@ pub fn load_taskwarrior_import(
             created_at,
             Event::TaskCreated {
                 description: task.description,
+                title: None,
                 project: clean_string(task.project),
                 priority: clean_string(task.priority),
                 estimate: task.estimate.as_ref().and_then(value_string),

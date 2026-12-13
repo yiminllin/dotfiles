@@ -19,6 +19,7 @@ fn missing_metadata_is_uncategorized_but_explicit_features_stay_features() {
                 "test",
                 Event::TaskCreated {
                     description: "Existing work".into(),
+                    title: None,
                     project: Some("work".into()),
                     priority: None,
                     estimate: None,
@@ -37,6 +38,7 @@ fn missing_metadata_is_uncategorized_but_explicit_features_stay_features() {
             "test",
             Event::TaskUpdated {
                 description: None,
+                title: None,
                 project: None,
                 priority: None,
                 estimate: None,
@@ -79,6 +81,7 @@ fn legacy_states_load_as_shared_states_without_rewriting_the_log() {
             "test",
             Event::TaskCreated {
                 description: "Existing work".into(),
+                title: None,
                 project: Some("work".into()),
                 priority: None,
                 estimate: None,
@@ -94,6 +97,7 @@ fn legacy_states_load_as_shared_states_without_rewriting_the_log() {
             "test",
             Event::TaskUpdated {
                 description: None,
+                title: None,
                 project: None,
                 priority: None,
                 estimate: None,
@@ -132,6 +136,7 @@ fn old_updates_load_and_unrelated_edits_preserve_work_details() {
         "test",
         Event::TaskCreated {
             description: "Review startup".into(),
+            title: None,
             project: Some("work".into()),
             priority: None,
             estimate: None,
@@ -152,6 +157,7 @@ fn old_updates_load_and_unrelated_edits_preserve_work_details() {
         "test",
         Event::TaskUpdated {
             description: None,
+            title: None,
             project: None,
             priority: None,
             estimate: None,

@@ -49,11 +49,11 @@ impl Template {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::PrReview => "",
+            Self::PrReview => references::Kind::Pr.icon(),
             Self::Improvement | Self::CodeIdea | Self::Reading | Self::Recurring => {
                 project_entry(self.project())
             }
-            Self::Feature => "",
+            Self::Feature => references::Kind::Jira.icon(),
             Self::DocumentReview => "",
         }
     }
@@ -174,10 +174,11 @@ impl QuickAdd {
 
     fn fields(&self) -> &[usize] {
         match self.template {
-            Template::DocumentReview => &[0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD],
-            Template::CodeIdea => &[0, STATE_FIELD],
+            Template::DocumentReview => &[0, LINKS_FIELD, STATE_FIELD, CATEGORY_FIELD, TITLE_FIELD],
+            Template::CodeIdea => &[0, STATE_FIELD, TITLE_FIELD],
             Template::Reading => &[LINKS_FIELD, STATE_FIELD],
-            Template::Recurring => &[0, CADENCE_FIELD],
+            Template::Recurring => &[0, CADENCE_FIELD, TITLE_FIELD],
+            Template::Improvement => &[0, STATE_FIELD, CATEGORY_FIELD, TITLE_FIELD],
             _ => &[0, STATE_FIELD, CATEGORY_FIELD],
         }
     }
@@ -218,7 +219,7 @@ impl QuickAdd {
             return Ok((form, String::new()));
         }
         let input = form.values[0].trim().to_string();
-        if input.is_empty() {
+        if input.is_empty() && !(self.template.multiline() && !form.title.trim().is_empty()) {
             return Err("Enter the required text or reference.");
         }
         let reference = match self.template {
@@ -404,7 +405,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
         }
         KeyCode::Esc => quick.confirm_discard = true,
         KeyCode::Enter
-            if quick.form.is_text() && quick.form.insert && quick.template.multiline() =>
+            if quick.form.active == 0 && quick.form.insert && quick.template.multiline() =>
         {
             quick.form.edit_description(key);
             quick.error.clear();
@@ -453,7 +454,8 @@ fn submit(app: &mut App) -> Result<()> {
             quick.error = error.into();
             quick.focus(
                 if quick.template == Template::DocumentReview
-                    && !quick.form.values[0].trim().is_empty()
+                    && (!quick.form.values[0].trim().is_empty()
+                        || !quick.form.title.trim().is_empty())
                 {
                     1
                 } else {
@@ -598,22 +600,38 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     }
     let inner = popup_panel(frame, &title);
     let width = inner.width as usize;
+    let mut lines = Vec::new();
+    let mut cursor = None;
     let has_text = quick.fields()[0] == 0;
-    let (mut lines, cursor) = if has_text {
-        let (mut lines, cursor) = form_text_lines(
+    if quick.template.multiline() {
+        let (title, position) =
+            form_text_lines(&quick.form, TITLE_FIELD, width, UiField::Title.label(), 1);
+        lines.extend(title);
+        if quick.form.active == TITLE_FIELD {
+            cursor = Some(position);
+        }
+    }
+    if has_text {
+        let (description, (x, y)) = form_text_lines(
             &quick.form,
+            0,
             width,
             quick.template.input_label(),
             FORM_TEXT_ROWS,
         );
+        if quick.form.active == 0 {
+            cursor = Some((x, lines.len() + y));
+        }
+        lines.extend(description);
         lines.push(form_divider(width));
-        (lines, cursor)
-    } else {
-        (Vec::new(), (0, 0))
-    };
+    }
     let field_start = lines.len();
     let state = quick.form.state;
-    for &field in &quick.fields()[usize::from(has_text)..] {
+    for &field in quick
+        .fields()
+        .iter()
+        .filter(|&&field| field != 0 && field != TITLE_FIELD)
+    {
         let (label, value) = match field {
             LINKS_FIELD => (UiField::Links, "Enter to manage"),
             STATE_FIELD => (UiField::State, state.label()),
@@ -670,8 +688,8 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(footer_height.min(inner.height.saturating_sub(1))),
     ])
     .areas(inner);
-    let focus = if has_text && quick.active == 0 {
-        cursor.1
+    let focus = if let Some((_, y)) = cursor {
+        y
     } else if let Some(choice) = selected {
         if lines.len() <= body.height as usize {
             lines.len() - 1
@@ -683,17 +701,13 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     };
     let scroll = focus.saturating_sub(body.height.saturating_sub(1) as usize);
     frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
-    if has_text
-        && quick.active == 0
-        && !quick.confirm_discard
-        && !quick.is_saving()
-        && body.width > 0
-        && body.height > 0
-    {
-        frame.set_cursor_position((
-            body.x + (cursor.0 as u16).min(body.width - 1),
-            body.y + (cursor.1 - scroll) as u16,
-        ));
+    if let Some((x, y)) = cursor {
+        if !quick.confirm_discard && !quick.is_saving() && body.width > 0 && body.height > 0 {
+            frame.set_cursor_position((
+                body.x + (x as u16).min(body.width - 1),
+                body.y + (y - scroll) as u16,
+            ));
+        }
     }
     let [error, help_area] = Layout::vertical([
         Constraint::Length(u16::from(!quick.error.is_empty()).min(footer.height)),

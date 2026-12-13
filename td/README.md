@@ -192,9 +192,10 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `a`: open the add form
 - `A` (Shift+a): add from a preset template
 - `e`: open the edit form for the selected task
+- `L`: expand or collapse links for the selected task
 - `c`: open or jump to the task's Pi chat. Opening a new agent window moves a pending task to In progress.
 - `C`: agent settings; Session ID + Enter links through Agent Board, `dd` unlinks
-- `y`: copy the selected task's full description to the clipboard.
+- `y`: copy the selected task's title and description to the clipboard.
   Uses tmux clipboard forwarding inside tmux, or OSC 52 otherwise. Your terminal
   must allow clipboard writes; this also works over SSH.
 - `m`: mark/unmark the current pending task for merging; move and press `m` on
@@ -208,7 +209,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - Esc on the dashboard: clear an applied filter first. With no filter, return to All projects or quit if already there.
 - `q`: quit from any task list
 
-Merge mode shows `[1]` for the task that keeps its ID and metadata, and `+2`, `+3`, … for tasks that join it. Merging joins descriptions with a single line break, in marking order. All fields remain editable in the preview. Saving soft-deletes
+Merge mode shows `[1]` for the task that keeps its ID and metadata, and `+2`, `+3`, … for tasks that join it. Merging keeps the first task's title and appends the other tasks' titles and descriptions in marking order. All fields remain editable in the preview. Saving soft-deletes
 the other tasks, preserving their original data in the event log. Completed tasks
 cannot be marked. Selection and preview do not write changes.
 
@@ -254,7 +255,7 @@ Templates start with No state. Bare PR numbers use FlightSystems; bare Jira numb
 Improve tasks default to Uncategorized.
 
 Templates use the same editing keys as ordinary add. Type or paste the input;
-multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line PR and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
+multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line Title, PR, and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
 accepts the current link and moves to State. Choose a state with its bracketed letter or the arrows.
 Choose a category with the displayed number or the arrows. Text fields support the same Vim keys.
 Esc leaves insert mode, then `:wq` and Enter save. `:q!` and Enter discard.
@@ -326,7 +327,7 @@ This name takes priority over fetched titles. Pass `''` to clear it.
 
 ### Cached link titles and PR status
 
-GitHub PR links start with ``. Child PRs in a stack are indented and start with `↳`.
+GitHub PR links start with ``. Child PRs in a stack are indented and start with `↳`.
 After the PR number, a colored icon shows `` Open, `` Draft, `` Queued, `` Merged,
 `` Closed, or `` Unknown. The title appears when there is room.
 
@@ -357,7 +358,7 @@ directory to keep test titles separate from your normal cache.
 
 ### Task fields
 
-Add, Edit, Merge, and Quick Add open in centered panels that stay in place as you move between fields. Long descriptions scroll inside their field. Only Description is required. Work and Improve offer their own category choices. Other projects and tasks without a project show Uncategorized. Work and Improve tasks default to Uncategorized,
+Add, Edit, Merge, and Quick Add open in centered panels that stay in place as you move between fields. Long descriptions scroll inside their field. Enter a Title, a Description, or both. Description forms start in Description; press Shift-Tab to reach Title. Existing tasks keep their descriptions and start with no title. Work and Improve offer their own category choices. Other projects and tasks without a project show Uncategorized. Work and Improve tasks default to Uncategorized,
 even from a focused category view. Use arrows, `j` / `k`, or Space for category
 and state. Use the displayed number for a category. Use `s` / `n` / `i` / `w` for state. Tab moves between fields. Enter on **Useful links** opens the reference editor.
 
@@ -465,7 +466,7 @@ same background, except for state badges. Unset or custom projects keep the term
 
 The table shows **State | Agent | Description | Links**. All projects adds the **Project** column after State.
 Project categories are filters, not columns.
-The first description line is bold. Continuation lines are indented. The full description wraps, including long words when needed.
+Only the title is bold. The description wraps in regular text. The Links column aligns counts by type: PRs (``), Jira tickets (``), documents (``), web links (``), and videos (``). Press `L` to see and open individual links, including links on Reading tasks. A Reading task saved from a URL shows a plain label instead of the raw URL.
 Ctrl-U/Ctrl-D move by screen lines so even descriptions taller than the popup can
 be read fully. `j`/`k` still move between tasks. The `>` marker identifies the
 selected line without changing category colors or intensity. Deleted tasks are

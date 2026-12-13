@@ -7,6 +7,26 @@ pub(super) enum Kind {
     Document,
 }
 
+impl Kind {
+    pub(super) const DASHBOARD_ORDER: [Self; 3] = [Self::Pr, Self::Jira, Self::Document];
+
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Self::Pr => "",
+            Self::Jira => "",
+            Self::Document => "",
+        }
+    }
+
+    pub(super) fn heading(self) -> &'static str {
+        match self {
+            Self::Pr => "PRs",
+            Self::Jira => "Jira",
+            Self::Document => "Other",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Artifact {
     kind: Kind,
@@ -21,8 +41,7 @@ impl Artifact {
 
     fn icon(&self) -> &'static str {
         match self.kind {
-            Kind::Jira => "",
-            Kind::Pr => "",
+            Kind::Jira | Kind::Pr => self.kind.icon(),
             Kind::Document => self.urls[0]
                 .strip_prefix("notes:")
                 .map_or_else(|| hyperlinks::web_link_kind(&self.urls[0]).1, note_icon),
@@ -51,7 +70,8 @@ fn link_key(kind: Kind, url: &str) -> String {
 }
 
 pub(super) fn link_label(icon: &str, label: &str) -> String {
-    format!("{icon} {label}")
+    // Keep a real cell for wide Nerd Font glyphs after terminal redraws.
+    format!("{icon}\u{2002}{label}")
 }
 
 fn note_path(token: &str) -> Option<&str> {
@@ -177,6 +197,18 @@ pub(super) fn title_links(work: &WorkDetails) -> impl Iterator<Item = Reference>
         })
 }
 
+pub(super) fn summary(work: &WorkDetails) -> String {
+    let links = display_links(work);
+    Kind::DASHBOARD_ORDER
+        .into_iter()
+        .filter_map(|kind| {
+            let count = links.iter().filter(|link| link.1 == kind).count();
+            (count > 0).then(|| format!("{}: {count}", kind.heading()))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 pub(super) fn display_links(
     work: &WorkDetails,
 ) -> Vec<(String, Kind, Option<Reference>, Option<String>)> {
@@ -198,17 +230,12 @@ pub(super) fn display_links(
             links.push((icon.into(), entry.kind, Some(reference), entry.tag.take()));
         }
     }
-    for (value, empty, icon, kind) in [
-        (
-            &work.jira,
-            jira_links(&work.jira).is_empty(),
-            "",
-            Kind::Jira,
-        ),
-        (&work.prs, pr_links(&work.prs).is_empty(), "", Kind::Pr),
+    for (value, empty, kind) in [
+        (&work.jira, jira_links(&work.jira).is_empty(), Kind::Jira),
+        (&work.prs, pr_links(&work.prs).is_empty(), Kind::Pr),
     ] {
         if empty && !value.trim().is_empty() {
-            links.push((link_label(icon, value.trim()), kind, None, None));
+            links.push((link_label(kind.icon(), value.trim()), kind, None, None));
         }
     }
     links
@@ -616,7 +643,7 @@ mod tests {
             .into_iter()
             .map(|(icon, ..)| icon)
             .collect();
-        assert_eq!(icons, ["", "", " ↳", " ↳", ""]);
+        assert_eq!(icons, ["", "", " ↳", " ↳", ""]);
     }
 
     #[test]
@@ -693,8 +720,8 @@ mod tests {
         editor.key(KeyCode::Enter);
         editor.apply(&mut work);
         let links = display_links(&work);
-        assert_eq!(links[0].0, "");
+        assert_eq!(links[0].0, "");
         assert_eq!(links[1].0, " ↳");
-        assert_eq!(links[2].0, "");
+        assert_eq!(links[2].0, "");
     }
 }

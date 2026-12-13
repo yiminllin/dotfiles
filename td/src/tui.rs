@@ -104,6 +104,7 @@ struct App {
     note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
+    expanded_links: Option<Uuid>,
     status: TaskStatus,
     filter: String,
     project: Option<&'static str>,
@@ -144,13 +145,15 @@ const PROJECT_FIELD: usize = 1;
 const STATE_FIELD: usize = 2;
 const LINKS_FIELD: usize = 3;
 const CATEGORY_FIELD: usize = 4;
-const CADENCE_FIELD: usize = 5;
-const TASK_FIELDS: [UiField; 5] = [
+const TITLE_FIELD: usize = 5;
+const CADENCE_FIELD: usize = 6;
+const TASK_FIELDS: [UiField; 6] = [
     UiField::Description,
     UiField::Project,
     UiField::State,
     UiField::Links,
     UiField::Category,
+    UiField::Title,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,6 +186,7 @@ impl Category {
 
 #[derive(Clone, Copy)]
 enum UiField {
+    Title,
     Description,
     Project,
     State,
@@ -195,6 +199,7 @@ enum UiField {
 impl UiField {
     fn label(self) -> &'static str {
         match self {
+            Self::Title => "Title",
             Self::Description => "Description",
             Self::Project => "Project",
             Self::State => "State",
@@ -207,7 +212,7 @@ impl UiField {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Description => "",
+            Self::Title | Self::Description => "",
             Self::Project => "",
             Self::State => "",
             Self::Links => "",
@@ -313,6 +318,7 @@ fn task_row_style(project: &str, index: usize) -> Style {
 #[derive(Clone, Default)]
 struct Form {
     values: [String; 2],
+    title: String,
     state: TaskState,
     active: usize,
     cursor: usize,
@@ -327,6 +333,7 @@ struct Form {
 impl Form {
     fn has_changes(&self, initial: &Self) -> bool {
         self.values != initial.values
+            || self.title != initial.title
             || self.state != initial.state
             || self.cadence != initial.cadence
             || self.work != initial.work
@@ -374,7 +381,7 @@ impl Form {
     }
 
     fn is_text(&self) -> bool {
-        self.active == 0
+        self.active == 0 || self.active == TITLE_FIELD
     }
 
     fn editing_mode(&self) -> &'static str {
@@ -388,7 +395,11 @@ impl Form {
     }
 
     fn text(&self) -> &str {
-        &self.values[0]
+        if self.active == TITLE_FIELD {
+            &self.title
+        } else {
+            &self.values[0]
+        }
     }
 
     fn choose(&mut self, forward: bool) {
@@ -472,13 +483,23 @@ impl Form {
     }
 
     fn edit_description(&mut self, key: KeyCode) {
+        let is_title = self.active == TITLE_FIELD;
+        let text = if is_title {
+            &mut self.title
+        } else {
+            &mut self.values[0]
+        };
+        let key = match key {
+            KeyCode::Char('\r' | '\n' | '\t') if is_title => KeyCode::Char(' '),
+            key => key,
+        };
         edit_text(
-            &mut self.values[0],
+            text,
             &mut self.cursor,
             &mut self.insert,
             &mut self.motions,
             key,
-            true,
+            !is_title,
         );
     }
 }
@@ -850,6 +871,7 @@ impl App {
             note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
+            expanded_links: None,
             status: TaskStatus::Pending,
             filter: String::new(),
             project: None,
@@ -957,7 +979,12 @@ impl App {
                             || self
                                 .work_category
                                 .is_none_or(|category| view.task.work.category == category))
-                        && (view.task.description.to_ascii_lowercase().contains(&filter)
+                        && (view
+                            .task
+                            .title
+                            .as_ref()
+                            .is_some_and(|title| title.to_ascii_lowercase().contains(&filter))
+                            || view.task.description.to_ascii_lowercase().contains(&filter)
                             || (self.project == Some("work")
                                 && ([
                                     &view.task.work.jira,
@@ -1355,7 +1382,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
     if key == KeyCode::Char('y') && matches!(app.mode, Mode::Normal) {
         app.clipboard = app
             .selected_task()
-            .map(|view| view.task.description.clone());
+            .map(|view| view.task.text().into_owned());
         return Ok(false);
     }
     match app.mode {
@@ -1399,7 +1426,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                             Mode::Normal
                         };
                 }
-                KeyCode::Enter if app.form.is_text() && app.form.insert => {
+                KeyCode::Enter if app.form.active == 0 && app.form.insert => {
                     app.form.edit_description(key);
                 }
                 KeyCode::Tab | KeyCode::Enter | KeyCode::BackTab => {
@@ -1635,6 +1662,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                     app,
                     Event::TaskUpdated {
                         description: None,
+                        title: None,
                         project: None,
                         priority: None,
                         estimate: None,
@@ -1649,6 +1677,11 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         KeyCode::Char('g') if repeated => app.selected = 0,
         KeyCode::Char('z') if repeated => app.center_selected_task = true,
+        KeyCode::Char('L') => {
+            let id = app.selected_task().map(|view| view.task.id);
+            app.expanded_links = id.filter(|_| id != app.expanded_links);
+            app.selected_line = 0;
+        }
         KeyCode::Char(prefix @ ('g' | 'z')) => app.list_prefix = Some(prefix),
         KeyCode::Char('G') => {
             app.selected = app.visible_tasks().len().saturating_sub(1);
@@ -1735,7 +1768,15 @@ fn open_merge_form(app: &mut App) {
         .merge_ids
         .iter()
         .filter_map(|id| app.tasks.iter().find(|view| view.task.id == *id))
-        .map(|view| view.task.description.as_str())
+        .enumerate()
+        .map(|(index, view)| {
+            if index == 0 {
+                std::borrow::Cow::Borrowed(view.task.description.as_str())
+            } else {
+                view.task.text()
+            }
+        })
+        .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
     open_task_form(app, id);
@@ -1761,6 +1802,7 @@ fn open_task_form(app: &mut App, id: Uuid) {
                 task.description.clone(),
                 task.project.clone().unwrap_or_default(),
             ],
+            title: task.title.clone().unwrap_or_default(),
             state: task.state,
             cadence: task.cadence,
             work: task.work.clone(),
@@ -1775,6 +1817,7 @@ fn open_task_form(app: &mut App, id: Uuid) {
 fn work_update(work: WorkDetails) -> Event {
     Event::TaskUpdated {
         description: None,
+        title: None,
         project: None,
         priority: None,
         estimate: None,
@@ -1792,7 +1835,8 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
         .values
         .clone()
         .map(|value| value.trim().to_string());
-    if description.is_empty() {
+    let title = app.form.title.trim();
+    if description.is_empty() && title.is_empty() {
         app.mode = Mode::Form(id);
         app.form.active = 0;
         app.form.cursor = 0;
@@ -1811,6 +1855,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     let event = if id.is_some() {
         Event::TaskUpdated {
             description: Some(description),
+            title: (title != app.initial_form.title).then(|| title.to_owned()),
             project: Some(project),
             priority: None,
             estimate: None,
@@ -1824,6 +1869,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     } else {
         Event::TaskCreated {
             description,
+            title: (!title.is_empty()).then(|| title.to_owned()),
             project: Some(project).filter(|value| !value.is_empty()),
             priority: None,
             estimate: None,
@@ -1844,6 +1890,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
             "tui",
             Event::TaskUpdated {
                 description: None,
+                title: None,
                 project: None,
                 priority: None,
                 estimate: None,
@@ -1926,6 +1973,7 @@ fn set_selected_state(app: &mut App, state: TaskState) -> Result<()> {
         let id = view.task.id;
         let event = Event::TaskUpdated {
             description: None,
+            title: None,
             project: None,
             priority: None,
             estimate: None,
@@ -2368,8 +2416,8 @@ impl TaskBorders {
     }
 }
 
-fn task_description_style(style: Style, first: bool, no_state: bool, done: bool) -> Style {
-    let style = if first && !no_state {
+fn task_description_style(style: Style, is_title: bool, no_state: bool, done: bool) -> Style {
+    let style = if is_title {
         style.add_modifier(Modifier::BOLD)
     } else {
         style.remove_modifier(Modifier::BOLD)
@@ -2449,12 +2497,15 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
     let width = panel.width as usize;
     let labels = TASK_FIELDS;
     let (description_lines, description_cursor) =
-        form_text_lines(form, width, UiField::Description.label(), FORM_TEXT_ROWS);
-    let mut fields: Vec<_> = (0..description_lines.len())
-        .map(|line| (0, Some(line)))
+        form_text_lines(form, 0, width, UiField::Description.label(), FORM_TEXT_ROWS);
+    let (title_lines, title_cursor) =
+        form_text_lines(form, TITLE_FIELD, width, UiField::Title.label(), 1);
+    let mut fields: Vec<_> = (0..title_lines.len())
+        .map(|line| (TITLE_FIELD, Some(line)))
+        .chain((0..description_lines.len()).map(|line| (0, Some(line))))
         .collect();
     fields.push((0, None));
-    fields.extend((1..labels.len()).map(|index| (index, None)));
+    fields.extend((1..TITLE_FIELD).map(|index| (index, None)));
     let [inner, footer] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(if discard {
@@ -2499,6 +2550,8 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
             *index == form.active
                 && if *index == 0 {
                     *choice == Some(description_cursor.1)
+                } else if *index == TITLE_FIELD {
+                    *choice == Some(title_cursor.1)
                 } else {
                     choice.is_none()
                         || inner.height as usize > choice_count
@@ -2517,22 +2570,20 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
     for (line, field) in visible.enumerate() {
         let (index, choice) = fields[field];
         let row = Rect::new(inner.x, inner.y + line as u16, inner.width, 1);
-        if index == 0 {
-            let Some(description_line) = choice else {
+        if index == 0 || index == TITLE_FIELD {
+            let (text_lines, cursor) = if index == TITLE_FIELD {
+                (&title_lines, title_cursor)
+            } else {
+                (&description_lines, description_cursor)
+            };
+            let Some(text_line) = choice else {
                 frame.render_widget(Paragraph::new(form_divider(width)), row);
                 continue;
             };
-            frame.render_widget(
-                Paragraph::new(description_lines[description_line].clone()),
-                row,
-            );
-            if !discard
-                && form.is_text()
-                && description_line == description_cursor.1
-                && row.width > 0
-            {
+            frame.render_widget(Paragraph::new(text_lines[text_line].clone()), row);
+            if !discard && form.active == index && text_line == cursor.1 && row.width > 0 {
                 frame.set_cursor_position((
-                    row.x + description_cursor.0.min(row.width as usize - 1) as u16,
+                    row.x + cursor.0.min(row.width as usize - 1) as u16,
                     row.y,
                 ));
             }
@@ -2567,20 +2618,7 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
             STATE_FIELD => form.state.label(),
             CATEGORY_FIELD => form.category().label(),
             LINKS_FIELD => {
-                reference_labels = references::display_links(&form.work)
-                    .into_iter()
-                    .map(|(icon, _, reference, tag)| match reference {
-                        Some(reference) => {
-                            let label = match tag {
-                                Some(tag) => format!("[{tag}] {}", reference.label),
-                                None => reference.label,
-                            };
-                            references::link_label(&icon, &label)
-                        }
-                        None => icon,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("  ");
+                reference_labels = references::summary(&form.work);
                 if reference_labels.is_empty() {
                     "-"
                 } else {
@@ -2733,21 +2771,28 @@ fn form_option_style(selected: bool) -> Style {
 
 fn form_text_lines(
     form: &Form,
+    field: usize,
     width: usize,
     label: &str,
     rows: usize,
 ) -> (Vec<Line<'static>>, (usize, usize)) {
-    let active = form.is_text();
-    let (lines, (x, y)) = wrapped_form_text(form.text(), form.cursor, width.saturating_sub(2));
+    let active = form.active == field;
+    let text = if field == TITLE_FIELD {
+        &form.title
+    } else {
+        &form.values[0]
+    };
+    let cursor = if active { form.cursor } else { 0 };
+    let (lines, (x, y)) = wrapped_form_text(text, cursor, width.saturating_sub(2));
     let scroll = if active {
         y.saturating_sub(rows - 1)
     } else {
         0
     };
     // A trailing empty row can be reserved just for the cursor after an exact-width line.
-    let cursor_row = form.cursor == form.text().len()
-        && !form.text().is_empty()
-        && !form.text().ends_with('\n')
+    let cursor_row = cursor == text.len()
+        && !text.is_empty()
+        && !text.ends_with('\n')
         && lines.last().is_some_and(String::is_empty);
     let below = (lines.len() - usize::from(cursor_row)).saturating_sub(scroll + rows);
     let (badge, compact) = match (scroll, below) {
@@ -2793,11 +2838,14 @@ fn form_text_lines(
         }
     }
     let mut result = vec![heading];
-    result.extend(
-        lines
-            .into_iter()
-            .map(|line| Line::from(format!("  {line}"))),
-    );
+    result.extend(lines.into_iter().map(|line| {
+        let style = if field == TITLE_FIELD {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        Line::styled(format!("  {line}"), style)
+    }));
     (result, (x + 2, y - scroll + 1))
 }
 
@@ -2960,6 +3008,7 @@ mod tests {
                 "test",
                 Event::TaskCreated {
                     description: "Existing improve task".into(),
+                    title: None,
                     project: Some("improve".into()),
                     priority: None,
                     estimate: None,
@@ -3162,16 +3211,16 @@ mod tests {
         let mut form = Form::default();
         form.values[0] = "abc工作👩‍💻\ntail".into();
         form.cursor = form.values[0].len();
-        let (lines, cursor) = form_text_lines(&form, 6, "Description", 3);
+        let (lines, cursor) = form_text_lines(&form, 0, 6, "Description", 3);
         assert_eq!(
             lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
             [">  Description:", "  👩‍💻", "  tail", "  "]
         );
         assert_eq!(cursor, (2, 3));
         form.cursor = 3;
-        assert_eq!(form_text_lines(&form, 6, "Description", 3).1, (2, 2));
+        assert_eq!(form_text_lines(&form, 0, 6, "Description", 3).1, (2, 2));
         form.cursor = 0;
-        assert_eq!(form_text_lines(&form, 6, "Description", 3).1, (2, 1));
+        assert_eq!(form_text_lines(&form, 0, 6, "Description", 3).1, (2, 1));
     }
 
     #[test]
@@ -3184,7 +3233,7 @@ mod tests {
             (form.text().len(), "[↑ 2 above]"),
         ] {
             form.cursor = cursor;
-            let (lines, _) = form_text_lines(&form, 80, "Description", FORM_TEXT_ROWS);
+            let (lines, _) = form_text_lines(&form, 0, 80, "Description", FORM_TEXT_ROWS);
             assert_eq!(lines.len(), 6); // Heading plus five description rows.
             assert_eq!(lines[0].to_string(), format!(">  Description:  {marker}"));
             assert_eq!(lines[0].spans.last().unwrap().style.bg, Some(accent()));
@@ -3665,12 +3714,54 @@ mod tests {
     }
 
     #[test]
+    fn explicit_title_is_the_only_bold_task_text() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.form.values[0] = "Legacy body\nSecond line".into();
+        app.form.state = TaskState::Next;
+        save_form(&mut app, None).unwrap();
+        let id = app.tasks[0].task.id;
+        let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+        let bold = |buffer: &ratatui::buffer::Buffer, word: &str| {
+            buffer
+                .content
+                .windows(word.len())
+                .find(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>() == word)
+                .unwrap()
+                .iter()
+                .all(|cell| cell.modifier.contains(Modifier::BOLD))
+        };
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(!bold(terminal.backend().buffer(), "Legacy body"));
+        open_task_form(&mut app, id);
+        assert!(app.form.title.is_empty());
+        handle_key(&mut app, KeyCode::BackTab).unwrap();
+        for ch in "iExplicit title".chars() {
+            handle_key(&mut app, KeyCode::Char(ch)).unwrap();
+        }
+        handle_key(&mut app, KeyCode::Enter).unwrap();
+        assert_eq!(app.form.active, 0);
+        write_and_quit(&mut app);
+        assert_eq!(app.tasks[0].task.title.as_deref(), Some("Explicit title"));
+        assert_eq!(app.tasks[0].task.description, "Legacy body\nSecond line");
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(bold(terminal.backend().buffer(), "Explicit title"));
+        assert!(!bold(terminal.backend().buffer(), "Legacy body"));
+        app.filter = "explicit title".into();
+        assert_eq!(app.visible_tasks().len(), 1);
+        open_task_form(&mut app, id);
+        app.form.title.clear();
+        write_and_quit(&mut app);
+        assert_eq!(app.tasks[0].task.title, None);
+    }
+
+    #[test]
     fn empty_description_and_cancel_do_not_write() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
         handle_key(&mut app, KeyCode::BackTab).unwrap();
-        assert_eq!(app.form.active, CATEGORY_FIELD);
+        assert_eq!(app.form.active, TITLE_FIELD);
         write_and_quit(&mut app);
         assert!(matches!(app.mode, Mode::Form(None)));
         assert_eq!(app.form.active, 0);
@@ -3902,7 +3993,8 @@ mod tests {
             (KeyCode::Enter, STATE_FIELD),
             (KeyCode::Enter, LINKS_FIELD),
             (KeyCode::Tab, CATEGORY_FIELD),
-            (KeyCode::Tab, 0),
+            (KeyCode::Tab, TITLE_FIELD),
+            (KeyCode::Enter, 0),
         ] {
             handle_key(&mut app, key).unwrap();
             assert_eq!(app.form.active, active);
@@ -4493,26 +4585,7 @@ mod tests {
                             }));
                         }
                     }
-                    for link in &app.hyperlinks {
-                        let label: String = (link.area.x..link.area.right())
-                            .map(|x| buffer[(x, link.area.y)].symbol())
-                            .collect();
-                        assert!(!label.trim().is_empty());
-                        assert!(link.url.ends_with("FSW-12345") || link.url.ends_with("/64310"));
-                    }
-                    if project == "work" {
-                        assert_eq!(
-                            app.hyperlinks
-                                .iter()
-                                .filter(|link| link.url.ends_with("/64310"))
-                                .count(),
-                            2
-                        );
-                        assert!(app
-                            .hyperlinks
-                            .iter()
-                            .any(|link| link.url.ends_with("FSW-12345")));
-                    }
+                    assert!(app.hyperlinks.is_empty());
                 }
             }
         }

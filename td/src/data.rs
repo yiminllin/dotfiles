@@ -33,6 +33,8 @@ pub struct EventEnvelope {
 pub enum Event {
     TaskCreated {
         description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         project: Option<String>,
         priority: Option<String>,
         estimate: Option<String>,
@@ -46,6 +48,8 @@ pub enum Event {
     },
     TaskUpdated {
         description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         project: Option<String>,
         priority: Option<String>,
         estimate: Option<String>,
@@ -123,6 +127,8 @@ impl Cadence {
 pub struct Task {
     pub id: Uuid,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(skip)]
     pub(crate) original_description: String,
     pub project: Option<String>,
@@ -147,6 +153,16 @@ pub struct Task {
 }
 
 impl Task {
+    pub(crate) fn text(&self) -> std::borrow::Cow<'_, str> {
+        match self.title.as_deref() {
+            Some(title) if !self.description.is_empty() => {
+                format!("{title}\n{}", self.description).into()
+            }
+            Some(title) => title.into(),
+            None => self.description.as_str().into(),
+        }
+    }
+
     pub(crate) fn is_pinned_pending(&self) -> bool {
         self.pinned && self.status == TaskStatus::Pending
     }
@@ -453,6 +469,7 @@ mod tests {
                 "2026-01-30T12:00:00Z",
                 Event::TaskCreated {
                     description: "Recurring task".into(),
+                    title: None,
                     project: Some("recurring".into()),
                     priority: None,
                     estimate: None,
@@ -487,6 +504,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
     match &envelope.event {
         Event::TaskCreated {
             description,
+            title,
             project,
             priority,
             estimate,
@@ -499,6 +517,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                 Task {
                     id: envelope.task_id,
                     description: description.clone(),
+                    title: title.clone(),
                     original_description: description.clone(),
                     project: project.clone(),
                     priority: priority.clone(),
@@ -522,6 +541,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
         }
         Event::TaskUpdated {
             description,
+            title,
             project,
             priority,
             estimate,
@@ -535,6 +555,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                     task.description.clone_from(description);
                 }
                 for (field, update) in [
+                    (&mut task.title, title),
                     (&mut task.project, project),
                     (&mut task.priority, priority),
                     (&mut task.estimate, estimate),

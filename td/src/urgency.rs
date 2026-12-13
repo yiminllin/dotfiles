@@ -51,6 +51,7 @@ mod tests {
             "2026-01-01T00:00:00Z".to_string(),
             Event::TaskCreated {
                 description: "test".to_string(),
+                title: None,
                 project: None,
                 priority: None,
                 estimate: None,

@@ -72,6 +72,7 @@ fn legacy_state_migrates_on_replay_and_explicit_state_wins_without_rewriting_his
                 "test",
                 Event::TaskUpdated {
                     description: None,
+                    title: None,
                     project: None,
                     priority: None,
                     estimate: None,

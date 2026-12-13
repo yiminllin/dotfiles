@@ -152,7 +152,7 @@ pub fn run() -> Result<()> {
                         task.id,
                         task.state_label(),
                         task.project.as_deref().unwrap_or("-"),
-                        task.description,
+                        task.text(),
                         task.waiting_until
                             .map_or_else(String::new, |date| format!(" (next: {date})")),
                     );
@@ -206,6 +206,7 @@ pub fn run() -> Result<()> {
             Uuid::now_v7(),
             Event::TaskCreated {
                 description: nonempty_description(description)?,
+                title: None,
                 project: trim(fields.project).filter(|value| !value.is_empty()),
                 priority: None,
                 estimate: None,
@@ -259,6 +260,7 @@ pub fn run() -> Result<()> {
                 id,
                 Event::TaskUpdated {
                     description: description.map(nonempty_description).transpose()?,
+                    title: None,
                     project: trim(fields.project),
                     priority: None,
                     estimate: None,
@@ -282,7 +284,7 @@ pub fn run() -> Result<()> {
             if let Some(target) = &target {
                 eprint!(
                     "Complete {:?} and close {}? Unsaved work may be lost. [y/N] ",
-                    task.description,
+                    task.text(),
                     target.label()
                 );
                 std::io::stderr().flush()?;
