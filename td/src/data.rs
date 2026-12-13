@@ -163,8 +163,12 @@ impl Task {
         }
     }
 
+    pub(crate) fn can_pin(&self) -> bool {
+        self.status == TaskStatus::Pending && self.cadence.is_none()
+    }
+
     pub(crate) fn is_pinned_pending(&self) -> bool {
-        self.pinned && self.status == TaskStatus::Pending
+        self.pinned && self.can_pin()
     }
 
     pub fn state_label(&self) -> &'static str {

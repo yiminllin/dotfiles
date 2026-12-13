@@ -1015,6 +1015,7 @@ impl App {
             tasks.sort_by_key(|view| {
                 (
                     view.task.status != TaskStatus::Completed,
+                    view.task.cadence.is_none(),
                     !view.task.is_pinned_pending(),
                 )
             });
@@ -1662,10 +1663,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Char('s') if app.selected_task().is_some() => open_state_picker(app),
         KeyCode::Char('S') => cycle_state(app)?,
         KeyCode::Char('*') => {
-            if let Some(view) = app
-                .selected_task()
-                .filter(|view| view.task.status == TaskStatus::Pending)
-            {
+            if let Some(view) = app.selected_task().filter(|view| view.task.can_pin()) {
                 append_selected(
                     app,
                     Event::TaskUpdated {
@@ -3379,6 +3377,53 @@ mod tests {
             handle_key(&mut app, KeyCode::BackTab).unwrap();
             assert_eq!(app.selected_task().unwrap().task.description, expected);
             assert!(std::mem::take(&mut app.center_selected_task));
+        }
+    }
+
+    #[test]
+    fn recurring_tasks_rank_between_recent_done_and_pins() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for (description, state) in [
+            ("done", TaskState::None),
+            ("pinned", TaskState::InProgress),
+            ("active", TaskState::InProgress),
+            ("recurring", TaskState::Next),
+        ] {
+            app.form.values[0] = description.into();
+            app.form.state = state;
+            app.form.cadence = (description == "recurring").then_some(crate::data::Cadence::Daily);
+            save_form(&mut app, None).unwrap();
+            app.selected = app
+                .visible_tasks()
+                .iter()
+                .position(|view| view.task.description == description)
+                .unwrap();
+            match description {
+                "done" => pick_task_state(&mut app, 'd'),
+                "pinned" => {
+                    handle_key(&mut app, KeyCode::Char('*')).unwrap();
+                }
+                _ => (),
+            }
+        }
+
+        for state in [TaskState::Next, TaskState::Waiting] {
+            let tasks = app.visible_tasks();
+            assert_eq!(
+                tasks
+                    .iter()
+                    .map(|view| view.task.description.as_str())
+                    .collect::<Vec<_>>(),
+                ["done", "recurring", "pinned", "active"]
+            );
+            assert_eq!(tasks[1].task.state, state);
+            app.selected = 1;
+            handle_key(&mut app, KeyCode::Char('*')).unwrap();
+            assert!(!app.selected_task().unwrap().task.pinned);
+            if state == TaskState::Next {
+                pick_task_state(&mut app, 'd');
+            }
         }
     }
 

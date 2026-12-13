@@ -197,7 +197,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("a / e / A", "Add / Edit / Add from template"),
     ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
-    ("*", "Pin or unpin the selected pending task"),
+    ("*", "Pin or unpin a non-recurring pending task"),
     ("c / C", "Open Pi chat / Agent settings"),
     ("R", "Open Diffview and Pi without a guide"),
     ("y", "Copy title and description"),
