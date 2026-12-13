@@ -96,6 +96,12 @@ class ReviewCLI(unittest.TestCase):
         match = re.search(r"set_active_guide_context\(vim.json.decode\('((?:\\.|[^'])*)'\)", nvim[1])
         return json.loads(ast.literal_eval("'" + match[1] + "'")), nvim
 
+    def run_deferred_agent(self, nvim):
+        match = re.search(r"vim.system\(vim.json.decode\('((?:\\.|[^'])*)'\)", nvim[2])
+        args = json.loads(ast.literal_eval("'" + match[1] + "'"))
+        subprocess.run(args, env=self.env, check=True, capture_output=True, timeout=10)
+        return next(call[-1] for call in self.recorded() if call[:2] == ["tmux", "split-window"])
+
     def test_local_opens_before_agent_and_pins_boundary(self):
         self.run_fish("review")
         context, nvim = self.context()
@@ -120,6 +126,46 @@ class ReviewCLI(unittest.TestCase):
         self.assertIn(str(guide_dir / "guide.json.tmp"), bootstrap)
         self.assertIn("Do not ask for this permission again", bootstrap)
         self.assertNotIn("Stay within", bootstrap)
+
+    def test_quick_pr_opens_pinned_diff_and_fresh_pi_without_guide(self):
+        self.env.update(TD_PI_SESSION_ID="full-session", TD_PI_AGENT_NAME="full-review")
+        self.run_fish("review --quick 42")
+        context, nvim = self.context()
+        self.assertEqual(context["diffview_rev_arg"], BASE + ".." + HEAD)
+        self.assertIsNone(context["path"])
+        self.assertIsNone(context["assistant_name"])
+        self.assertNotIn("open_review_tui", nvim[1])
+
+        launch = self.run_deferred_agent(nvim)
+        tmux = [call for call in self.recorded() if call[0] == "tmux"]
+        self.assertIn("--name 'quick_review:repo#42' --append-system-prompt", launch)
+        self.assertIn(BASE + ".." + HEAD, launch)
+        self.assertIn("Read-only GitHub queries for this PR", launch)
+        self.assertIn("does not authorize source edits, GitHub writes, login", launch)
+        self.assertNotIn("--review-dir", launch)
+        self.assertNotIn("--session", launch)
+        self.assertFalse(any(call[1] in ("send-keys", "list-panes") for call in tmux))
+        self.assertFalse((self.directory / "notes").exists())
+
+    def test_quick_local_review_uses_the_same_diff_as_full_review(self):
+        self.run_fish("review --quick")
+        quick_context, quick_nvim = self.context()
+        self.assertIn("quick_review:repo/feature/review", quick_nvim[2])
+        launch = self.run_deferred_agent(quick_nvim)
+        self.assertIn("authorizes read-only inspection of the pinned Git range", launch)
+        self.assertNotIn("Read-only GitHub queries", launch)
+        self.calls.write_text("")
+        self.run_fish("review")
+        full_context, full_nvim = self.context()
+        self.assertEqual(quick_context["diffview_rev_arg"], full_context["diffview_rev_arg"])
+        self.assertEqual(quick_nvim[1].split("; local args = ")[1],
+                         full_nvim[1].split("; local args = ")[1])
+
+    def test_quick_review_requires_tmux(self):
+        self.env.pop("TMUX", None)
+        result = self.run_fish("review --quick 42", expected_exit=1)
+        self.assertIn("--quick requires tmux and pi", result.stderr)
+        self.assertFalse(self.calls.exists())
 
     def test_pr_uses_fetched_revision_not_checked_out_branch(self):
         self.run_fish("review 42")
@@ -240,6 +286,19 @@ class ReviewCLI(unittest.TestCase):
                 self.assertLess(
                     calls.index(["rust_analyzer_json", "//sim/other:all", "//sim/physics:all"]), calls.index(nvim)
                 )
+
+    def test_quick_review_only_prepares_rust_when_requested(self):
+        self.rust_fixture()
+        self.run_fish("review --quick")
+        context, _ = self.context()
+        self.assertEqual((context["base_oid"], context["head_oid"]), (BASE, HEAD))
+        self.assertFalse(any(call[0] == "rust_analyzer_json" for call in self.recorded()))
+
+        self.calls.write_text("")
+        self.run_fish("review --quick --rust-target //sim/physics:all")
+        _, nvim = self.context()
+        calls = self.recorded()
+        self.assertLess(calls.index(["rust_analyzer_json", "//sim/physics:all"]), calls.index(nvim))
 
     def test_review_reuses_covered_graph_until_build_metadata_changes(self):
         root, crate = self.rust_fixture()

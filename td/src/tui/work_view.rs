@@ -199,6 +199,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("s / S", "State picker / Advance state through Done"),
     ("*", "Pin or unpin the selected pending task"),
     ("c / C", "Open Pi chat / Agent settings"),
+    ("R", "Open Diffview and Pi without a guide"),
     ("y", "Copy title and description"),
     ("L", "Expand or collapse links for this task"),
     ("m", "Mark tasks to merge"),

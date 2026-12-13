@@ -76,10 +76,30 @@ function __review_zoom_diff --argument-names caller
     and command tmux resize-pane -Z -t "$caller"
 end
 
-function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh
+function __review_split_pi --argument-names repo_root title caller boundary pi_args
+    set -l title_arg (__review_shell_string "$title")
+    set -l launch "tmux set-option -pt \"\$TMUX_PANE\" allow-passthrough off; tmux set-option -pt \"\$TMUX_PANE\" @pi_agent_name $title_arg; tmux select-pane -t \"\$TMUX_PANE\" -T $title_arg; exec pi --name $title_arg $pi_args"
+    set -l pane_id (command tmux split-window -d -v -l 40% -t "$caller" -P -F '#{pane_id}' -c "$repo_root" "$launch")
+    or return 1
+    command tmux set-option -pt "$pane_id" @pi_review_repo "$repo_root"
+    command tmux set-option -pt "$pane_id" @pi_review_boundary "$boundary"
+    __review_zoom_diff "$caller"
+    echo "review: started Pi in this window (prefix + z to show)"
+end
+
+function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh kind
     command -q pi; or return 1
     set -l caller (__review_caller)
     or return 1
+    if test -z "$bootstrap_path"
+        set -l pr_permission ''
+        if test "$kind" = pr
+            set pr_permission ' Read-only GitHub queries for this PR in its repository are also authorized using existing authentication.'
+        end
+        set -l context_arg (__review_shell_string "This is a quick Diffview review. The user authorizes read-only inspection of the pinned Git range $boundary and this repository without asking again.$pr_permission This permission does not authorize source edits, GitHub writes, login, credential inspection, unrelated network access, or changing the pinned range. Do not generate a review guide automatically.")
+        __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--append-system-prompt $context_arg"
+        return $status
+    end
     set -l existing (__review_find_pi "$repo_root" "$title" "$caller")
     set -l found $status
     if test $found -gt 1
@@ -106,7 +126,6 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
         echo "review: reusing Pi session $title"
         return 0
     end
-    set -l title_arg (__review_shell_string "$title")
     set -l prompt_arg (__review_shell_string "$prompt")
     set -l directory_arg (__review_shell_string (path dirname "$bootstrap_path"))
     set -l session_arg
@@ -155,13 +174,7 @@ except (OSError, ValueError, TypeError, KeyError):
             end
         end
     end
-    set -l launch "tmux set-option -pt \"\$TMUX_PANE\" allow-passthrough off; tmux set-option -pt \"\$TMUX_PANE\" @pi_agent_name $title_arg; tmux select-pane -t \"\$TMUX_PANE\" -T $title_arg; exec pi --review-dir $directory_arg --name $title_arg $session_arg $prompt_arg"
-    set -l pane_id (command tmux split-window -d -v -l 40% -t "$caller" -P -F '#{pane_id}' -c "$repo_root" "$launch")
-    or return 1
-    command tmux set-option -pt "$pane_id" @pi_review_repo "$repo_root"
-    command tmux set-option -pt "$pane_id" @pi_review_boundary "$boundary"
-    __review_zoom_diff "$caller"
-    echo "review: started Pi in this window (prefix + z to show)"
+    __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--review-dir $directory_arg $session_arg $prompt_arg"
 end
 
 function __review_prepare_rust --argument-names root base head forced_target helper
@@ -198,15 +211,22 @@ function __review_prepare_rust --argument-names root base head forced_target hel
     test -z "$forced_target"
 end
 
-function review --description "Open Diffview with a Pi review assistant in the same window"
-    argparse h/help no-agent refresh-guide rust-target= prepare-pr= prepared-pr= td-task= -- $argv
+function review --description "Open Diffview with a Pi review assistant"
+    argparse h/help quick no-agent refresh-guide rust-target= prepare-pr= prepared-pr= td-task= -- $argv
     or return 2
     if set -q _flag_help
         echo 'usage: review [--no-agent] [--refresh-guide] [--rust-target //package:target] [pr-number-or-url]'
+        echo '       review --quick [--rust-target //package:target] [pr-number-or-url]'
         return 0
     end
     if test (count $argv) -gt 1
         echo 'review: expected at most one PR number or URL' >&2
+        return 2
+    end
+    if set -q _flag_quick; and begin
+            set -q _flag_no_agent; or set -q _flag_refresh_guide
+        end
+        echo 'review: --quick opens Pi without a guide; omit --no-agent and --refresh-guide' >&2
         return 2
     end
     if set -q _flag_rust_target; and not string match -rq '^//[^:[:space:]]*:[^:[:space:]]+$' -- "$_flag_rust_target"
@@ -229,6 +249,10 @@ function review --description "Open Diffview with a Pi review assistant in the s
 
     if test $no_agent = 0; and begin
             not set -q TMUX; or test -z "$TMUX"; or not command -q tmux; or not command -q pi
+        end
+        if set -q _flag_quick
+            echo 'review: --quick requires tmux and pi' >&2
+            return 1
         end
         echo "review: opening without the Pi agent; it requires tmux and pi" >&2
         set no_agent 1
@@ -320,26 +344,40 @@ function review --description "Open Diffview with a Pi review assistant in the s
     end
     set -l guide "$guide_dir/guide.json"
     set -l bootstrap "$guide_dir/assistant-bootstrap.md"
+    if set -q _flag_quick
+        if test "$kind" = pr
+            set title "quick_review:$repo_key#$label"
+        else if test "$label" = HEAD
+            set -l short_head (command git -C "$root" rev-parse --short "$head")
+            set title "quick_review:$repo_key@$short_head"
+        else
+            set title "quick_review:$repo_key/$label"
+        end
+        set guide ''
+        set bootstrap ''
+    end
     set -l context (command python3 -c 'import json,sys
 root,key,kind,label,base,head,guide,title,metadata,no_agent=sys.argv[1:]
 p=json.loads(metadata)
 url=p.get("url", "")
 parts=url.split("/")
-print(json.dumps(dict(repo=root,repo_key=key,context_kind=kind,pr_number=p.get("number"),pr_title=p.get("title"),pr_body=p.get("body"),pr_url=url,owner=parts[3] if len(parts)>4 else None,repo_name=parts[4] if len(parts)>4 else None,base_oid=base,head_oid=head,diffview_rev_arg=base+".."+head,path=guide,review_label=label,assistant_name=title if no_agent=="0" else None)))' "$root" "$repo_key" "$kind" "$label" "$base" "$head" "$guide" "$title" "$metadata" "$no_agent")
+print(json.dumps(dict(repo=root,repo_key=key,context_kind=kind,pr_number=p.get("number"),pr_title=p.get("title"),pr_body=p.get("body"),pr_url=url,owner=parts[3] if len(parts)>4 else None,repo_name=parts[4] if len(parts)>4 else None,base_oid=base,head_oid=head,diffview_rev_arg=base+".."+head,path=guide or None,review_label=label,assistant_name=title if guide and no_agent=="0" else None)))' "$root" "$repo_key" "$kind" "$label" "$base" "$head" "$guide" "$title" "$metadata" "$no_agent")
     or return 1
 
     set -l paths
     if string match -q '*FlightSystems*' -- "$remote"
         set paths . ':!notes' ':!.pi/skills'
     end
-    __review_prepare_rust "$root" "$base" "$head" "$_flag_rust_target" "$lib/review_rust_project.py" $paths
-    or return 1
+    if not set -q _flag_quick; or set -q _flag_rust_target
+        __review_prepare_rust "$root" "$base" "$head" "$_flag_rust_target" "$lib/review_rust_project.py" $paths
+        or return 1
+    end
     set -l diff_args "$boundary"
     if set -q paths[1]
         set -a diff_args -- $paths
     end
     set -l diff_json (command python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' $diff_args)
-    if test $no_agent = 0
+    if test $no_agent = 0; and test -n "$bootstrap"
         command mkdir -p "$guide_dir"
         or return 1
         printf '%s\n' "# Persistent Diffview review assistant
@@ -366,7 +404,7 @@ The review-service extension runs each Diffview thread in a separate Pi session.
     set -l startup "require('utils.diffview_review').set_active_guide_context(vim.json.decode($context_lua)); local args = vim.json.decode($diff_lua); table.insert(args, 1, '--imply-local=false'); vim.api.nvim_cmd({cmd='DiffviewOpen',args=args}, {})"
     set -l agent_command "lua vim.defer_fn(function() require('utils.diffview_review').jump_to_initial_guide_file() end, 200)"
     if test $no_agent = 0
-        set -l command_json (command python3 -c 'import json,sys; print(json.dumps(["fish","-c","source \"$argv[1]\"; __review_start_pi $argv[2..-1]","--"]+sys.argv[1:]))' "$source_path" "$root" "$title" "$bootstrap" "$boundary" "$refresh")
+        set -l command_json (command python3 -c 'import json,sys; print(json.dumps(["fish","-c","source \"$argv[1]\"; __review_start_pi $argv[2..-1]","--"]+sys.argv[1:]))' "$source_path" "$root" "$title" "$bootstrap" "$boundary" "$refresh" "$kind")
         set -l command_lua (__review_lua_string "$command_json")
         set agent_command "lua vim.defer_fn(function() vim.system(vim.json.decode($command_lua), {text=true}, function(result) vim.schedule(function() vim.notify(vim.trim(result.stdout .. result.stderr), result.code == 0 and vim.log.levels.INFO or vim.log.levels.WARN, {title='Review agent'}) end) end) end, 200)"
     end
@@ -376,6 +414,8 @@ The review-service extension runs each Diffview thread in a separate Pi session.
     if string match -q '*/bazel/tools/bazel_env/bin/cargo' -- "$cargo"; and test -x "$HOME/.cargo/bin/cargo"
         set -p nvim_path "$HOME/.cargo/bin"
     end
-    set startup "vim.api.nvim_create_autocmd('User', {pattern='DiffviewViewPostLayout', once=true, callback=function() local view = require('diffview.lib').get_current_view(); view.emitter:on('files_updated', function() vim.schedule(function() if require('diffview.lib').get_current_view() == view then require('utils.diffview_review').open_review_tui('scrollview') end end); return true end) end}); $startup"
+    if not set -q _flag_quick
+        set startup "vim.api.nvim_create_autocmd('User', {pattern='DiffviewViewPostLayout', once=true, callback=function() local view = require('diffview.lib').get_current_view(); view.emitter:on('files_updated', function() vim.schedule(function() if require('diffview.lib').get_current_view() == view then require('utils.diffview_review').open_review_tui('scrollview') end end); return true end) end}); $startup"
+    end
     PATH=$nvim_path command sh -c 'cd "$1" && shift && exec "$@"' -- "$root" nvim "+lua $startup" "+$agent_command"
 end

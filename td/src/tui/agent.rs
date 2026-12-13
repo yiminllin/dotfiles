@@ -115,6 +115,23 @@ pub(super) fn launch(
     }
 }
 
+pub(super) fn launch_quick(app: &mut App) -> bool {
+    let Some(view) = app.selected_task() else {
+        return false;
+    };
+    let Some(pr) = crate::agent::review_pr(&view.task) else {
+        return false;
+    };
+    match crate::agent::open_quick_review(&view.task, pr) {
+        Ok(()) => true,
+        Err(error) => {
+            begin(app, true);
+            app.agent_form.error = error.to_string();
+            false
+        }
+    }
+}
+
 pub(super) fn draw_preparing(frame: &mut Frame) {
     let inner = sized_popup_panel(frame, " Preparing PR worktree ", 48, 5);
     frame.render_widget(

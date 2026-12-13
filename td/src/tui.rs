@@ -1223,6 +1223,14 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                         return Ok(());
                     }
                 }
+                if matches!(app.mode, Mode::Normal)
+                    && key.code == KeyCode::Char('R')
+                    && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+                    && agent::launch_quick(&mut app)
+                    && std::env::var("TD_POPUP").is_ok_and(|value| value == "1")
+                {
+                    return Ok(());
+                }
                 let link_session = std::mem::take(&mut app.agent_form.link_requested);
                 let pick_worktree = std::mem::take(&mut app.agent_form.pick_requested);
                 if link_session || pick_worktree {

@@ -2,6 +2,8 @@
 
 From the dotfiles root, run `cargo install --locked --path review-tui`. Then run `review` for a committed local branch or `review <PR-number-or-URL>` for a remote PR. The command starts in Scrollview with code focused and Guide showing Overview. For `review <PR>`, the launcher fetches the PR and base, then opens a clean worktree at the exact PR head. It prefers your current checkout if it matches. If no worktree matches, it creates a detached one under `~/.pi/review-worktrees/` without switching or resetting any existing checkout. These worktrees are kept for reuse. Completing a linked PR-review task in td can remove one if it is unchanged and unused by other reviews. Use `review --no-agent` to review without Pi. Pi requires tmux; the dock does not.
 
+For a review without guide generation, run `review --quick <PR-number-or-URL>` (`qr` in Fish) from a checkout inside tmux. It opens the same pinned patch as `review` in native Diffview and starts a fresh Pi session without sending a prompt. Press tmux `prefix` + `z` to reveal Pi. In td, press `R` on a single-PR review task to open the same mode in a new tmux window. Pi sessions use names such as `quick_review:dotfiles/main` or `quick_review:dotfiles#42`. Pi can read the pinned diff and repository, and query the selected PR on GitHub with existing authentication. Quick review does not grant permission to edit files or post to GitHub.
+
 ## Guide and Threads
 
 `Tab` switches Guide and Threads. Move with `j`/`k`, `gg`/`G`, or `Ctrl-d`/`Ctrl-u`. Press `?` for shortcuts. `Z` toggles full screen. Use `Ctrl-j`/`Ctrl-k` for stacked details/list, or `Ctrl-h`/`Ctrl-l` side by side in full screen. `Ctrl-h` from the wide list or balanced dock returns to code. `z` expands Guide details; use `←`/`→` to pan and `Esc` to return. A blue `◆` marks the focused pane.
@@ -100,7 +102,7 @@ After amending, press `Space g d R` in pinned code (`:DiffviewReviewAdvance`). T
 
 Threads keep their replies and original anchors. If a comment's text is missing or ambiguous, select the new source and use `:DiffviewReviewReanchor`.
 
-In FlightSystems, `review` and `review <PR>` prepare `rust-project.json` automatically when the checkout is clean and matches the reviewed head. If the graph is missing, does not cover the changed Rust files, or is older than the relevant build files, the launcher runs `rust_analyzer_json` for the changed files' Bazel packages before starting Neovim. Ordinary Rust edits do not invalidate a graph that still covers the files.
+In FlightSystems, `review` and `review <PR>` prepare `rust-project.json` automatically when the checkout is clean and matches the reviewed head. If the graph is missing, does not cover the changed Rust files, or is older than the relevant build files, the launcher runs `rust_analyzer_json` for the changed files' Bazel packages before starting Neovim. Ordinary Rust edits do not invalidate a graph that still covers the files. `review --quick` skips this setup unless you pass `--rust-target`.
 
 Put `rust_analyzer_json` on `PATH` to enable generation. If generation fails, the review still opens. Use `--rust-target //package:target` only to force generation for a specific target. Close any older review session to avoid running two analyzers.
 

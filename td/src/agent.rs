@@ -212,6 +212,49 @@ fn review_checkout(pr: &str) -> Result<PathBuf> {
     bail!("No matching repo in tmux. Choose a checkout of the PR repo.")
 }
 
+pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
+    if std::env::var_os("TMUX").is_none() {
+        bail!("Quick review needs tmux; run td inside a tmux session");
+    }
+    let root = match &task.agent {
+        Some(agent) if agent.worktree.is_dir() => agent.worktree.clone(),
+        _ => review_checkout(pr)?,
+    };
+    let mut target = vec!["display-message", "-p"];
+    let source_pane = std::env::var("TD_SOURCE_PANE").ok();
+    if let Some(pane) = &source_pane {
+        target.extend(["-t", pane]);
+    }
+    target.push("#{session_id}");
+    let session = tmux(&target)?;
+    let output = Command::new("tmux")
+        .args([
+            "new-window",
+            "-t",
+            &format!("{session}:"),
+            "-n",
+            "quick-review",
+            "-c",
+        ])
+        .arg(root)
+        .args([
+            "fish",
+            "-c",
+            "review --quick \"$argv[1]\"; or read -P 'Press Enter to close: '",
+            "--",
+            pr,
+        ])
+        .output()
+        .context("could not open quick review window")?;
+    if !output.status.success() {
+        bail!(
+            "could not open quick review window: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 fn github_repo(url: &str) -> Option<&str> {
     let repo = [
         "https://github.com/",
