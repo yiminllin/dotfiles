@@ -297,7 +297,7 @@ pub(super) struct ReferenceEditor {
     cursor: usize,
     editing: bool,
     insert: bool,
-    delete_pending: bool,
+    motions: TextMotions,
     error: bool,
 }
 
@@ -316,13 +316,14 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
     ("Esc", "Leave Insert mode, cancel draft, or return to form"),
     ("i / a / I / A", "Start inserting in the draft"),
     ("h / l / w / b / e / 0 / $", "Move in Normal mode"),
+    FIND_SHORTCUT,
     ("x / dw / dd", "Delete a character, word, or draft"),
     ("F1", "Show shortcuts while typing"),
 ];
 
 impl ReferenceEditor {
-    pub(super) fn is_inserting(&self) -> bool {
-        self.insert
+    pub(super) fn expects_character(&self) -> bool {
+        self.insert || self.motions.is_finding()
     }
 
     pub(super) fn new(work: &WorkDetails) -> Self {
@@ -335,7 +336,7 @@ impl ReferenceEditor {
             cursor: 0,
             editing: false,
             insert: false,
-            delete_pending: false,
+            motions: TextMotions::default(),
             error: false,
         }
     }
@@ -420,7 +421,7 @@ impl ReferenceEditor {
         self.cursor = 0;
         self.editing = false;
         self.insert = false;
-        self.delete_pending = false;
+        self.motions = TextMotions::default();
         self.error = false;
     }
 
@@ -435,7 +436,7 @@ impl ReferenceEditor {
                     self.insert = false;
                     self.cursor = previous(&self.draft, self.cursor);
                 }
-                KeyCode::Esc if std::mem::take(&mut self.delete_pending) => {}
+                KeyCode::Esc if self.motions.pending.take().is_some() => {}
                 KeyCode::Esc => self.clear_draft(),
                 KeyCode::Enter => {
                     self.accept();
@@ -444,7 +445,7 @@ impl ReferenceEditor {
                     &mut self.draft,
                     &mut self.cursor,
                     &mut self.insert,
-                    &mut self.delete_pending,
+                    &mut self.motions,
                     key,
                     false,
                 ),
@@ -500,7 +501,7 @@ impl ReferenceEditor {
     pub(super) fn paste(&mut self, value: &str) {
         self.editing = true;
         self.insert = true;
-        self.delete_pending = false;
+        self.motions.pending = None;
         let value = value.trim().replace(['\n', '\r'], " ");
         if !value.is_empty() {
             if self.cursor == self.draft.len()

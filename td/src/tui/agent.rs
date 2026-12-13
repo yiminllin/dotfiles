@@ -44,11 +44,27 @@ impl Sessions {
 pub(super) struct AgentForm {
     values: [String; 3],
     active: usize,
+    cursor: usize,
+    insert: bool,
+    motions: TextMotions,
     error: String,
     pub(super) launch_requested: bool,
     pub(super) pick_requested: bool,
     pub(super) link_requested: bool,
     pub(super) unlink_pending: bool,
+}
+
+impl AgentForm {
+    fn focus(&mut self, active: usize) {
+        self.active = active;
+        self.insert = active < self.values.len();
+        self.cursor = self.values.get(active).map_or(0, String::len);
+        self.motions.pending = None;
+    }
+
+    pub(super) fn expects_character(&self) -> bool {
+        self.insert || self.motions.is_finding()
+    }
 }
 
 pub(super) fn begin(app: &mut App, configure: bool) {
@@ -68,6 +84,7 @@ pub(super) fn begin(app: &mut App, configure: bool) {
             agent.session_id.clone(),
         ];
     }
+    app.agent_form.focus(0);
     if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
         app.agent_form.launch_requested = true;
     } else {
@@ -126,7 +143,7 @@ pub(super) fn pick_worktree(app: &mut App) {
             let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
             if !path.is_empty() {
                 app.agent_form.values[0] = path;
-                app.agent_form.active = 1;
+                app.agent_form.focus(1);
             }
             app.agent_form.error.clear();
         }
@@ -169,6 +186,7 @@ pub(super) fn pick_session(app: &mut App) -> Result<()> {
                 agent.name,
                 agent.session_id,
             ];
+            app.agent_form.focus(app.agent_form.active);
             app.agent_form.error.clear();
             app.agents.checked_at = None;
             app.agents.refresh(true);
@@ -183,13 +201,20 @@ pub(super) fn clear_field(app: &mut App) {
     app.agent_form.unlink_pending = false;
     if let Some(value) = app.agent_form.values.get_mut(app.agent_form.active) {
         value.clear();
+        app.agent_form.cursor = 0;
+        app.agent_form.motions.pending = None;
     }
 }
 
 pub(super) fn paste(app: &mut App, value: &str) {
-    app.agent_form.unlink_pending = false;
-    if let Some(field) = app.agent_form.values.get_mut(app.agent_form.active) {
-        field.push_str(&value.replace(['\n', '\r'], ""));
+    let form = &mut app.agent_form;
+    form.unlink_pending = false;
+    if let Some(field) = form.values.get_mut(form.active) {
+        let value = value.replace(['\n', '\r'], "");
+        field.insert_str(form.cursor, &value);
+        form.cursor += value.len();
+        form.insert = true;
+        form.motions.pending = None;
     }
 }
 
@@ -198,13 +223,18 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
         .selected_task()
         .filter(|view| view.task.agent.is_some())
         .map(|view| view.task.id);
-    if let (2, KeyCode::Char('d'), Some(id)) = (app.agent_form.active, key, linked) {
+    if let (2, KeyCode::Char('d'), Some(id), false) = (
+        app.agent_form.active,
+        key,
+        linked,
+        app.agent_form.expects_character(),
+    ) {
         if std::mem::replace(&mut app.agent_form.unlink_pending, true) {
             app.agent_form.unlink_pending = false;
             match crate::agent::save_link(&app.path, id, None) {
                 Ok(()) => {
                     app.reload()?;
-                    app.agent_form.values[2].clear();
+                    clear_field(app);
                     app.agent_form.error.clear();
                 }
                 Err(error) => app.agent_form.error = error.to_string(),
@@ -214,25 +244,25 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
     }
     app.agent_form.unlink_pending = false;
     match key {
+        KeyCode::Esc if app.agent_form.insert => {
+            let form = &mut app.agent_form;
+            form.insert = false;
+            form.cursor = previous(&form.values[form.active], form.cursor);
+        }
+        KeyCode::Esc if app.agent_form.motions.pending.take().is_some() => {}
         KeyCode::Esc => app.mode = Mode::Normal,
         KeyCode::Tab | KeyCode::Down => {
-            app.agent_form.active = (app.agent_form.active + 1) % 4;
+            app.agent_form.focus((app.agent_form.active + 1) % 4);
         }
         KeyCode::BackTab | KeyCode::Up => {
-            app.agent_form.active = (app.agent_form.active + 3) % 4;
+            app.agent_form.focus((app.agent_form.active + 3) % 4);
         }
-        KeyCode::F(2) => app.agent_form.pick_requested = true,
-        KeyCode::Char(ch) => {
-            if let Some(value) = app.agent_form.values.get_mut(app.agent_form.active) {
-                value.push(ch);
-            }
-        }
-        KeyCode::Backspace => {
-            if let Some(value) = app.agent_form.values.get_mut(app.agent_form.active) {
-                value.pop();
-            }
+        KeyCode::F(2) => {
+            app.agent_form.motions.pending = None;
+            app.agent_form.pick_requested = true;
         }
         KeyCode::Enter => {
+            app.agent_form.motions.pending = None;
             if app.agent_form.active == 0 {
                 app.agent_form.pick_requested = true;
                 return Ok(());
@@ -242,7 +272,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 return Ok(());
             }
             if app.agent_form.active != 3 {
-                app.agent_form.active = 3;
+                app.agent_form.focus(3);
                 return Ok(());
             }
             let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
@@ -265,7 +295,19 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 Err(error) => app.agent_form.error = error.to_string(),
             }
         }
-        _ => {}
+        _ => {
+            let form = &mut app.agent_form;
+            if let Some(value) = form.values.get_mut(form.active) {
+                edit_text(
+                    value,
+                    &mut form.cursor,
+                    &mut form.insert,
+                    &mut form.motions,
+                    key,
+                    false,
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -282,13 +324,29 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Enter on Save settings", "Save without launching Pi"),
     ("Ctrl-U", "Clear the focused field"),
-    ("dd on Session ID", "Unlink the saved session"),
-    ("Esc", "Close settings without saving draft edits"),
+    (
+        "dd on Session ID",
+        "Unlink the saved session in Normal mode",
+    ),
+    ("i / Esc", "Insert text / return to Normal mode"),
+    FIND_SHORTCUT,
+    (
+        "Esc in Normal mode",
+        "Close settings without saving draft edits",
+    ),
+    ("F1", "Show shortcuts while typing"),
 ];
 
 pub(super) fn draw(frame: &mut Frame, app: &App) {
     let form = &app.agent_form;
-    let title = format!(" {} Pi agent settings ", UiField::Agent.icon());
+    let mode = if form.insert {
+        " [INSERT]"
+    } else if form.active < form.values.len() {
+        " [NORMAL]"
+    } else {
+        ""
+    };
+    let title = format!(" {} Pi agent settings{mode} ", UiField::Agent.icon());
     let inner = sized_popup_panel(frame, &title, 72, 12);
     let [fields, divider, save, error] = Layout::vertical([
         Constraint::Length(3),
@@ -326,7 +384,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         let input = Rect::new(row.x + offset, row.y, row.width - offset, 1);
         frame.render_widget(Paragraph::new(label), row);
         if focused && !value.is_empty() {
-            draw_input(frame, "", value, value.len(), input);
+            draw_input(frame, "", value, form.cursor, input);
         } else {
             let text = if value.is_empty() { placeholder } else { value };
             let style = if value.is_empty() {
@@ -420,6 +478,23 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+
+    #[test]
+    fn agent_name_can_find_characters_and_resume_inserting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().join("tasks.jsonl")).unwrap();
+        app.mode = Mode::Agent;
+        app.agent_form.values[1] = "one-two-three".into();
+        app.agent_form.focus(1);
+
+        handle_key(&mut app, KeyCode::Esc).unwrap();
+        for ch in "F-;iX".chars() {
+            handle_key(&mut app, KeyCode::Char(ch)).unwrap();
+        }
+        assert_eq!(app.agent_form.values[1], "oneX-two-three");
+        assert!(app.agent_form.insert);
+        assert!(matches!(app.mode, Mode::Agent));
+    }
 
     #[test]
     fn every_dashboard_shows_colored_agent_letters_after_state() {
@@ -617,7 +692,6 @@ mod tests {
         assert!(matches!(app.mode, Mode::Agent));
         assert_eq!(app.agent_form.values[1], "Saved name");
         assert_eq!(app.agent_form.values[2], "saved-session");
-        app.agent_form.active = 1;
         for name in [
             "",
             "review",
@@ -625,6 +699,7 @@ mod tests {
             "a-long-agent-name-that-scrolls-to-the-tail",
         ] {
             app.agent_form.values[1] = name.into();
+            app.agent_form.focus(1);
             let mut terminal = Terminal::new(TestBackend::new(36, 16)).unwrap();
             terminal
                 .draw(|frame| super::super::draw(frame, &mut app))
@@ -660,7 +735,7 @@ mod tests {
         assert!(screen.contains("Session ID  │ replacement-session"));
         assert!(screen.contains("Save settings"));
         assert!(!screen.contains("Ctrl-U"));
-        super::super::handle_key(&mut app, KeyCode::Char('?')).unwrap();
+        super::super::handle_key(&mut app, KeyCode::F(1)).unwrap();
         terminal
             .draw(|frame| super::super::draw(frame, &mut app))
             .unwrap();
@@ -686,20 +761,23 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         clear_field(&mut app);
         paste(&mut app, "ignore button text");
-        app.agent_form.active = 0;
+        app.agent_form.focus(0);
         handle_key(&mut app, KeyCode::Enter).unwrap();
         assert!(app.agent_form.pick_requested);
+        handle_key(&mut app, KeyCode::Esc).unwrap();
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         begin(&mut app, true);
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
+        handle_key(&mut app, KeyCode::Esc).unwrap();
         handle_key(&mut app, KeyCode::Char('d')).unwrap();
         assert_eq!(app.agent_form.values[2], "saved-session");
         assert_eq!(std::fs::read(&path).unwrap(), before);
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::BackTab).unwrap();
+        handle_key(&mut app, KeyCode::Esc).unwrap();
         handle_key(&mut app, KeyCode::Char('d')).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), before);
         handle_key(&mut app, KeyCode::Char('d')).unwrap();

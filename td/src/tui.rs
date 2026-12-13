@@ -317,7 +317,7 @@ struct Form {
     active: usize,
     cursor: usize,
     insert: bool,
-    delete_pending: bool,
+    motions: TextMotions,
     work: WorkDetails,
     improve_category: ImproveCategory,
     cadence: Option<crate::data::Cadence>,
@@ -369,7 +369,7 @@ impl Form {
     fn focus(&mut self, active: usize) {
         self.active = active;
         self.insert = false;
-        self.delete_pending = false;
+        self.motions.pending = None;
         self.cursor = 0;
     }
 
@@ -476,18 +476,38 @@ impl Form {
             &mut self.values[0],
             &mut self.cursor,
             &mut self.insert,
-            &mut self.delete_pending,
+            &mut self.motions,
             key,
             true,
         );
     }
 }
 
+#[derive(Clone, Copy)]
+enum TextCommand {
+    Delete,
+    Find { forward: bool },
+}
+
+#[derive(Clone, Default)]
+struct TextMotions {
+    pending: Option<TextCommand>,
+    last_find: Option<(char, bool)>,
+}
+
+impl TextMotions {
+    fn is_finding(&self) -> bool {
+        matches!(self.pending, Some(TextCommand::Find { .. }))
+    }
+}
+
+const FIND_SHORTCUT: (&str, &str) = ("f / F / ;", "Find next/previous character on line / repeat");
+
 fn edit_text(
     text: &mut String,
     cursor: &mut usize,
     insert: &mut bool,
-    delete_pending: &mut bool,
+    motions: &mut TextMotions,
     key: KeyCode,
     multiline: bool,
 ) {
@@ -520,7 +540,15 @@ fn edit_text(
         }
         return;
     }
-    if std::mem::take(delete_pending) {
+    let pending = motions.pending.take();
+    if let Some(TextCommand::Find { forward }) = pending {
+        if let KeyCode::Char(ch) = key {
+            motions.last_find = Some((ch, forward));
+            *cursor = find_character(text, *cursor, ch, forward);
+            return;
+        }
+    }
+    if matches!(pending, Some(TextCommand::Delete)) {
         let line_end = text[*cursor..]
             .find('\n')
             .map_or(text.len(), |offset| *cursor + offset);
@@ -550,7 +578,19 @@ fn edit_text(
         }
     }
     match key {
-        KeyCode::Char('d') => *delete_pending = true,
+        KeyCode::Char('d') => motions.pending = Some(TextCommand::Delete),
+        KeyCode::Char('f' | 'F') => {
+            motions.pending = Some(TextCommand::Find {
+                forward: key == KeyCode::Char('f'),
+            });
+            return;
+        }
+        KeyCode::Char(';') => {
+            if let Some((ch, forward)) = motions.last_find {
+                *cursor = find_character(text, *cursor, ch, forward);
+            }
+            return;
+        }
         KeyCode::Char('o') if multiline => {
             let end = text[*cursor..]
                 .find('\n')
@@ -653,6 +693,19 @@ fn line_start(text: &str, cursor: usize) -> usize {
     text[..cursor].rfind('\n').map_or(0, |index| index + 1)
 }
 
+fn find_character(text: &str, cursor: usize, ch: char, forward: bool) -> usize {
+    if forward {
+        let rest = text[cursor..].split('\n').next().unwrap_or_default();
+        let start = next(rest, 0);
+        rest[start..]
+            .find(ch)
+            .map_or(cursor, |i| cursor + start + i)
+    } else {
+        let start = line_start(text, cursor);
+        text[start..cursor].rfind(ch).map_or(cursor, |i| start + i)
+    }
+}
+
 fn adjacent_line(text: &str, cursor: usize, down: bool) -> usize {
     let start = line_start(text, cursor);
     let column = text[start..cursor].chars().count();
@@ -743,16 +796,22 @@ impl App {
                     " Dashboard shortcuts ",
                     work_view::DASHBOARD_SHORTCUTS,
                     false,
-                ))
+                ));
             }
-            Mode::Agent => return Some((" Agent settings shortcuts ", agent::SHORTCUTS, false)),
+            Mode::Agent => {
+                return Some((
+                    " Agent settings shortcuts ",
+                    agent::SHORTCUTS,
+                    self.agent_form.expects_character(),
+                ));
+            }
             _ => return None,
         };
         if let Some(editor) = &form.references {
             return Some((
                 " Useful links shortcuts ",
                 references::SHORTCUTS,
-                editor.is_inserting(),
+                editor.expects_character(),
             ));
         }
         Some((
@@ -761,6 +820,7 @@ impl App {
                 ("Tab / Shift-Tab", "Move between fields"),
                 ("i / Esc", "Insert text / return to Normal mode"),
                 ("w / b / e", "Move by word in Normal mode"),
+                FIND_SHORTCUT,
                 (
                     "j / k / o / O",
                     "Move between lines / open a line below or above",
@@ -773,7 +833,7 @@ impl App {
                 (":wq / :q!", "Save / discard in Normal mode"),
                 ("Esc", "Cancel from Normal mode"),
             ],
-            form.is_text() && form.insert,
+            form.is_text() && (form.insert || form.motions.is_finding()),
         ))
     }
 
@@ -1330,7 +1390,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                     app.form.insert = false;
                     app.form.cursor = previous(app.form.text(), app.form.cursor);
                 }
-                KeyCode::Esc if std::mem::take(&mut app.form.delete_pending) => {}
+                KeyCode::Esc if app.form.motions.pending.take().is_some() => {}
                 KeyCode::Esc => {
                     app.mode =
                         if app.merge_ids.len() >= 2 || app.form.has_changes(&app.initial_form) {
@@ -1353,8 +1413,11 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                         % count;
                     app.form.focus(active);
                 }
-                KeyCode::Char(':') if !app.form.is_text() || !app.form.insert => {
-                    app.form.delete_pending = false;
+                KeyCode::Char(':')
+                    if !app.form.is_text()
+                        || (!app.form.insert && !app.form.motions.is_finding()) =>
+                {
+                    app.form.motions.pending = None;
                     app.input = ":".to_string();
                     app.mode = Mode::Command(id);
                 }
@@ -3761,6 +3824,34 @@ mod tests {
             form.edit_description(KeyCode::Char('e'));
             assert_eq!(form.cursor, prefix.len());
         }
+    }
+
+    #[test]
+    fn description_find_respects_line_boundaries_and_repeats_in_both_directions() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("tasks.jsonl")).unwrap();
+        app.mode = Mode::Form(None);
+        app.form.values[0] = "é?é?é:\n?é".into();
+
+        for (keys, prefix) in [
+            ("f?", "é"),
+            (";", "é?é"),
+            (";", "é?é"),
+            ("f:", "é?é?é"),
+            ("Fé", "é?é?"),
+            (";", "é?"),
+            (";", ""),
+            (";", ""),
+        ] {
+            for ch in keys.chars() {
+                handle_key(&mut app, KeyCode::Char(ch)).unwrap();
+            }
+            assert_eq!(app.form.cursor, prefix.len(), "{keys}");
+        }
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
+        handle_key(&mut app, KeyCode::Esc).unwrap();
+        assert!(matches!(app.mode, Mode::Form(None)));
+        assert!(!app.form.motions.is_finding());
     }
 
     #[test]

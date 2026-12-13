@@ -66,15 +66,16 @@ description line. Saved names are kept as entered.
   and `Enter`, or a number `1`–`9`, to choose. `Esc` or `q` returns to settings
   without changes. Selection saves its exact ID, worktree, and displayed name,
   then returns to settings. It does not launch, move, rename, or jump to Pi.
-- **Session ID with a saved link:** `dd` immediately unlinks it and clears the
-  field and Agent column. Pi keeps running, and its history stays intact.
+- **Session ID with a saved link:** In Normal mode, `dd` unlinks it and clears
+  the field and Agent column. Pi keeps running, and its history stays intact.
 - **Agent name:** `Enter` focuses **Save settings**. Saving validates the path and
   name and stores a session ID without launching Pi. Press `c` afterward to launch,
   resume, or jump. `C` never launches Pi.
 
 Leave Session ID blank for a new session, or paste a full, exact session ID.
-`Ctrl-U` clears a field. `Esc` closes settings and discards draft edits; applied
-links and unlinks remain saved. To jump to a linked agent, close settings and
+Text fields start in Insert mode. Press `Esc` for Normal mode and `i` to resume typing.
+`Ctrl-U` clears a field. `Esc` in Normal mode closes settings and discards draft
+edits; applied links and unlinks remain saved. To jump to a linked agent, close settings and
 press `c`. If identity metadata is missing, run `/reload` in that Pi session.
 
 The picker uses `~/.tmux/tmux-session-finder --print` with `fd` and `fzf`. It runs
@@ -178,7 +179,7 @@ readable.
 
 ## TUI keys
 
-Press `?` on the dashboard, in Agent settings, or in a task form or Useful links list to see shortcuts. While typing in a task form or link input, press `F1` so `?` stays available as text. Press Esc to return to your draft.
+Press `?` on the dashboard, in Agent settings, or in a task form or Useful links list to see shortcuts. While typing in a text field, press `F1` so `?` stays available as text. Press Esc to return to your draft.
 
 - Tab / Shift-Tab: toggle between Pending and Done within the current project view
 - `p` then project initial: switch project view (`i` improve, `w` work, `c` code,
@@ -500,6 +501,8 @@ draft. Press Enter in either mode to accept it, or Esc in normal mode to discard
 
 - `h`/`l` or arrows: move left/right in normal mode
 - `0`/`$`: start/end; `w`/`b`: next/previous word; `e`: end of word
+- `f{char}`/`F{char}`: find the next/previous character on the current line.
+  `;` repeats the last find in the same direction. These also work in Agent settings.
 - `i`/`a`: insert before/after the cursor; `I`/`A`: insert at start/end
 - `x`: delete the character under the cursor
 - `dw`: delete from the cursor to the next word on the same line

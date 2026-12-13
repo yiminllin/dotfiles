@@ -397,6 +397,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             quick.form.insert = false;
             quick.form.cursor = previous(quick.form.text(), quick.form.cursor);
         }
+        KeyCode::Esc if quick.form.motions.pending.take().is_some() => {}
         KeyCode::Esc if !quick.form.has_changes(&quick.initial_form) => {
             app.quick_add = None;
             app.mode = Mode::Normal;
@@ -409,7 +410,10 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             quick.error.clear();
         }
         KeyCode::Char('o' | 'O')
-            if quick.form.is_text() && !quick.form.insert && !quick.template.multiline() => {}
+            if quick.form.is_text()
+                && !quick.form.insert
+                && !quick.form.motions.is_finding()
+                && !quick.template.multiline() => {}
         KeyCode::Tab | KeyCode::Enter | KeyCode::BackTab => {
             let count = quick.fields().len();
             let step = if key == KeyCode::BackTab {
@@ -419,7 +423,11 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             };
             quick.focus((quick.active + step) % count);
         }
-        KeyCode::Char(':') if !quick.form.is_text() || !quick.form.insert => {
+        KeyCode::Char(':')
+            if !quick.form.is_text()
+                || (!quick.form.insert && !quick.form.motions.is_finding()) =>
+        {
+            quick.form.motions.pending = None;
             quick.command = Some(":".into());
         }
         _ if quick.form.is_text() => {
