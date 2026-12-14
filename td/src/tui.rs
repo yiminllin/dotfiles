@@ -1754,6 +1754,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                 .unwrap_or(1)
                 .saturating_sub(1);
         }
+        KeyCode::Esc if list_prefix == Some('f') => {}
         KeyCode::Esc if !app.filter.is_empty() => {
             app.filter.clear();
             app.reset_selection();
@@ -3045,9 +3046,10 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("f1 td"));
-        assert!(terminal.backend().buffer().content.windows(5).any(|cells| {
-            cells.iter().map(|cell| cell.symbol()).collect::<String>() == "f1 td"
+        assert!(screen.contains("f: category"));
+        assert!(!screen.contains("1 td"));
+        assert!(terminal.backend().buffer().content.windows(2).any(|cells| {
+            cells.iter().map(|cell| cell.symbol()).collect::<String>() == "td"
                 && cells.iter().all(|cell| cell.bg == accent())
         }));
         assert!(!screen.contains("Proj"));

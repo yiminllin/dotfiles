@@ -290,7 +290,7 @@ new task is visible. Use ordinary `e` afterward to change any other field.
 
 ### Improve categories
 
-Use `p`, then `i` to open Improve. The tabs filter its categories.
+Use `p`, then `i` to open Improve. In Improve and Work, press `f` to reveal the category numbers. Press a number to apply the filter or Esc to cancel.
 
 - `f0` / `f1` / `f2` / `f3` / `f4` / `f5` / `f6`: All / td / nvim / agents / terminal / system / Uncategorized
 - Add or edit an Improve task to choose Category with `1`–`6` or arrows.

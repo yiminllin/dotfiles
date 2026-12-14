@@ -3,6 +3,7 @@ use super::{title_lookup::PrStatus, *};
 pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     let searching = matches!(app.mode, Mode::Search);
     let merging = matches!(app.mode, Mode::Merge);
+    let choosing_category = app.list_prefix == Some('f');
     let selected_tab = Style::default()
         .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
         .bg(paper_color("selection", accent()))
@@ -14,10 +15,12 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         } else {
             Style::default().add_modifier(Modifier::DIM)
         };
-        Span::styled(
-            format!("f{index} {label:<width$} ", width = TAB_WIDTH - 4),
-            style,
-        )
+        let label = if choosing_category {
+            format!("{index} {label}")
+        } else {
+            label.to_owned()
+        };
+        Span::styled(format!("{label:<TAB_WIDTH$}"), style)
     };
     let tabs: Vec<_> = match app.project {
         Some("work") => std::iter::once(None)
@@ -168,6 +171,15 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         }
     } else if app.pr_titles.is_loading() {
         heading.push(Span::raw("  · refreshing links"));
+    } else if !tabs.is_empty() {
+        heading.push(Span::styled(
+            if choosing_category {
+                "  Number: filter · Esc: cancel"
+            } else {
+                "  f: category"
+            },
+            Style::default().add_modifier(Modifier::DIM),
+        ));
     }
     frame.render_widget(Paragraph::new(Line::from(heading)), header);
     frame.render_widget(Paragraph::new(tab_lines), tabs_area);
@@ -2066,6 +2078,7 @@ mod tests {
             "only the selection border separates adjacent tasks"
         );
         let mut narrow = Terminal::new(TestBackend::new(32, 16)).unwrap();
+        handle_key(&mut app, KeyCode::Char('f')).unwrap();
         narrow.draw(|frame| draw(frame, &mut app)).unwrap();
         let buffer = narrow.backend().buffer();
         let tabs: Vec<String> = buffer
@@ -2076,12 +2089,12 @@ mod tests {
             .map(|row| row.iter().map(|cell| cell.symbol()).collect())
             .collect();
         for label in [
-            "f0 All",
-            "f1 Features",
-            "f2 Reviews",
-            "f3 Design",
-            "f4 Admin",
-            "f5 Uncat",
+            "0 All",
+            "1 Features",
+            "2 Reviews",
+            "3 Design",
+            "4 Admin",
+            "5 Uncat",
         ] {
             assert!(
                 tabs.iter().any(|line| line.contains(label)),
@@ -2091,9 +2104,12 @@ mod tests {
         let (y, x) = tabs
             .iter()
             .enumerate()
-            .find_map(|(row, line)| line.find("f4 Admin").map(|col| (row + 1, col)))
+            .find_map(|(row, line)| line.find("4 Admin").map(|col| (row + 1, col)))
             .unwrap();
         assert_eq!(buffer[(x as u16, y as u16)].bg, accent());
+        assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
+        assert_eq!(app.project, Some("work"));
+        assert_eq!(app.work_category, Some(WorkCategory::Administrative));
         handle_key(&mut app, KeyCode::Char('j')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert_eq!(
@@ -2206,7 +2222,7 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         let mut columns = |project| {
-            for key in ['p', project] {
+            for key in ['p', project, 'f'] {
                 handle_key(&mut app, KeyCode::Char(key)).unwrap();
             }
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
