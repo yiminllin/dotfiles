@@ -46,17 +46,20 @@ abbr -a vdesk ssh -L 8888:localhost:8888 yilin@yilin.vdesk.cloud.aurora.tech
 abbr -a sb tmux_scrollback_pager
 
 function to_devbox
-    # Disable cursor_trail for remote sessions (causes visual glitches in tmux over SSH)
-    if type -q kitty
-        kitty @ load-config --override cursor_trail=0 2>/dev/null
+    set -l devbox_host devbox_yimin_lin.int.flyzipline.com
+    set -l ssh_options
+    set -l ip_file ~/.config/devbox/ssh-ip
+
+    # Some Wi-Fi DNS resolvers strip private IP answers via DNS rebinding protection.
+    # A local IP override bypasses DNS while preserving the hostname's SSH host key check.
+    if test -r "$ip_file"
+        if read -l devbox_ip < "$ip_file"; and test -n "$devbox_ip"
+            set ssh_options -o HostName=$devbox_ip -o HostKeyAlias=$devbox_host
+        end
     end
-    
-    TERM=xterm-256color command kitten ssh -L 3030:localhost:3030 -i ~/.ssh/id_ed25519_zipline ubuntu@devbox_yimin_lin.int.flyzipline.com $argv
-    
-    # Restore cursor_trail when SSH session ends
-    if type -q kitty
-        kitty @ load-config --override cursor_trail=3 2>/dev/null
-    end
+
+    TERM=xterm-256color command kitten ssh $ssh_options \
+        -L 3030:localhost:3030 -i ~/.ssh/id_ed25519_zipline ubuntu@$devbox_host $argv
 end
 abbr -a devbox to_devbox
 
