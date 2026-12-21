@@ -162,6 +162,7 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 | Font | Purpose | Install Method |
 |------|---------|----------------|
 | CommitMono Nerd Font | Nerd font with icons | [Brewfile](Brewfile), [install.sh](install.sh) (Fedora) |
+| [Ioskeley Mono Term Nerd Font](https://github.com/ahatem/IoskeleyMono) | Kitty font with terminal glyphs and Nerd Font icons | [Brewfile](Brewfile) |
 
 ---
 

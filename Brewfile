@@ -33,3 +33,4 @@ brew "pkgconf"
 
 # Font
 cask "font-commit-mono-nerd-font"
+cask "font-ioskeley-mono-term-nerd-font"
