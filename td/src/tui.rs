@@ -50,7 +50,7 @@ fn paper_color(name: &str, fallback: Color) -> Color {
         .unwrap_or(fallback)
 }
 
-pub fn run(path: PathBuf, pi_session: Option<&str>) -> Result<()> {
+pub fn run(path: PathBuf, pi_session: Option<&str>, review_task: Option<Uuid>) -> Result<()> {
     PAPER.get_or_init(|| {
         std::env::var_os("HOME")
             .and_then(|home| {
@@ -63,7 +63,9 @@ pub fn run(path: PathBuf, pi_session: Option<&str>) -> Result<()> {
             .collect()
     });
     let mut app = App::new(path)?;
-    if let Some(session) = pi_session {
+    if let Some(id) = review_task {
+        app.focus_task(id);
+    } else if let Some(session) = pi_session {
         app.open_linked_task(session);
     }
     if let Some(path) = pr_titles::default_path() {
@@ -933,12 +935,22 @@ impl App {
     }
 
     fn open_linked_task(&mut self, session: &str) {
-        let Ok(Some(task)) =
+        if let Ok(Some(task)) =
             crate::agent::linked_task(session, self.tasks.iter().map(|view| &view.task))
+        {
+            self.focus_task(task.id);
+        }
+    }
+
+    fn focus_task(&mut self, id: Uuid) {
+        let Some(task) = self
+            .tasks
+            .iter()
+            .map(|view| &view.task)
+            .find(|task| task.id == id && task.status != TaskStatus::Deleted)
         else {
             return;
         };
-        let id = task.id;
         let status = task.status;
         let is_work = task.project.as_deref() == Some("work");
         self.select_project(is_work.then_some("work"));

@@ -20,6 +20,8 @@ use crate::{
 struct Cli {
     #[arg(long, hide = true)]
     pi_session: Option<String>,
+    #[arg(long, hide = true, conflicts_with = "pi_session")]
+    review_task: Option<Uuid>,
     #[arg(long, global = true, value_name = "PATH")]
     events: Option<PathBuf>,
     #[command(subcommand)]
@@ -119,10 +121,13 @@ pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let path = resolve_events_path(cli.events)?;
     let Some(command) = cli.command else {
-        return tui::run(path, cli.pi_session.as_deref());
+        return tui::run(path, cli.pi_session.as_deref(), cli.review_task);
     };
     if cli.pi_session.is_some() {
         bail!("--pi-session cannot be used with a subcommand");
+    }
+    if cli.review_task.is_some() {
+        bail!("--review-task cannot be used with a subcommand");
     }
     let tasks = load_tasks(&path)?;
 

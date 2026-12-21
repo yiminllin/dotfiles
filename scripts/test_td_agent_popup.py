@@ -70,6 +70,7 @@ class AgentPopupTests(unittest.TestCase):
                 "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]" --td-task "$argv[2]"')
                         + '; then printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
                         + '; sleep .5; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
+                        + 'if test "$3" = -- && test "${TD_PI_SESSION_ID:-}" = ""; then exec sleep 60; fi; '
                         + 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
                         + '; exec pi --session-id "$TD_PI_SESSION_ID" --name "$TD_PI_AGENT_NAME"',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
@@ -83,7 +84,10 @@ class AgentPopupTests(unittest.TestCase):
                 path = bindir / name
                 path.write_text("#!/bin/sh\n" + script + "\n")
                 path.chmod(0o755)
-            env = {**os.environ, "HOME": str(home), "PATH": f"{bindir}:{os.environ['PATH']}"}
+            (home / ".cargo/bin").mkdir(parents=True)
+            (home / ".cargo/bin/td").symlink_to(BINARY)
+            env = {**os.environ, "HOME": str(home), "PATH": f"{bindir}:{os.environ['PATH']}",
+                   "TD_EVENTS_PATH": str(events)}
             for key in ("TMUX", "TMUX_PANE", "FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE"):
                 env.pop(key, None)
 
@@ -144,6 +148,11 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("-f", "/dev/null", "new-session", "-d", "-s", "test")
                 tmux("set-option", "-g", "default-shell", "/bin/bash")
                 tmux("set-option", "-s", "escape-time", "0")
+                config = (ROOT / "tmux/.tmux.conf").read_text()
+                start = config.index("bind-key -N 'Open td")
+                end = config.index("\nbind-key g ", start)
+                (root / "td.conf").write_text(config[start:end] + "\n")
+                tmux("source-file", str(root / "td.conf"))
                 client, fd = pty.fork()
                 if client == 0:
                     os.environ.pop("TMUX", None)
@@ -187,6 +196,25 @@ class AgentPopupTests(unittest.TestCase):
                 popup.wait(timeout=5)
                 tmux("new-window", "-d", "-c", str(worktree))
                 self.assertIn(str(worktree), tmux("list-panes", "-a", "-F", "#{pane_current_path}"))
+                original_window = tmux("display-message", "-p", "#{window_id}")
+                popup = open_popup()
+                wait_for_dashboard()
+                send(b"pw")
+                wait_for_dashboard()
+                before_quick = events.read_bytes()
+                send(b"R")
+                self.assertEqual(popup.wait(timeout=5), 0)
+                quick_window = tmux("display-message", "-p", "#{window_id}")
+                self.assertNotEqual(quick_window, original_window)
+                self.assertEqual(tmux("display-message", "-p", "#{@td_review_task}"), task)
+                send(b"\x02t")  # Default prefix in the private server.
+                wait_for(b"Agent")  # Review task opens in Work, not All projects.
+                send(b"C")
+                wait_for(b"review-123")
+                tmux("display-popup", "-C")
+                self.assertEqual(events.read_bytes(), before_quick)
+                tmux("select-window", "-t", original_window)
+                tmux("kill-window", "-t", quick_window)
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -217,6 +245,13 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(saved["worktree"], str(review_tree))
                 self.assertEqual(saved["session_id"], arguments[1])
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_session_cwd}"), str(review_tree))
+                editor = tmux("split-window", "-P", "-F", "#{pane_id}", "-t", agent_pane, "sleep 60")
+                send(b"\x02t")
+                wait_for(b"Agent")
+                send(b"C")
+                wait_for(b"review-123")
+                tmux("display-popup", "-C")
+                tmux("kill-pane", "-t", editor)
 
                 subprocess.check_call(
                     [str(BINARY), "--events", str(events), "edit", task, "--state", "next"], env=env,

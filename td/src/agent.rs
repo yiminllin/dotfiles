@@ -234,6 +234,9 @@ pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
             "new-window",
             "-t",
             &format!("{session}:"),
+            "-P",
+            "-F",
+            "#{pane_id}",
             "-n",
             "quick-review",
             "-c",
@@ -254,6 +257,14 @@ pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
+    let pane = String::from_utf8(output.stdout)?;
+    tmux(&[
+        "set-option",
+        "-wt",
+        pane.trim(),
+        "@td_review_task",
+        &task.id.to_string(),
+    ])?;
     Ok(())
 }
 
@@ -789,7 +800,15 @@ pub(crate) fn open_with_status(
         "@td_agent_session",
         &agent.session_id,
     ])?;
-    if review.is_none() {
+    if review.is_some() {
+        tmux(&[
+            "set-option",
+            "-wt",
+            pane,
+            "@td_review_task",
+            &task.id.to_string(),
+        ])?;
+    } else {
         tmux(&["set-option", "-pt", pane, "@pi_agent_name", &name])?;
     }
     tmux(&["switch-client", "-t", pane])?;

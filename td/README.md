@@ -105,7 +105,7 @@ settings and press `c` again. That checkout identifies the repo.
 td shows **Preparing PR worktree** while it fetches the PR and base and prepares
 a dedicated detached worktree at the PR head. It launches Diffview and Pi there
 and saves the worktree and session ID on the task. Press `c` again to jump to the running review or resume it. Saving the
-PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and a fresh Pi session in a new tmux window. Quick review skips guide generation and does not link the session to the task or change its state.
+PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and a fresh Pi session in a new tmux window. Quick review skips guide generation and does not link the session to the task or change its state. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
 
 Agent Board shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links
