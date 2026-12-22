@@ -543,6 +543,23 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             }
         }
     }
+    if app.dim_other_tasks && !is_empty {
+        let offset = app.table_state.offset();
+        let top = border
+            .margin_y(selected_start, offset, rows_area)
+            .unwrap_or(usize::from(rows_area.y));
+        let bottom = border
+            .margin_y(selected_end, offset, rows_area)
+            .unwrap_or(usize::from(rows_area.bottom()));
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        for y in rows_area.y..rows_area.bottom() {
+            if !(top..=bottom).contains(&usize::from(y)) {
+                frame
+                    .buffer_mut()
+                    .set_style(Rect::new(rows_area.x, y, rows_area.width, 1), dim);
+            }
+        }
+    }
     for (row, indent, width, url) in row_links {
         if let Some(y) = border.row_y(row, app.table_state.offset(), rows_area) {
             let indent = indent as u16;
@@ -1017,7 +1034,8 @@ mod tests {
     }
 
     #[test]
-    fn linked_work_task_is_centered_on_return_to_list() {
+    fn linked_work_task_is_centered_and_other_tasks_dim_until_navigation() {
+        // SETUP: Link the last task so j can clear focus without moving.
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         for index in 0..24 {
@@ -1031,17 +1049,32 @@ mod tests {
             worktree: dir.path().into(),
             name: String::new(),
         });
+        // TEST: Open the linked task and render the dashboard.
         app.open_linked_task("linked-session");
-        assert!(matches!(app.mode, Mode::Normal));
-
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
         terminal
             .draw(|frame| draw_task_table(frame, &mut app, frame.area()))
             .unwrap();
-        // The 16-line viewport has six lines on each side of the bordered two-line task.
+        // VERIFY: The two-line task is centered and only its neighbors are dimmed.
+        assert!(matches!(app.mode, Mode::Normal));
         let screen = terminal.backend().buffer();
         assert_eq!(screen[(0, 9)].symbol(), "┏");
         assert_eq!(screen[(0, 12)].symbol(), "┗");
+        let dim = Modifier::DIM;
+        let other = (0..100).find(|&x| screen[(x, 8)].symbol() == "W").unwrap();
+        let linked = (0..100).find(|&x| screen[(x, 10)].symbol() == "L").unwrap();
+        assert!(screen[(other, 8)].modifier.contains(dim));
+        assert!(!screen[(linked, 10)].modifier.contains(dim));
+
+        // TEST: Press j at the end of the list.
+        handle_key(&mut app, KeyCode::Char('j')).unwrap();
+        terminal
+            .draw(|frame| draw_task_table(frame, &mut app, frame.area()))
+            .unwrap();
+        // VERIFY: The neighbor returns to normal brightness.
+        assert!(!terminal.backend().buffer()[(other, 8)]
+            .modifier
+            .contains(dim));
     }
 
     #[test]

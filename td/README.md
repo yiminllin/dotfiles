@@ -149,8 +149,9 @@ Associations use append-only events. Rebuild older `td` binaries before they rea
 logs containing these events. Completion can close a confirmed live agent, but it
 never deletes session history.
 
-Press `tmux prefix + t` to open the linked task in a Pi pane. If the pane has
-no linked task or has multiple linked tasks, the popup opens the full task list.
+Press `tmux prefix + t` in a Pi pane to open the linked task. Other tasks stay
+dimmed until you press `j`, `k`, or an up/down arrow. If the pane has no linked
+task or has multiple linked tasks, the popup opens the full task list.
 A Pi session can only be linked to one task. For existing duplicates, unlink it
 from the extra task with `td agent <id> --unlink`.
 

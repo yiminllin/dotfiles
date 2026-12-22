@@ -138,6 +138,7 @@ struct App {
     note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
+    dim_other_tasks: bool,
     expanded_details: Option<Uuid>,
     view: DashboardView,
     filter: String,
@@ -906,6 +907,7 @@ impl App {
             note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
+            dim_other_tasks: false,
             expanded_details: None,
             view: DashboardView::Pending,
             filter: String::new(),
@@ -961,6 +963,7 @@ impl App {
             .position(|view| view.task.id == id)
             .expect("linked task is visible");
         self.center_selected_task = true;
+        self.dim_other_tasks = true;
     }
 
     fn reload(&mut self) -> Result<()> {
@@ -1691,15 +1694,13 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         Mode::Normal => {}
     }
     let repeated = list_prefix.is_some_and(|prefix| key == KeyCode::Char(prefix));
-    if (repeated && key == KeyCode::Char('g'))
-        || matches!(
-            key,
-            KeyCode::Down
-                | KeyCode::Up
-                | KeyCode::Char('j' | 'k')
-                | KeyCode::Tab
-                | KeyCode::BackTab
-        )
+    let step_task = matches!(key, KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k'));
+    if step_task {
+        app.dim_other_tasks = false;
+    }
+    if step_task
+        || (repeated && key == KeyCode::Char('g'))
+        || matches!(key, KeyCode::Tab | KeyCode::BackTab)
     {
         app.selected_line = 0;
     }
