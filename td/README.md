@@ -69,9 +69,9 @@ names are kept as entered.
   then returns to settings. It does not launch, move, rename, or jump to Pi.
 - **Session ID with a saved link:** In Normal mode, `dd` unlinks it and clears
   the field and Agent column. Pi keeps running, and its history stays intact.
-- **Agent name:** `Enter` focuses **Save settings**. Saving validates the path and
-  name and stores a session ID without launching Pi. Press `c` afterward to launch,
-  resume, or jump. `C` never launches Pi.
+- **Agent name:** `Enter` focuses **Save settings**. Saving validates and stores
+  the settings without launching Pi. In tmux, saving a new name for a running
+  linked agent updates Agent Board immediately.
 
 Leave Session ID blank for a new session, or paste a full, exact session ID.
 Text fields start in Insert mode. Press `Esc` for Normal mode and `i` to resume typing.

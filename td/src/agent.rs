@@ -94,6 +94,21 @@ pub fn save_link(path: &Path, id: Uuid, agent: Option<AgentSession>) -> Result<(
     )
 }
 
+pub(crate) fn save_settings(path: &Path, task: &Task, agent: AgentSession) -> Result<()> {
+    let renaming = task
+        .agent
+        .as_ref()
+        .is_some_and(|old| old.session_id == agent.session_id && old.name != agent.name);
+    if renaming && std::env::var_os("TMUX").is_some() {
+        if let Some(session) = find_live_session(&live_sessions()?, &agent.session_id)? {
+            save_link(path, task.id, Some(agent.clone()))?;
+            return set_agent_name(&session.pane, &agent.name)
+                .context("Name saved, but Agent Board update failed");
+        }
+    }
+    save_link(path, task.id, Some(agent))
+}
+
 pub fn link_running(path: &Path, id: Uuid, selected: AgentSession) -> Result<()> {
     let agent = AgentSession::new(selected.worktree, Some(selected.session_id), selected.name)?;
     if !live_sessions()?
@@ -114,6 +129,13 @@ fn tmux(args: &[&str]) -> Result<String> {
         bail!("tmux: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn set_agent_name(pane: &str, name: &str) -> Result<()> {
+    // tmux treats a trailing semicolon in an argument as a command separator.
+    let escaped = name.strip_suffix(';').map(|prefix| format!("{prefix}\\;"));
+    let name = escaped.as_deref().unwrap_or(name);
+    tmux(&["set-option", "-pt", pane, "@pi_agent_name", name]).map(|_| ())
 }
 
 pub fn default_name(task: &Task) -> String {
@@ -735,7 +757,7 @@ pub(crate) fn open_with_status(
         if task.agent.as_ref() != Some(&agent) {
             save_link(path, task.id, Some(agent))?;
         }
-        tmux(&["set-option", "-pt", pane, "@pi_agent_name", &name])?;
+        set_agent_name(pane, &name)?;
         tmux(&["switch-client", "-t", pane])?;
         tmux(&["select-window", "-t", pane])?;
         tmux(&["select-pane", "-t", pane])?;
@@ -809,7 +831,7 @@ pub(crate) fn open_with_status(
             &task.id.to_string(),
         ])?;
     } else {
-        tmux(&["set-option", "-pt", pane, "@pi_agent_name", &name])?;
+        set_agent_name(pane, &name)?;
     }
     tmux(&["switch-client", "-t", pane])?;
     tmux(&["select-window", "-t", pane])?;

@@ -303,7 +303,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 session_id,
                 app.agent_form.values[1].clone(),
             )
-            .and_then(|agent| crate::agent::save_link(&app.path, task.id, Some(agent)));
+            .and_then(|agent| crate::agent::save_settings(&app.path, &task, agent));
             match result {
                 Ok(()) => {
                     app.reload()?;

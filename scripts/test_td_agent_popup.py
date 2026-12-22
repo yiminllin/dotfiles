@@ -256,18 +256,38 @@ class AgentPopupTests(unittest.TestCase):
                 subprocess.check_call(
                     [str(BINARY), "--events", str(events), "edit", task, "--state", "next"], env=env,
                 )
-                before_jump = events.read_bytes()
+                # SETUP: Start outside the agent workspace with stale worktree metadata.
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(worktree))
+                tmux("switch-client", "-t", original_window)
+                tmux("select-window", "-t", original_window)
+                current_window = tmux("list-clients", "-F", "#{session_id}:#{window_id}")
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
                 wait_for_agent(True)
+
+                # TEST: Save a new name from settings.
+                send(b"C")
+                wait_for_settings()
+                send(b"\t\x15Review notes\r\r")
+                wait_for_dashboard()
+
+                # VERIFY: Save updates the linked pane without switching windows.
+                self.assertEqual(tmux("list-clients", "-F", "#{session_id}:#{window_id}"), current_window)
+                self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_agent_name}"), "Review notes")
+                renamed = json.loads(subprocess.check_output(
+                    [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
+                ))["agent"]
+                self.assertEqual(renamed, {**saved, "name": "Review notes"})
+
+                before_jump = events.read_bytes()
                 send(b"c")
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), agent_pane)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
                 self.assertEqual(events.read_bytes(), before_jump, "jumping must not change the task")
                 self.assertNotIn(b"Preparing PR worktree", b"".join(chunks))
+                arguments[3] = "Review notes"
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
                 popup = open_popup()
@@ -325,6 +345,8 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(saved, {"session_id": "external-session", "worktree": str(external), "name": "external"})
                 self.assertEqual(launch.read_text(), before_launch, "linking must not launch Pi")
                 self.assertEqual(tmux("display-message", "-pt", target, "#{pane_pid}"), target_pid)
+                send(b"\x1b")  # Leave Insert mode before unlinking.
+                drain(.1)
                 send(b"dd")
                 wait_for(b"New session")
                 self.assertIsNone(popup.poll(), "unlinking must stay in td")
