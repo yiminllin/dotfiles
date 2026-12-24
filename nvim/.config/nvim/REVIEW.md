@@ -66,7 +66,7 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
   worktree and the shared guide under `~/notes/`. Each request includes recent
   replies from its own thread and a summary from the matching guide, when available.
   Workers use `ask_user_question` to ask for clarification. If you explicitly ask for a file change, workers can edit tracked files or create a new file in an existing directory of the matching checkout. Creation cannot overwrite a file. Ask the main session for commands or external research.
-- Workers have no tmux panes or Agent Board entries. Only the main review agent
+- Workers have no tmux panes. Only the main review agent
   remains visible on the board.
 - Closing Diffview leaves work running in the main Pi session. Closing or
   reloading that Pi session stops its workers. Reopen review and retry to resume

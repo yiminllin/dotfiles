@@ -1,18 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-
-function latestMessageTime(session: ExtensionContext["sessionManager"]): string {
-  // The current branch is already in memory; skip metadata and tool results.
-  for (let entry = session.getLeafEntry(); entry; entry = entry.parentId ? session.getEntry(entry.parentId) : undefined) {
-    if (entry.type !== "message") continue;
-    const { role, timestamp } = entry.message;
-    if (role === "user" || role === "assistant") {
-      const time = timestamp > 0 ? timestamp : Date.parse(entry.timestamp);
-      if (Number.isSafeInteger(time) && time > 0) return String(time);
-    }
-  }
-  return "";
-}
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Custom dialogs do not set Pi's OSC 7501 blocked state.
 export default function (pi: ExtensionAPI) {
@@ -56,7 +43,6 @@ export default function (pi: ExtensionAPI) {
           "set-option", "-pt", pane, "@pi_session_id", ctx.sessionManager.getSessionId(), ";",
           "set-option", "-pt", pane, "@pi_session_owner", String(process.pid), ";",
           "set-option", "-pt", pane, "@pi_session_cwd", ctx.sessionManager.getCwd(), ";",
-          "set-option", "-pt", pane, "@pi_agent_last_message", latestMessageTime(ctx.sessionManager), ";",
           "set-option", "-pt", pane, "@pi_agent_run_state", ctx.isIdle() ? "WAIT" : "RUN",
         ], { stdio: "ignore", timeout: 1000 });
       } catch {
@@ -80,23 +66,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", () => publishRunState("RUN"));
   pi.on("agent_settled", () => publishRunState("WAIT"));
 
-  const publishMessageTime = (time: string) => {
-    try {
-      execFileSync("tmux", ["set-option", "-pt", pane, "@pi_agent_last_message", time], {
-        stdio: "ignore", timeout: 1000,
-      });
-    } catch {
-      // Board availability must not affect conversations.
-    }
-  };
-
-  pi.on("message_end", ({ message }) => {
-    if (!active || (message.role !== "user" && message.role !== "assistant")) return;
-    if (Number.isSafeInteger(message.timestamp) && message.timestamp > 0) publishMessageTime(String(message.timestamp));
-  });
-  pi.on("session_tree", (_event, ctx) => {
-    if (active) publishMessageTime(latestMessageTime(ctx.sessionManager));
-  });
   pi.on("session_shutdown", () => {
     pending.clear();
     publish();
@@ -106,7 +75,6 @@ export default function (pi: ExtensionAPI) {
           "set-option", "-pt", pane, "-u", "@pi_session_id", ";",
           "set-option", "-pt", pane, "-u", "@pi_session_owner", ";",
           "set-option", "-pt", pane, "-u", "@pi_session_cwd", ";",
-          "set-option", "-pt", pane, "-u", "@pi_agent_last_message", ";",
           "set-option", "-pt", pane, "-u", "@pi_agent_run_state",
         ], { stdio: "ignore", timeout: 1000 });
       } catch {

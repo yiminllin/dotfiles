@@ -8,6 +8,7 @@ use crossterm::{
     },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    SynchronizedUpdate,
 };
 use ratatui::{
     backend::CrosstermBackend,
@@ -30,6 +31,7 @@ use crate::state::TaskState;
 use crate::work::{WorkCategory, WorkDetails};
 
 mod agent;
+mod board;
 mod clipboard;
 mod hyperlinks;
 mod pr_titles;
@@ -50,7 +52,12 @@ fn paper_color(name: &str, fallback: Color) -> Color {
         .unwrap_or(fallback)
 }
 
-pub fn run(path: PathBuf, pi_session: Option<&str>, review_task: Option<Uuid>) -> Result<()> {
+pub fn run(
+    path: PathBuf,
+    pi_session: Option<&str>,
+    review_task: Option<Uuid>,
+    desk_size: Option<(u16, u16)>,
+) -> Result<()> {
     PAPER.get_or_init(|| {
         std::env::var_os("HOME")
             .and_then(|home| {
@@ -68,8 +75,21 @@ pub fn run(path: PathBuf, pi_session: Option<&str>, review_task: Option<Uuid>) -
     } else if let Some(session) = pi_session {
         app.open_linked_task(session);
     }
+    let open_board = if pi_session.is_some() || review_task.is_some() {
+        app.selected_task()
+            .is_some_and(|t| board::eligible(&t.task))
+    } else {
+        app.visible_tasks().iter().any(|t| board::eligible(&t.task))
+    };
+    if open_board {
+        app.toggle_board();
+    }
     if let Some(path) = pr_titles::default_path() {
         app.pr_titles = pr_titles::Cache::load(path);
+    }
+    if let Some((width, height)) = desk_size {
+        println!("{}", board::popup_height(&mut app, width, height));
+        return Ok(());
     }
     enable_raw_mode()?;
     let cleanup = TerminalCleanup;
@@ -138,9 +158,10 @@ struct App {
     note_files: Vec<PathBuf>,
     table_state: TableState,
     center_selected_task: bool,
-    dim_other_tasks: bool,
     expanded_details: Option<Uuid>,
     view: DashboardView,
+    board: Option<board::Board>,
+    board_sessions: board::Sessions,
     filter: String,
     project: Option<&'static str>,
     work_category: Option<WorkCategory>,
@@ -266,12 +287,23 @@ fn enum_style(field: usize, value: &str) -> Style {
     }
 }
 
+const DONE_ICON: &str = "󰄬";
+
+fn state_name(state: TaskState) -> &'static str {
+    match state {
+        TaskState::None => "Backlog",
+        TaskState::Next => "Next",
+        TaskState::InProgress => "Doing",
+        TaskState::Waiting => "On hold",
+    }
+}
+
 fn state_icon(state: TaskState) -> &'static str {
     match state {
-        TaskState::None => "–",
-        TaskState::Next => "→",
-        TaskState::InProgress => "▶",
-        TaskState::Waiting => "Ⅱ",
+        TaskState::None => "󰉢",
+        TaskState::Next => "󰓦",
+        TaskState::InProgress => "󰔟",
+        TaskState::Waiting => "󰏤",
     }
 }
 
@@ -832,6 +864,7 @@ enum Mode {
     Command(Option<Uuid>),
     ConfirmDiscard(Option<Uuid>),
     ConfirmDone(Uuid),
+    ConfirmDelete(Uuid),
     Merge,
     Search,
     Project,
@@ -907,9 +940,10 @@ impl App {
             note_files: Vec::new(),
             table_state: TableState::default(),
             center_selected_task: false,
-            dim_other_tasks: false,
             expanded_details: None,
             view: DashboardView::Pending,
+            board: None,
+            board_sessions: board::Sessions::default(),
             filter: String::new(),
             project: None,
             work_category: None,
@@ -954,8 +988,15 @@ impl App {
             return;
         };
         let status = task.status;
-        let is_work = task.project.as_deref() == Some("work");
-        self.select_project(is_work.then_some("work"));
+        let project = if board::eligible(task) {
+            PROJECTS
+                .iter()
+                .copied()
+                .find(|&p| Some(p) == task.project.as_deref())
+        } else {
+            None
+        };
+        self.select_project(project);
         self.view = DashboardView::from_status(status);
         self.selected = self
             .visible_tasks()
@@ -963,7 +1004,6 @@ impl App {
             .position(|view| view.task.id == id)
             .expect("linked task is visible");
         self.center_selected_task = true;
-        self.dim_other_tasks = true;
     }
 
     fn reload(&mut self) -> Result<()> {
@@ -975,15 +1015,19 @@ impl App {
         Ok(())
     }
 
-    fn reload_and_follow(&mut self, id: Uuid) -> Result<()> {
-        self.reload()?;
+    fn follow_selection(&mut self, id: Option<Uuid>) {
         if let Some(index) = self
             .visible_tasks()
             .iter()
-            .position(|view| view.task.id == id)
+            .position(|view| Some(view.task.id) == id)
         {
             self.selected = index;
         }
+    }
+
+    fn reload_and_follow(&mut self, id: Uuid) -> Result<()> {
+        self.reload()?;
+        self.follow_selection(Some(id));
         Ok(())
     }
 
@@ -996,6 +1040,10 @@ impl App {
     }
 
     fn reset_selection(&mut self) {
+        if let Some(board) = &mut self.board {
+            board.empty = None;
+            board.offsets = [0; 3];
+        }
         self.selected = 0;
         self.selected_line = 0;
         self.table_state = TableState::default();
@@ -1010,6 +1058,7 @@ impl App {
                 .iter()
                 .filter(|view| {
                     let matches_view = match self.view {
+                        _ if self.board.is_some() => board::eligible(&view.task),
                         DashboardView::Pending => {
                             view.task.status == TaskStatus::Pending
                                 || (view.task.status == TaskStatus::Completed
@@ -1058,7 +1107,7 @@ impl App {
                             }))
                 })
                 .collect();
-        if self.view == DashboardView::Done {
+        if self.board.is_none() && self.view == DashboardView::Done {
             tasks.sort_by_cached_key(|view| {
                 let completed = view
                     .task
@@ -1070,6 +1119,7 @@ impl App {
         } else {
             tasks.sort_by_key(|view| {
                 (
+                    self.board.as_ref().map(|board| board.rank(&view.task)),
                     view.task.status != TaskStatus::Completed,
                     view.task.cadence.is_none(),
                     !view.task.is_pinned_pending(),
@@ -1124,7 +1174,7 @@ impl App {
     fn status_name(&self) -> &'static str {
         match self.view {
             DashboardView::Pending => "Pending",
-            DashboardView::State(state) => state.label(),
+            DashboardView::State(state) => state_name(state),
             DashboardView::Done => "Done",
         }
     }
@@ -1144,6 +1194,10 @@ impl App {
     }
 
     fn move_half_page(&mut self, down: bool) {
+        if self.board.is_some() {
+            self.board_page(down);
+            return;
+        }
         let current =
             self.row_heights.iter().take(self.selected).sum::<usize>() + self.selected_line;
         let target = if down {
@@ -1165,6 +1219,9 @@ impl App {
     }
 
     fn selected_task(&self) -> Option<&TaskView> {
+        if self.board.as_ref().is_some_and(|b| b.empty.is_some()) {
+            return None;
+        }
         self.visible_tasks().get(self.selected).copied()
     }
 }
@@ -1200,17 +1257,17 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
         }
         redraw |= app.update_pr_titles();
         let has_agents = app.tasks.iter().any(|view| view.task.agent.is_some());
-        redraw |= app.agents.refresh(has_agents);
+        redraw |= app.refresh_agents(has_agents);
         if redraw {
-            let painted = terminal.draw(|frame| draw(frame, &mut app))?;
-            let output = link_painter.encode(painted.buffer, &app.hyperlinks)?;
-            if !output.is_empty() {
-                terminal.backend_mut().write_all(&output)?;
-                io::Write::flush(terminal.backend_mut())?;
-            }
+            // Present the frame and its OSC 8 links together, even across backend flushes.
+            io::stdout().sync_update(|out| -> io::Result<()> {
+                let painted = terminal.draw(|frame| draw(frame, &mut app))?;
+                out.write_all(&link_painter.encode(painted.buffer, &app.hyperlinks)?)
+            })??;
             redraw = false;
         }
-        let wakeup = if app.pr_titles.is_loading()
+        let wakeup = if app.board_sessions.loading()
+            || app.pr_titles.is_loading()
             || app
                 .quick_add
                 .as_ref()
@@ -1254,18 +1311,44 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
         }
         if let TerminalEvent::Key(key) = event {
             if key.kind == KeyEventKind::Press {
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
-                    terminal.clear()?;
-                    link_painter = hyperlinks::LinkPainter::default();
-                } else if handle_key_event(&mut app, key)? {
+                let movement = matches!(app.mode, Mode::Normal)
+                    && app.list_prefix.is_none()
+                    && matches!(
+                        key.code,
+                        KeyCode::Left
+                            | KeyCode::Right
+                            | KeyCode::Up
+                            | KeyCode::Down
+                            | KeyCode::Backspace
+                            | KeyCode::PageUp
+                            | KeyCode::PageDown
+                            | KeyCode::Char('h' | 'j' | 'k' | 'l')
+                    );
+                let position = |app: &App| {
+                    (
+                        app.selected,
+                        app.selected_line,
+                        app.board.as_ref().and_then(|board| board.empty),
+                    )
+                };
+                let before = position(&app);
+                if handle_key_event(&mut app, key)? {
                     return Ok(());
+                }
+                if movement && position(&app) == before {
+                    redraw = false;
+                    continue;
                 }
                 if std::mem::take(&mut app.agent_form.launch_requested) {
                     let opened = agent::launch(&mut app, |app| {
-                        terminal.draw(|frame| {
-                            draw(frame, app);
-                            agent::draw_preparing(frame);
-                        })?;
+                        io::stdout().sync_update(|_| {
+                            terminal
+                                .draw(|frame| {
+                                    draw(frame, app);
+                                    agent::draw_preparing(frame);
+                                })
+                                .map(|_| ())
+                        })??;
                         link_painter = hyperlinks::LinkPainter::default();
                         Ok(())
                     })?;
@@ -1331,6 +1414,24 @@ fn open_note_in_tmux(path: &std::path::Path) -> Result<bool> {
 
 fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<bool> {
     let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    if app.board.is_some() && matches!(app.mode, Mode::Normal) {
+        // Some terminals encode Ctrl-H as Backspace.
+        if key.code == KeyCode::Backspace
+            || (control && matches!(key.code, KeyCode::Char('h' | 'l')))
+        {
+            app.list_prefix = None;
+            app.move_count = 0;
+            app.move_card(
+                if key.code == KeyCode::Char('l') {
+                    2
+                } else {
+                    -2
+                },
+                0,
+            );
+            return Ok(false);
+        }
+    }
     if matches!(app.mode, Mode::Normal)
         && (key.code == KeyCode::Null || (control && key.code == KeyCode::Char(' ')))
         && std::env::var_os("TD_SOURCE_PANE").is_some()
@@ -1402,11 +1503,15 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         app.mode = Mode::Help(0);
         return Ok(false);
     }
-    if let Mode::ConfirmDone(id) = app.mode {
+    if let Mode::ConfirmDone(id) | Mode::ConfirmDelete(id) = app.mode {
         let confirm = matches!(key, KeyCode::Char('y' | 'Y'));
-        let keep = matches!(key, KeyCode::Char('k' | 'K')) && app.review_cleanup.is_some();
+        let keep = matches!(app.mode, Mode::ConfirmDone(_))
+            && matches!(key, KeyCode::Char('k' | 'K'))
+            && app.review_cleanup.is_some();
         if confirm || keep {
-            if let Some(task) = app.tasks.iter().find(|view| view.task.id == id) {
+            if matches!(app.mode, Mode::ConfirmDelete(_)) {
+                append_event(&app.path, &new_envelope(id, "tui", Event::TaskDeleted)?)?;
+            } else if let Some(task) = app.tasks.iter().find(|view| view.task.id == id) {
                 let cleanup = if confirm {
                     app.review_cleanup.as_ref()
                 } else {
@@ -1442,7 +1547,13 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         agent::begin(app, key == KeyCode::Char('C'));
         return Ok(false);
     }
-    if key == KeyCode::Char('r') && app.fetches_link_titles() && matches!(app.mode, Mode::Normal) {
+    if key == KeyCode::Char('r') && matches!(app.mode, Mode::Normal) {
+        if app.board.is_some() {
+            app.sort_board();
+        }
+        if !app.fetches_link_titles() {
+            return Ok(false);
+        }
         let urls: Vec<_> = app
             .selected_task()
             .into_iter()
@@ -1678,7 +1789,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k' | 'g' | 'G' | 'z') => {}
             _ => return Ok(false),
         },
-        Mode::Agent | Mode::ConfirmDone(_) => unreachable!(),
+        Mode::Agent | Mode::ConfirmDone(_) | Mode::ConfirmDelete(_) => unreachable!(),
         Mode::Help(scroll) => {
             let len = app
                 .shortcut_help(app.help_return)
@@ -1693,14 +1804,15 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         Mode::Normal => {}
     }
+
+    if app.board.is_some() && app.board_key(key, move_count.max(1), list_prefix)? {
+        return Ok(false);
+    }
     let repeated = list_prefix.is_some_and(|prefix| key == KeyCode::Char(prefix));
     let step_task = matches!(key, KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k'));
-    if step_task {
-        app.dim_other_tasks = false;
-    }
     if step_task
         || (repeated && key == KeyCode::Char('g'))
-        || matches!(key, KeyCode::Tab | KeyCode::BackTab)
+        || (app.board.is_none() && matches!(key, KeyCode::Tab | KeyCode::BackTab))
     {
         app.selected_line = 0;
     }
@@ -1715,9 +1827,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                 .to_digit(10)
                 .and_then(|index| index.checked_sub(1))
                 .map(|index| ImproveCategory::ALL[index as usize]);
-            app.selected = 0;
-            app.selected_line = 0;
-            app.table_state = TableState::default();
+            app.reset_selection();
         }
         KeyCode::Char(ch @ '0'..='5')
             if list_prefix == Some('f') && app.project == Some("work") =>
@@ -1725,9 +1835,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             app.work_category = (ch as usize - '0' as usize)
                 .checked_sub(1)
                 .map(|index| WorkCategory::ALL[index]);
-            app.selected = 0;
-            app.selected_line = 0;
-            app.table_state = TableState::default();
+            app.reset_selection();
         }
         KeyCode::Char('s') if app.selected_task().is_some() => open_state_picker(app),
         KeyCode::Char('S') => cycle_state(app)?,
@@ -1754,7 +1862,11 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Char('z') if repeated => app.center_selected_task = true,
         KeyCode::Char('L') => {
             let id = app.selected_task().map(|view| view.task.id);
-            app.expanded_details = id.filter(|_| id != app.expanded_details);
+            let expanded = match &mut app.board {
+                Some(board) => &mut board.expanded,
+                None => &mut app.expanded_details,
+            };
+            *expanded = id.filter(|_| id != *expanded);
             app.selected_line = 0;
         }
         KeyCode::Char(prefix @ ('g' | 'z')) => app.list_prefix = Some(prefix),
@@ -1774,7 +1886,8 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         KeyCode::Esc if app.project.is_some() => app.select_project(None),
         KeyCode::Char('q') | KeyCode::Esc => return Ok(true),
-        KeyCode::Tab | KeyCode::BackTab => {
+        KeyCode::Char(' ') => app.toggle_board(),
+        KeyCode::Tab | KeyCode::BackTab if app.board.is_none() => {
             app.view = app.view.cycle(key == KeyCode::BackTab);
             app.focus_dashboard_start();
             app.row_heights.clear();
@@ -1809,6 +1922,15 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                 ..Form::default()
             };
             app.form.values[1] = app.project.unwrap_or_default().to_string();
+            if app.board.is_some() {
+                app.form.state = app.board_state();
+                if let Some(category) = app.work_category {
+                    app.form.work.category = category;
+                }
+                if let Some(category) = app.improve_category {
+                    app.form.improve_category = category;
+                }
+            }
             app.initial_form = app.form.clone();
             app.mode = Mode::Form(None);
         }
@@ -2014,7 +2136,10 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
         app.table_state = TableState::default();
     }
     app.reload()?;
-    if id.is_some() || reveal_new_category {
+    if let Some(board) = &mut app.board {
+        board.empty = None;
+    }
+    if id.is_some() || reveal_new_category || app.board.is_some() {
         app.selected = app
             .visible_tasks()
             .iter()
@@ -2034,10 +2159,14 @@ fn append_selected(app: &mut App, event: Event) -> Result<()> {
             return Ok(());
         }
         let id = task.task.id;
+        if matches!(event, Event::TaskDeleted) {
+            app.mode = Mode::ConfirmDelete(id);
+            return Ok(());
+        }
         if matches!(event, Event::TaskCompleted) {
             let target = crate::agent::close_target(&task.task)?;
             let cleanup = crate::agent::review_cleanup(&app.path, &task.task, target.as_ref())?;
-            if target.is_some() || cleanup.is_some() {
+            if app.board.is_some() || target.is_some() || cleanup.is_some() {
                 app.close_target = target;
                 app.review_cleanup = cleanup;
                 app.mode = Mode::ConfirmDone(id);
@@ -2136,19 +2265,45 @@ fn popup_panel(frame: &mut Frame, title: &str) -> Rect {
     sized_popup_panel(frame, title, 96, 24)
 }
 
+const FORM_WIDTH: u16 = 72;
+
+fn form_content_width(frame: &Frame) -> usize {
+    // Two borders and one cell of padding per side.
+    frame.area().width.min(FORM_WIDTH).saturating_sub(4) as usize
+}
+
 fn sized_popup_panel(frame: &mut Frame, title: &str, width: u16, height: u16) -> Rect {
+    draw_panel(frame, title, centered_popup(frame.area(), width, height))
+}
+
+fn form_panel(frame: &mut Frame, title: &str, base: usize, rows: usize) -> Rect {
+    // Let choices grow downwards without moving the text fields.
     let area = frame.area();
+    let mut popup = centered_popup(area, FORM_WIDTH, base as u16 + 2);
+    let tallest = popup.height + PROJECTS.len() as u16;
+    popup.y = popup
+        .y
+        .min(area.bottom().saturating_sub(tallest).max(area.y));
+    popup.height = (rows as u16 + 2).min(area.bottom() - popup.y);
+    draw_panel(frame, title, popup)
+}
+
+fn centered_popup(area: Rect, width: u16, height: u16) -> Rect {
     let width = area.width.min(width);
     let height = area.height.min(height);
-    let popup = Rect::new(
+    Rect::new(
         area.x + (area.width - width) / 2,
         area.y + (area.height - height) / 2,
         width,
         height,
-    );
+    )
+}
+
+fn draw_panel(frame: &mut Frame, title: &str, popup: Rect) -> Rect {
     frame.render_widget(ratatui::widgets::Clear, popup);
     let border = Block::bordered()
-        .title(title)
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .title(format!("─{title}"))
         .style(
             Style::default()
                 .fg(paper_color("ink", Color::Rgb(65, 70, 65)))
@@ -2289,13 +2444,7 @@ fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
 
 fn draw(frame: &mut Frame, app: &mut App) {
     app.hyperlinks.clear();
-    if let Mode::ConfirmDone(id) = app.mode {
-        app.mode = Mode::Normal;
-        draw(frame, app);
-        app.mode = Mode::ConfirmDone(id);
-        agent::draw_done_confirmation(frame, app);
-        return;
-    }
+
     if let Mode::Help(scroll) = app.mode {
         app.mode = app.help_return;
         draw(frame, app);
@@ -2316,6 +2465,8 @@ fn draw(frame: &mut Frame, app: &mut App) {
             | Mode::Notes(_)
             | Mode::Form(_)
             | Mode::Command(_)
+            | Mode::ConfirmDone(_)
+            | Mode::ConfirmDelete(_)
             | Mode::ConfirmDiscard(_)
     ) {
         let mode = app.mode;
@@ -2324,6 +2475,9 @@ fn draw(frame: &mut Frame, app: &mut App) {
         app.mode = mode;
         app.hyperlinks.clear();
         match mode {
+            Mode::ConfirmDone(id) | Mode::ConfirmDelete(id) => {
+                agent::draw_confirmation(frame, app, id)
+            }
             Mode::Agent => agent::draw(frame, app),
             Mode::Templates | Mode::QuickAdd => templates::draw(frame, app),
             Mode::State => work_view::draw_state_picker(frame, app),
@@ -2562,7 +2716,7 @@ fn wrap_description(description: &str, width: usize) -> Text<'static> {
 }
 
 fn draw_form_command(frame: &mut Frame, title: &str, command: &str) {
-    let inner = popup_panel(frame, title);
+    let inner = sized_popup_panel(frame, title, FORM_WIDTH, 5);
     let [input, help, _] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(2),
@@ -2580,8 +2734,7 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
         editor.draw(frame);
         return;
     }
-    let panel = popup_panel(frame, title);
-    let width = panel.width as usize;
+    let width = form_content_width(frame);
     let labels = TASK_FIELDS;
     let (description_lines, description_cursor) =
         form_text_lines(form, 0, width, UiField::Description.label(), FORM_TEXT_ROWS);
@@ -2593,22 +2746,6 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
         .collect();
     fields.push((0, None));
     fields.extend((1..TITLE_FIELD).map(|index| (index, None)));
-    let [inner, footer] = Layout::vertical([
-        Constraint::Min(1),
-        Constraint::Length(if discard {
-            2.min(panel.height.saturating_sub(2))
-        } else {
-            0
-        }),
-    ])
-    .areas(panel);
-    if discard {
-        draw_popup_help(
-            frame,
-            "Discard unsaved changes? y discard · n / Esc / Enter keep editing",
-            footer,
-        );
-    }
 
     let categories = form.categories();
     let (selected_choice, choice_count) = match form.active {
@@ -2631,6 +2768,25 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
         _ => (None, 0),
     };
     fields.extend((0..choice_count).map(|choice| (form.active, Some(choice))));
+    let footer_height = if discard { 2 } else { 0 };
+    let panel = form_panel(
+        frame,
+        title,
+        fields.len() - choice_count,
+        fields.len() + footer_height as usize,
+    );
+    let [inner, footer] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(footer_height.min(panel.height.saturating_sub(2))),
+    ])
+    .areas(panel);
+    if discard {
+        draw_popup_help(
+            frame,
+            "Discard unsaved changes? y discard · n / Esc / Enter keep editing",
+            footer,
+        );
+    }
     let focus = fields
         .iter()
         .rposition(|(index, choice)| {
@@ -2702,7 +2858,7 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
         let label = labels[index];
         let reference_labels;
         let value = match index {
-            STATE_FIELD => form.state.label(),
+            STATE_FIELD => state_name(form.state),
             CATEGORY_FIELD => form.category().label(),
             LINKS_FIELD => {
                 reference_labels = references::summary(&form.work);
@@ -2747,7 +2903,7 @@ fn form_state_choice(choice: usize, selected: TaskState) -> Line<'static> {
     };
     let marker = if state == selected { "●" } else { " " };
     let icon = state_icon(state);
-    let label = state.label();
+    let label = state_name(state);
     let style = form_option_style(state == selected);
     let mut spans = vec![Span::styled(format!("    {marker} {icon} "), style)];
     spans.extend(choice_label(
@@ -3009,6 +3165,65 @@ mod tests {
     }
 
     #[test]
+    fn board_actions_follow_tasks_and_never_target_an_empty_column() {
+        // SETUP: Only Next has a task, with a link to check after navigation.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut app = App::new(path.clone()).unwrap();
+        app.select_project(Some("work"));
+        let key = |app: &mut App, ch| {
+            handle_key(app, KeyCode::Char(ch)).unwrap();
+        };
+        key(&mut app, ' ');
+        key(&mut app, 'a');
+        assert_eq!(app.form.state, TaskState::Next);
+        app.form.title = "Check sync".into();
+        app.form.values[0] = "Check the timing".into();
+        app.form.work.prs = "12345".into();
+        write_and_quit(&mut app);
+        let id = app.selected_task().unwrap().task.id;
+        let saved = fs::read(&path).unwrap();
+
+        // TEST: Try deleting from the adjacent empty column.
+        key(&mut app, 'l');
+        assert!(app.selected_task().is_none());
+        key(&mut app, 'x');
+        // VERIFY: The task in Next is untouched.
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        key(&mut app, 'a');
+        assert_eq!(app.form.state, TaskState::InProgress);
+        app.form.title = "Instrument tests".into();
+        write_and_quit(&mut app);
+        key(&mut app, 'h');
+        assert_eq!(app.selected_task().unwrap().task.id, id);
+
+        key(&mut app, 'L');
+        for width in [120, 45] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Check the timing"));
+            assert_eq!(screen.contains("Instrument tests"), width == 120);
+            assert!(app
+                .hyperlinks
+                .iter()
+                .any(|link| link.url.ends_with("/12345")));
+        }
+        key(&mut app, 'l');
+        key(&mut app, 'h');
+        assert_eq!(app.board.as_ref().unwrap().expanded, None);
+        key(&mut app, 'L');
+        key(&mut app, ' ');
+        assert!(app.board.is_none());
+        assert_eq!(app.expanded_details, None);
+        key(&mut app, ' ');
+        assert!(app.board.is_some());
+        assert_eq!(app.selected_task().unwrap().task.id, id);
+        key(&mut app, 'e');
+        assert!(matches!(app.mode, Mode::Form(Some(task)) if task == id));
+    }
+
+    #[test]
     fn improve_categories_round_trip_filter_and_preserve_other_metadata() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
@@ -3039,7 +3254,6 @@ mod tests {
             .iter()
             .position(|view| view.task.id == id)
             .unwrap();
-        handle_key(&mut app, KeyCode::Char('b')).unwrap();
         assert_eq!(
             load_tasks(&app.path).unwrap()[&id].improve_category,
             ImproveCategory::Td
@@ -3059,7 +3273,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("f: category"));
+        assert!(!screen.contains("f: category"));
         assert!(!screen.contains("1 td"));
         assert!(terminal.backend().buffer().content.windows(2).any(|cells| {
             cells.iter().map(|cell| cell.symbol()).collect::<String>() == "td"
@@ -3737,14 +3951,14 @@ mod tests {
         let (x, y) = (0..12)
             .find_map(|y| {
                 (0..120)
-                    .find(|&x| buffer[(x, y)].symbol() == "┌")
+                    .find(|&x| buffer[(x, y)].symbol() == "╭")
                     .map(|x| (x, y))
             })
             .unwrap();
         let height = PROJECTS.len() as u16 + 4;
         assert!(x > 20);
         assert_eq!(y, (12 - height) / 2);
-        assert_eq!(buffer[(x, y + height - 1)].symbol(), "└");
+        assert_eq!(buffer[(x, y + height - 1)].symbol(), "╰");
         let mut small = Terminal::new(TestBackend::new(30, 6)).unwrap();
         small.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen: String = small
@@ -3805,7 +4019,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect()
         };
-        let filter_column = header(&terminal).find("/app").unwrap();
+        let filter_column = header(&terminal).find(" app").unwrap();
         assert_eq!(terminal.get_cursor_position().unwrap().y, 0);
         assert!(screen.contains("apple task"));
         assert!(!screen.contains("apricot task"));
@@ -3818,7 +4032,7 @@ mod tests {
         assert_eq!(app.visible_tasks().len(), 2);
         assert_eq!(app.filter, "ap");
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        assert_eq!(header(&terminal).find("/ap"), Some(filter_column));
+        assert_eq!(header(&terminal).find(" ap"), Some(filter_column));
         assert_eq!(fs::read(&app.path).unwrap(), before);
         app.selected = app
             .visible_tasks()
@@ -3835,8 +4049,8 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("▶ 1   → 0   Ⅱ 0   ✓ 1   (24h)"));
-        assert!(header(&wide).contains("/ap"));
+        assert!(screen.contains("󰔟 1   󰓦 0   󰏤 0   󰄬 1   (24h)"));
+        assert!(header(&wide).contains(" ap"));
         assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
         assert!(app.filter.is_empty());
         wide.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -3844,7 +4058,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(header.contains("▶ 1   → 0   Ⅱ 1   ✓ 1   (24h)"));
+        assert!(header.contains("󰔟 1   󰓦 0   󰏤 1   󰄬 1   (24h)"));
     }
 
     #[test]
@@ -4291,6 +4505,8 @@ mod tests {
         assert_eq!(app.status_name(), "Done");
         assert_eq!(app.visible_tasks().len(), 1);
         handle_key(&mut app, KeyCode::Char('x')).unwrap();
+        assert!(matches!(app.mode, Mode::ConfirmDelete(_)));
+        handle_key(&mut app, KeyCode::Char('y')).unwrap();
         for key in [KeyCode::Tab, KeyCode::BackTab] {
             handle_key(&mut app, key).unwrap();
             assert!(app.visible_tasks().is_empty());
@@ -4302,10 +4518,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         for (description, project, state) in [
-            ("match no state", "work", TaskState::None),
+            ("match backlog", "work", TaskState::None),
             ("match next", "work", TaskState::Next),
-            ("match in progress", "work", TaskState::InProgress),
-            ("match waiting", "work", TaskState::Waiting),
+            ("match doing", "work", TaskState::InProgress),
+            ("match on hold", "work", TaskState::Waiting),
             ("excluded by search", "work", TaskState::None),
             ("match other project", "note", TaskState::None),
             ("match done", "work", TaskState::Waiting),
@@ -4330,13 +4546,13 @@ mod tests {
         };
         for state in TaskState::ALL {
             handle_key(&mut app, KeyCode::Tab).unwrap();
-            check_view(&app, state.label());
+            check_view(&app, state_name(state));
         }
         handle_key(&mut app, KeyCode::Tab).unwrap();
         check_view(&app, "Done");
         for state in TaskState::ALL.into_iter().rev() {
             handle_key(&mut app, KeyCode::BackTab).unwrap();
-            check_view(&app, state.label());
+            check_view(&app, state_name(state));
         }
         handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.status_name(), "Pending");
@@ -4407,6 +4623,39 @@ mod tests {
     }
 
     #[test]
+    fn board_completion_requires_confirmation() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.form.values[0] = "Check the draft".into();
+        app.form.state = TaskState::Waiting;
+        save_form(&mut app, None).unwrap();
+        app.toggle_board();
+        let id = app.selected_task().unwrap().task.id;
+        let before = fs::read(&app.path).unwrap();
+
+        handle_key(&mut app, KeyCode::Char('x')).unwrap();
+        assert!(matches!(app.mode, Mode::ConfirmDelete(task) if task == id));
+        handle_key(&mut app, KeyCode::Enter).unwrap();
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(fs::read(&app.path).unwrap(), before);
+
+        for key in ['S', 'S'] {
+            handle_key(&mut app, KeyCode::Char(key)).unwrap();
+        }
+        assert!(matches!(app.mode, Mode::ConfirmDone(task) if task == id));
+        handle_key(&mut app, KeyCode::Esc).unwrap();
+        assert_eq!(fs::read(&app.path).unwrap(), before);
+
+        pick_task_state(&mut app, 'd');
+        assert!(matches!(app.mode, Mode::ConfirmDone(task) if task == id));
+        handle_key(&mut app, KeyCode::Char('y')).unwrap();
+        assert_eq!(
+            load_tasks(&app.path).unwrap()[&id].status,
+            TaskStatus::Completed
+        );
+    }
+
+    #[test]
     fn selection_follows_task_after_confirming_done() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
@@ -4451,7 +4700,7 @@ mod tests {
             .unwrap();
         assert!(rows[0][..description_start]
             .iter()
-            .any(|cell| cell.symbol() == "✓"));
+            .any(|cell| cell.symbol() == "󰄬"));
         for row in &rows {
             assert!(row[..description_start]
                 .iter()
@@ -4475,7 +4724,7 @@ mod tests {
                 .content
                 .iter()
                 .skip(80)
-                .filter(|cell| cell.symbol() == "✓")
+                .filter(|cell| cell.symbol() == "󰄬")
                 .count(),
             1
         );
@@ -4507,14 +4756,7 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         let pending = app.status_label().style;
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
-        for name in [
-            "Pending",
-            "Done",
-            "Waiting",
-            "In progress",
-            "Next",
-            "No state",
-        ] {
+        for name in ["Pending", "Done", "On hold", "Doing", "Next", "Backlog"] {
             let style = app.status_label().style;
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
             let title = &terminal.backend().buffer().content[..80];
@@ -4622,7 +4864,7 @@ mod tests {
             let id = app.selected_task().unwrap().task.id;
             let work = app.selected_task().unwrap().task.work.clone();
             let before = fs::read(&app.path).unwrap();
-            handle_key(&mut app, KeyCode::Char('b')).unwrap();
+            handle_key(&mut app, KeyCode::Char(' ')).unwrap();
             handle_key(&mut app, KeyCode::Char('s')).unwrap();
             let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -4641,6 +4883,7 @@ mod tests {
             handle_key(&mut app, KeyCode::Char('w')).unwrap();
             assert_eq!(app.selected_task().unwrap().task.id, id);
             assert_eq!(app.selected_task().unwrap().task.state, TaskState::Waiting);
+            handle_key(&mut app, KeyCode::Char(' ')).unwrap();
             handle_key(&mut app, KeyCode::Char('S')).unwrap();
             assert_eq!(app.selected_task().unwrap().task.id, id);
             assert_eq!(
@@ -4900,7 +5143,7 @@ mod tests {
         assert!(!text.contains("Urgency"));
         assert!(!text.contains("Status"));
         assert!(text.contains("test task"));
-        assert!(text.contains("Ⅱ"));
+        assert!(text.contains("󰏤"));
         assert!(buffer.content.iter().any(|cell| cell.symbol() == "󰃖"
             && Some(cell.fg) == enum_style(1, "work").fg
             && !cell.modifier.contains(Modifier::BOLD)));
@@ -5073,6 +5316,6 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(!text.contains("State: letter"));
-        assert!(text.contains("No state"));
+        assert!(text.contains("Backlog"));
     }
 }

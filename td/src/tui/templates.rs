@@ -317,7 +317,12 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             _ => None,
         };
         if let Some(index) = selected {
-            app.quick_add = Some(QuickAdd::new(Template::ALL[index]));
+            let mut quick = QuickAdd::new(Template::ALL[index]);
+            if app.board.is_some() && quick.form.cadence.is_none() {
+                quick.form.state = app.board_state();
+                quick.initial_form.state = quick.form.state;
+            }
+            app.quick_add = Some(quick);
             app.mode = Mode::QuickAdd;
         }
         return Ok(());
@@ -588,7 +593,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     let title = if quick.confirm_discard {
         "DISCARD CHANGES?".into()
     } else {
-        format!("ADD {} | {editing}", quick.template.label().to_uppercase())
+        format!("ADD {} · {editing}", quick.template.label().to_uppercase())
     };
     let title = format!(" {title} ");
     if let Some(command) = &quick.command {
@@ -599,8 +604,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         editor.draw(frame);
         return;
     }
-    let inner = popup_panel(frame, &title);
-    let width = inner.width as usize;
+    let width = form_content_width(frame);
     let mut lines = Vec::new();
     let mut cursor = None;
     let has_title = quick.template.multiline();
@@ -636,7 +640,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     {
         let (label, value) = match field {
             LINKS_FIELD => (UiField::Links, "Enter to manage"),
-            STATE_FIELD => (UiField::State, state.label()),
+            STATE_FIELD => (UiField::State, state_name(state)),
             CATEGORY_FIELD => (UiField::Category, quick.form.category().label()),
             CADENCE_FIELD => (UiField::Cadence, quick.form.cadence.unwrap().label()),
             _ => unreachable!(),
@@ -685,6 +689,12 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         ""
     };
     let footer_height = u16::from(!quick.error.is_empty()) + u16::from(!message.is_empty()) * 2;
+    let inner = form_panel(
+        frame,
+        &title,
+        options_start,
+        lines.len() + footer_height as usize,
+    );
     let [body, footer] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(footer_height.min(inner.height.saturating_sub(1))),
@@ -803,10 +813,16 @@ mod tests {
         assert_eq!(task.cadence, Some(Cadence::Weekly));
         assert_eq!(task.state, TaskState::Next);
         let id = task.id;
-        for _ in 0..2 {
-            key(&mut app, KeyCode::Char('s'));
-            key(&mut app, KeyCode::Char('d'));
+        app.toggle_board();
+        assert_eq!(app.selected_task().unwrap().task.id, id);
+        for ch in ['s', 'd', 'y'] {
+            key(&mut app, KeyCode::Char(ch));
         }
+        assert!(app.visible_tasks().is_empty());
+
+        app.toggle_board();
+        key(&mut app, KeyCode::Char('s'));
+        key(&mut app, KeyCode::Char('d'));
         let task = &app.selected_task().unwrap().task;
         assert_eq!(task.id, id);
         assert_eq!(task.state, TaskState::Waiting);
@@ -937,6 +953,23 @@ mod tests {
         );
         assert_eq!(task.state, TaskState::Next);
         assert!(task.work.notes.is_empty());
+    }
+
+    #[test]
+    fn board_template_saves_in_the_focused_empty_column() {
+        // SETUP: Focus Doing before any task exists.
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.toggle_board();
+        super::super::handle_key(&mut app, KeyCode::Right).unwrap();
+        // TEST: Save the template without choosing a state.
+        enter(&mut app, 'c', "Test the command palette");
+        run_command(&mut app, ":wq");
+        // VERIFY: The new task inherits the focused column.
+        assert_eq!(
+            app.selected_task().unwrap().task.state,
+            TaskState::InProgress
+        );
     }
 
     #[test]
@@ -1220,7 +1253,7 @@ mod tests {
                         .map(|cell| cell.symbol())
                         .collect();
                     match app.quick_add.as_ref().unwrap().form.active {
-                        STATE_FIELD => assert!(text.contains("● – No [s]tate")),
+                        STATE_FIELD => assert!(text.contains("● 󰉢 [s] Backlog")),
                         LINKS_FIELD => assert!(text.contains("Useful links:")),
                         CATEGORY_FIELD => {
                             let form = &app.quick_add.as_ref().unwrap().form;
@@ -1279,12 +1312,12 @@ mod tests {
         let rendered = text(&terminal);
         assert!(rendered.contains("────"));
         assert!(rendered.contains(">  State:        │ Next"));
-        assert!(rendered.contains("● → [N]ext"));
-        for label in ["No [s]tate", "[N]ext", "[I]n progress", "[W]aiting"] {
+        assert!(rendered.contains("● 󰓦 [N]ext"));
+        for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
             assert!(rendered.contains(label));
         }
         let mut small = Terminal::new(TestBackend::new(30, 5)).unwrap();
-        for (key, marker) in [('s', "● – No [s]tate"), ('w', "● Ⅱ [W]aiting")] {
+        for (key, marker) in [('s', "● 󰉢 [s] Backlog"), ('w', "● 󰏤 [w] On hold")] {
             super::super::handle_key(&mut app, KeyCode::Char(key)).unwrap();
             small
                 .draw(|frame| super::super::draw(frame, &mut app))

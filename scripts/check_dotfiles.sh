@@ -183,21 +183,8 @@ check_pi_source_references() {
   grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-inspector/SKILL.md || return 1
   grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-workflows/SKILL.md || return 1
 
-  local board_files=(
-    tmux/.tmux/pi-agent-board
-    tmux/.tmux/pi-agent-board.py
-    tmux/.tmux/pi-agent-board-ensure
-    tmux/.tmux/pi-agent-board-resize
-    tmux/.tmux/pi-agent-board-resurrect
-    tmux/.tmux/pi-agent-board-toggle
-    tmux/.tmux/pi-pane-focus-main
-  )
-  local file
-  for file in "${board_files[@]}"; do
-    [ -f "$file" ] || return 1
-  done
-  grep -q 'pi-agent-board-ensure' tmux/.tmux/pi-agent-board-toggle tmux/.tmux/pi-agent-board-resurrect || return 1
-  grep -q '@pi_agent_board' nvim/.config/nvim/lua/utils/pi.lua || return 1
+  [ -x tmux/.tmux/td-sessions.py ] || return 1
+  grep -Fq '.tmux/td-sessions.py' td/src/tui/agent.rs || return 1
   grep -q '@pi_agent_name' fish/.config/fish/config.fish || return 1
 }
 
@@ -249,7 +236,7 @@ run_check "Pi install and update sources" check_pi_install_sources
 run_optional_check "Pi config and APPEND_SYSTEM" check_pi_config
 run_optional_check "Pi skills and prompt templates" check_pi_resources
 run_check "Pi auth and session safeguards" check_pi_safeguards
-run_check "Pi helper and Agent Board references" check_pi_source_references
+run_check "Pi helper and TD session references" check_pi_source_references
 run_optional_check "Pi offline config discovery" check_pi_offline
 
 if [ "$failures" -gt 0 ]; then

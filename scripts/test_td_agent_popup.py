@@ -2,7 +2,6 @@
 """Exercise task-agent controls inside the real td tmux popup, without model calls."""
 
 import fcntl
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,13 +12,11 @@ import shlex
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import termios
 import time
 import unittest
 import uuid
-from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +28,22 @@ SESSIONIZER = ROOT / "tmux/.tmux/tmux-sessionizer"
 @unittest.skipUnless(shutil.which("tmux") and shutil.which("fzf") and BINARY.exists(),
                      "requires tmux, fzf, and cargo build --manifest-path td/Cargo.toml")
 class AgentPopupTests(unittest.TestCase):
+    def test_desk_height_follows_tallest_column(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {**os.environ, "HOME": home}
+            td = [str(BINARY), "--events", str(Path(home) / "events.jsonl")]
+
+            def height():
+                return int(subprocess.check_output(td + ["--desk-height", "160", "40"], env=env))
+
+            self.assertEqual(height(), 30)  # Empty Table
+            # Sparse, content-sized, then capped at 75% of the terminal.
+            expected = {1: 16, 15: 22, 25: 30}
+            for count in range(1, 26):
+                subprocess.check_output(td + ["add", f"Task {count}", "--state", "next"], env=env)
+                if count in expected:
+                    self.assertEqual(height(), expected[count])
+
     def test_task_linked_agent_lifecycle(self):
         base = ["tmux", "-L", f"td-popup-test-{os.getpid()}"]
         client = fd = None
@@ -59,8 +72,8 @@ class AgentPopupTests(unittest.TestCase):
             (Path(git("rev-parse", "--absolute-git-dir", cwd=review_tree)) / "pi-review-head").write_text(head + "\n")
             (home / ".tmux/tmux-session-finder").symlink_to(FINDER)
             (home / ".tmux/tmux-sessionizer").symlink_to(SESSIONIZER)
-            for name in ("pi-agent-board", "pi-agent-board.py"):
-                (home / ".tmux" / name).symlink_to(ROOT / "tmux/.tmux" / name)
+            for helper in ("td-sessions.py", "td-desk"):
+                (home / ".tmux" / helper).symlink_to(ROOT / "tmux/.tmux" / helper)
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
                 "git": 'if test "$1" = --git-dir || test "$1" = remote || test "$2" = ' + shlex.quote(str(review_tree))
@@ -149,7 +162,7 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("set-option", "-g", "default-shell", "/bin/bash")
                 tmux("set-option", "-s", "escape-time", "0")
                 config = (ROOT / "tmux/.tmux.conf").read_text()
-                start = config.index("bind-key -N 'Open td")
+                start = config.index("bind-key -N 'Open Desk")
                 end = config.index("\nbind-key g ", start)
                 (root / "td.conf").write_text(config[start:end] + "\n")
                 tmux("source-file", str(root / "td.conf"))
@@ -246,8 +259,24 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(saved["session_id"], arguments[1])
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_session_cwd}"), str(review_tree))
                 editor = tmux("split-window", "-P", "-F", "#{pane_id}", "-t", agent_pane, "sleep 60")
+                tmux("set-option", "-pt", agent_pane, "@pi_agent_run_state", "RUN")
+                tmux("set-option", "-pt", agent_pane, "@pi_agent_progress", json.dumps({
+                    "pid": os.getpid(), "plan": {"goal": "Trace test progress", "milestones": []},
+                }))
+                before_board = events.read_bytes()
                 send(b"\x02t")
-                wait_for(b"Agent")
+                wait_for(b"Trace test progress")
+                wait_for(b"RUNNING")
+                chunks.clear()
+                tmux("set-option", "-pt", agent_pane, "@pi_agent_input_wait", str(os.getpid()))
+                wait_for(b"INPUT")
+                tmux("set-option", "-upt", agent_pane, "@pi_agent_input_wait")
+                send(b"d")
+                wait_for("❯".encode())
+                send(b"L")
+                wait_for("󰒲 DIM".encode())
+                self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_agent_dimmed}"), "1")
+                self.assertEqual(events.read_bytes(), before_board)
                 send(b"C")
                 wait_for(b"review-123")
                 tmux("display-popup", "-C")
@@ -262,6 +291,8 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("select-window", "-t", original_window)
                 current_window = tmux("list-clients", "-F", "#{session_id}:#{window_id}")
                 popup = open_popup()
+                wait_for(b"Board")
+                send(b" ")
                 wait_for_dashboard()
                 send(b"pw")
                 wait_for_agent(True)
@@ -280,17 +311,25 @@ class AgentPopupTests(unittest.TestCase):
                 ))["agent"]
                 self.assertEqual(renamed, {**saved, "name": "Review notes"})
 
-                before_jump = events.read_bytes()
+                def task_data():
+                    return json.loads(subprocess.check_output(
+                        [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
+                    ))
+                self.assertEqual(task_data()["state"], "next")
+                send(b" ")
+                wait_for(b"Board")
                 send(b"c")
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), agent_pane)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
-                self.assertEqual(events.read_bytes(), before_jump, "jumping must not change the task")
+                self.assertEqual(task_data()["state"], "in_progress")
                 self.assertNotIn(b"Preparing PR worktree", b"".join(chunks))
                 arguments[3] = "Review notes"
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
                 popup = open_popup()
+                wait_for(b"Board")
+                send(b" ")
                 wait_for_dashboard()
                 send(b"pw")
                 wait_for_agent(True)
@@ -315,26 +354,22 @@ class AgentPopupTests(unittest.TestCase):
                 current_window = tmux("list-clients", "-F", "#{session_id}:#{window_id}")
                 before_launch = launch.read_text()
                 before_events = events.read_bytes()
-                board_spec = importlib.util.spec_from_file_location("td_popup_board", ROOT / "tmux/.tmux/pi-agent-board.py")
-                board = importlib.util.module_from_spec(board_spec)
-                sys.modules[board_spec.name] = board
-                board_spec.loader.exec_module(board)
-                with patch.object(board, "tmux", tmux):
-                    slot = next(agent.slot for agent in board.collect_agents() if agent.pi_id == "external-session")
                 popup = open_popup()
+                wait_for(b"Board")
+                send(b" ")
                 wait_for_dashboard()
                 send(b"pw")
                 wait_for_dashboard()
                 send(b"C")
                 wait_for_settings()
-                send(b"\t\t\r")  # Session ID opens the Board, not Pi.
-                wait_for(b"Enter link")
+                send(b"\t\t\r")  # Session ID opens the picker, not Pi.
+                wait_for(b"Link Pi session")
                 send(b"\x1b")
                 wait_for_settings()
                 self.assertEqual(events.read_bytes(), before_events)
                 send(b"\r")
-                wait_for(b"Enter link")
-                send(str(slot).encode())
+                wait_for(b"Link Pi session")
+                send(b"external-session\r")
                 wait_for_settings()
                 self.assertIsNone(popup.poll(), "linking must stay in td, not jump")
                 # Newer tmux versions represent the popup itself as the active pane.
@@ -357,8 +392,8 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(tmux("display-message", "-pt", target, "#{pane_pid}"), target_pid)
                 self.assertEqual(launch.read_text(), before_launch, "unlinking must not launch or stop Pi")
                 send(b"\r")
-                wait_for(b"Enter link")
-                send(str(slot).encode())
+                wait_for(b"Link Pi session")
+                send(b"external-session\r")
                 wait_for_settings()
                 relinked = json.loads(subprocess.check_output(
                     [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
@@ -374,14 +409,13 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(tmux("display-message", "-p", "#{pane_id}"), target)
                 self.assertEqual(tmux("display-message", "-pt", target, "#{pane_pid}"), target_pid)
 
-                def task_data():
-                    return json.loads(subprocess.check_output(
-                        [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
-                    ))
 
                 def finish_from_popup(expected_title, confirm_label=b"Confirm"):
                     nonlocal popup
                     popup = open_popup()
+                    if task_data()["state"] != "none":
+                        wait_for(b"Board")
+                        send(b" ")
                     wait_for_dashboard()
                     send(b"pw")
                     wait_for_dashboard()

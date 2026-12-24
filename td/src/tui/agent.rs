@@ -1,4 +1,5 @@
 use super::*;
+use std::process::{Command, Stdio};
 
 #[derive(Default)]
 pub(super) struct Sessions {
@@ -102,7 +103,10 @@ pub(super) fn launch(
     let path = app.path.clone();
     match crate::agent::open_with_status(&path, &task, None, None, None, || preparing(app)) {
         Ok(created_window) => {
-            if created_window && task.status == TaskStatus::Pending {
+            if task.status == TaskStatus::Pending
+                && task.state != TaskState::InProgress
+                && (created_window || task.state == TaskState::Next)
+            {
                 set_selected_state(app, TaskState::InProgress)?;
             }
             Ok(true)
@@ -142,7 +146,6 @@ pub(super) fn draw_preparing(frame: &mut Frame) {
 
 pub(super) fn pick_worktree(app: &mut App) {
     app.agent_form.unlink_pending = false;
-    use std::process::{Command, Stdio};
     let result = std::env::var_os("HOME")
         .ok_or_else(|| "HOME is not set".to_owned())
         .and_then(|home| {
@@ -169,23 +172,24 @@ pub(super) fn pick_worktree(app: &mut App) {
     }
 }
 
+pub(super) fn session_helper() -> Option<Command> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(Command::new(home.join(".tmux/td-sessions.py")))
+}
+
 pub(super) fn pick_session(app: &mut App) -> Result<()> {
-    use std::process::{Command, Stdio};
     let Some(id) = app.selected_task().map(|view| view.task.id) else {
         return Ok(());
     };
     let result = (|| -> Result<Option<crate::agent::AgentSession>> {
-        let script = PathBuf::from(
-            std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?,
-        )
-        .join(".tmux/pi-agent-board");
-        let output = Command::new(script)
+        let output = session_helper()
+            .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?
             .arg("--select-session")
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit())
             .output()?;
         if !output.status.success() {
-            anyhow::bail!("Agent Board selection failed");
+            anyhow::bail!("Pi session selection failed");
         }
         let selected = String::from_utf8(output.stdout)?;
         if selected.trim().is_empty() {
@@ -337,7 +341,7 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
     ),
     (
         "Enter",
-        "Open Agent Board on Session ID; advance from Agent name",
+        "Pick a running Pi session on Session ID; advance from Agent name",
     ),
     ("Enter on Save settings", "Save without launching Pi"),
     ("Ctrl-U", "Clear the focused field"),
@@ -436,14 +440,15 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     );
 }
 
-pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
+pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
     use crate::agent::CloseTarget;
 
     let title = match &app.close_target {
+        _ if matches!(app.mode, Mode::ConfirmDelete(_)) => " Delete task? ",
         Some(CloseTarget::Window(_)) => " Done + close window? ",
         Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
         None if app.review_cleanup.is_some() => " Done + remove worktree? ",
-        None => return,
+        None => " Mark Done? ",
     };
     let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
     if let Some(cleanup) = &app.review_cleanup {
@@ -476,17 +481,26 @@ pub(super) fn draw_done_confirmation(frame: &mut Frame, app: &App) {
         );
         return;
     }
-    let width = 28;
-    let height = if frame.area().width < width { 4 } else { 3 };
+    let name = app
+        .tasks
+        .iter()
+        .find(|view| view.task.id == id)
+        .map(|view| work_view::title_body(view.task.title.as_deref(), &view.task.description).0)
+        .unwrap_or("Task no longer available");
+    let width = (Line::from(name).width() + 4).clamp(32, FORM_WIDTH as usize) as u16;
+    let height = if frame.area().width < 28 { 5 } else { 4 };
     let inner = sized_popup_panel(frame, title, width, height);
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
+    let lines = vec![
+        work_view::compact_line(name, inner.width.into()),
+        Line::from(vec![
             Span::styled("y", key),
             Span::raw(" Confirm · "),
             Span::styled("Esc", key),
             Span::raw(" Cancel"),
-        ]))
-        .wrap(ratatui::widgets::Wrap { trim: true }),
+        ]),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),
         inner,
     );
 }

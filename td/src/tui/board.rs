@@ -1,0 +1,971 @@
+use super::*;
+use crate::data::Task;
+use ratatui::style::Stylize;
+use std::{
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+const COLUMNS: [TaskState; 3] = [TaskState::Next, TaskState::InProgress, TaskState::Waiting];
+
+pub(super) fn eligible(task: &Task) -> bool {
+    task.status == TaskStatus::Pending
+        && task.waiting_until.is_none()
+        && COLUMNS.contains(&task.state)
+}
+
+#[derive(serde::Deserialize, PartialEq)]
+struct Session {
+    id: String,
+    pane: String,
+    state: String,
+    dimmed: bool,
+    pin: Vec<String>,
+}
+
+fn sessions() -> Option<Vec<Session>> {
+    let output = agent::session_helper()?
+        .arg("--td-sessions")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Rank {
+    Blocked,
+    Error,
+    Waiting,
+    Running,
+    Unknown,
+    Offline,
+    Unlinked,
+    Dimmed,
+}
+
+#[derive(Default)]
+pub(super) struct Board {
+    // An empty column has focus but must not expose another column's task to actions.
+    pub(super) empty: Option<TaskState>,
+    pub(super) offsets: [usize; 3],
+    grid: bool,
+    pub(super) expanded: Option<Uuid>,
+    // Live progress changes every second; only snapshot the order on entry or r.
+    order: Option<HashMap<String, Rank>>,
+}
+
+// Keep the last snapshot and any pending read across layout switches.
+#[derive(Default)]
+pub(super) struct Sessions {
+    sessions: Option<Vec<Session>>,
+    stale: bool,
+    worker: Option<JoinHandle<Option<Vec<Session>>>>,
+    checked: Option<Instant>,
+}
+
+impl Board {
+    pub(super) fn rank(&self, task: &Task) -> Rank {
+        let Some(link) = &task.agent else {
+            return Rank::Unlinked;
+        };
+        self.order
+            .as_ref()
+            .and_then(|order| order.get(&link.session_id))
+            .copied()
+            .unwrap_or(Rank::Offline)
+    }
+}
+
+impl Sessions {
+    pub(super) fn loading(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    fn refresh(&mut self, linked: bool) -> bool {
+        if let Some(worker) = &self.worker {
+            if !worker.is_finished() {
+                return false;
+            }
+            let next = self.worker.take().unwrap().join().unwrap_or_default();
+            self.checked = Some(Instant::now());
+            if next.is_none() {
+                let changed = self.sessions.is_some() && !self.stale;
+                self.stale = self.sessions.is_some();
+                return changed;
+            }
+            let changed = self.stale || next != self.sessions;
+            self.stale = false;
+            self.sessions = next;
+            return changed;
+        }
+        if linked
+            && std::env::var_os("TMUX").is_some()
+            && self
+                .checked
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+        {
+            self.worker = Some(std::thread::spawn(sessions));
+        }
+        false
+    }
+
+    fn order(&self) -> Option<HashMap<String, Rank>> {
+        let sessions = self.sessions.as_ref()?;
+        let mut order = HashMap::new();
+        for session in sessions {
+            let rank = match session.state.as_str() {
+                _ if session.dimmed => Rank::Dimmed,
+                "BLOCKED" => Rank::Blocked,
+                "ERR" => Rank::Error,
+                "WAIT" => Rank::Waiting,
+                "RUN" => Rank::Running,
+                _ => Rank::Unknown,
+            };
+            order
+                .entry(session.id.clone())
+                .and_modify(|r| *r = Rank::Error)
+                .or_insert(rank);
+        }
+        Some(order)
+    }
+
+    fn runtime(&self, task: &Task) -> Agent<'_> {
+        let Some(link) = &task.agent else {
+            return Agent::Unlinked;
+        };
+        let Some(sessions) = &self.sessions else {
+            return Agent::Unknown;
+        };
+        let mut matches = sessions.iter().filter(|s| s.id == link.session_id);
+        match (matches.next(), matches.next()) {
+            (None, _) => Agent::Offline,
+            (Some(session), None) => Agent::Live(session),
+            _ => Agent::Conflict,
+        }
+    }
+}
+
+impl App {
+    pub(super) fn refresh_agents(&mut self, linked: bool) -> bool {
+        let changed = self.board_sessions.refresh(linked && self.board.is_some());
+        let Some(board) = &self.board else {
+            return self.agents.refresh(linked);
+        };
+        if changed && board.order.is_none() {
+            self.sort_board();
+        }
+        changed
+    }
+
+    pub(super) fn sort_board(&mut self) {
+        let selected = self.selected_task().map(|view| view.task.id);
+        let board = self.board.as_mut().unwrap();
+        board.order = self.board_sessions.order();
+        board.offsets = [0; 3];
+        self.follow_selection(selected);
+    }
+
+    pub(super) fn toggle_board(&mut self) {
+        let id = self.selected_task().map(|t| t.task.id);
+        if self.board.take().is_none() {
+            self.board = Some(Board {
+                order: self.board_sessions.order(),
+                ..Board::default()
+            });
+        }
+        self.view = DashboardView::Pending;
+        self.focus_dashboard_start();
+        self.follow_selection(id);
+    }
+
+    pub(super) fn board_state(&self) -> TaskState {
+        COLUMNS[self.board_column(&self.visible_tasks())]
+    }
+
+    fn board_column(&self, tasks: &[&TaskView]) -> usize {
+        let state = self
+            .board
+            .as_ref()
+            .and_then(|board| board.empty)
+            .or_else(|| tasks.get(self.selected).map(|view| view.task.state))
+            .unwrap_or(TaskState::Next);
+        COLUMNS
+            .iter()
+            .position(|&column| column == state)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn board_page(&mut self, down: bool) {
+        let height = self.row_heights.get(self.selected).copied().unwrap_or(1);
+        let step = self.half_page.max(1);
+        if down && self.selected_line + 1 < height {
+            self.selected_line = (self.selected_line + step).min(height - 1);
+        } else if !down && self.selected_line > 0 {
+            self.selected_line = self.selected_line.saturating_sub(step);
+        } else {
+            self.move_card(0, if down { 1 } else { -1 });
+        }
+    }
+
+    // Drawing and movement use the same rows. Only adjacent active cards pair up.
+    fn board_rows(
+        &self,
+        tasks: &[&TaskView],
+        state: TaskState,
+        grid: bool,
+        expanded: bool,
+    ) -> Vec<Vec<usize>> {
+        let grid = grid && state == TaskState::InProgress;
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut open = false;
+        for (i, view) in tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.task.state == state)
+        {
+            let pair = grid
+                && self
+                    .board_sessions
+                    .runtime(&view.task)
+                    .compact_marker()
+                    .is_none()
+                && !(expanded && i == self.selected);
+            if open && pair {
+                rows.last_mut().unwrap().push(i);
+                open = false;
+            } else {
+                rows.push(vec![i]);
+                open = pair;
+            }
+        }
+        rows
+    }
+
+    pub(super) fn move_card(&mut self, across: isize, down: isize) {
+        let tasks = self.visible_tasks();
+        let column = self.board_column(&tasks);
+        let grid = self.board.as_ref().unwrap().grid;
+        // Move in the grid that will be visible after the detail card closes.
+        let rows = self.board_rows(&tasks, COLUMNS[column], grid, false);
+        let row = rows
+            .iter()
+            .position(|r| r.contains(&self.selected))
+            .unwrap_or(0);
+        let lane = usize::from(
+            rows.get(row)
+                .is_some_and(|r| r.get(1) == Some(&self.selected)),
+        );
+        let mut target = column;
+        let next = if down == isize::MIN {
+            rows.first().map(|r| r[0])
+        } else if down == isize::MAX {
+            rows.last().and_then(|r| r.last().copied())
+        } else if down != 0 {
+            let dest = row
+                .saturating_add_signed(down)
+                .min(rows.len().saturating_sub(1));
+            rows.get(dest).map(|r| r[lane.min(r.len() - 1)])
+        } else if let Some(&neighbor) = rows
+            .get(row)
+            .and_then(|r| r.get(lane.checked_add_signed(across)?))
+        {
+            Some(neighbor)
+        } else {
+            // Ctrl-H/L skip the other lane and go straight to the next stage.
+            target = column
+                .saturating_add_signed(across.signum())
+                .min(COLUMNS.len() - 1);
+            if target == column {
+                return;
+            }
+            let other = self.board_rows(&tasks, COLUMNS[target], grid, false);
+            other.get(row).or_else(|| other.last()).map(|r| {
+                if across == -1 {
+                    *r.last().unwrap()
+                } else {
+                    r[0]
+                }
+            })
+        };
+        if target == column && next.is_none_or(|index| index == self.selected) {
+            return;
+        }
+        let board = self.board.as_mut().unwrap();
+        board.expanded = None;
+        board.empty = next.is_none().then_some(COLUMNS[target]);
+        if let Some(index) = next {
+            self.selected = index;
+        }
+        self.selected_line = 0;
+    }
+
+    pub(super) fn board_key(
+        &mut self,
+        key: KeyCode,
+        count: usize,
+        prefix: Option<char>,
+    ) -> Result<bool> {
+        let count = count.min(isize::MAX as usize) as isize;
+        match key {
+            KeyCode::Left | KeyCode::Char('h') => self.move_card(-1, 0),
+            KeyCode::Right | KeyCode::Char('l') => self.move_card(1, 0),
+
+            KeyCode::Down | KeyCode::Char('j') => self.move_card(0, count),
+            KeyCode::Up | KeyCode::Char('k') => self.move_card(0, -count),
+            KeyCode::Char('g') if prefix == Some('g') => self.move_card(0, isize::MIN),
+            KeyCode::Char('G') => self.move_card(0, isize::MAX),
+            KeyCode::PageDown => self.board_page(true),
+            KeyCode::PageUp => self.board_page(false),
+            KeyCode::Char('m') => {
+                if self.selected_task().is_none() {
+                    return Ok(true);
+                }
+                self.toggle_board();
+                return Ok(false);
+            }
+            KeyCode::Char('d') => {
+                if self.board_sessions.stale {
+                    return Ok(true);
+                }
+                let Some(task) = self.selected_task() else {
+                    return Ok(true);
+                };
+                let Agent::Live(session) = self.board_sessions.runtime(&task.task) else {
+                    return Ok(true);
+                };
+                if let Some(mut command) = agent::session_helper() {
+                    command
+                        .args(["--toggle-dim", &session.pane, &session.id])
+                        .output()?;
+                    self.board_sessions.checked = None;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+struct Card {
+    lines: Vec<Line<'static>>,
+    links: Vec<(usize, usize, usize, String)>,
+    dim: bool,
+}
+
+// A missing snapshot is not evidence that the linked session is offline.
+#[derive(Clone, Copy)]
+enum Agent<'a> {
+    Unlinked,
+    Offline,
+    Unknown,
+    Conflict,
+    Live(&'a Session),
+}
+
+impl Agent<'_> {
+    fn compact_marker(self) -> Option<&'static str> {
+        match self {
+            Self::Unlinked => Some("–"),
+            Self::Offline => Some("◇"),
+            Self::Live(session) if session.dimmed => Some("󰒲"),
+            _ => None,
+        }
+    }
+
+    fn status(self) -> (&'static str, Color, Style) {
+        let solid = |label, color| {
+            let bg = if matches!(self, Self::Live(s) if s.dimmed) {
+                paper_color("muted", Color::DarkGray)
+            } else {
+                color
+            };
+            (
+                label,
+                color,
+                Style::default()
+                    .bold()
+                    .fg(paper_color("paper", Color::White))
+                    .bg(bg),
+            )
+        };
+        match self {
+            Self::Unlinked | Self::Offline => {
+                let label = if matches!(self, Self::Offline) {
+                    "◇ OFFLINE"
+                } else {
+                    "– NONE"
+                };
+                let color = paper_color("disabled", Color::DarkGray);
+                (label, color, Style::default().fg(color))
+            }
+            Self::Conflict => solid("! CONFLICT", paper_color("red", Color::Red)),
+            Self::Live(s) if s.state == "RUN" => {
+                solid("⟳ RUNNING", paper_color("green", Color::Green))
+            }
+            Self::Live(s) if s.state == "BLOCKED" => {
+                solid("! INPUT", paper_color("orange", Color::Yellow))
+            }
+            Self::Live(s) if s.state == "ERR" => solid("× ERROR", paper_color("red", Color::Red)),
+            Self::Live(s) if s.state == "WAIT" => {
+                let color = paper_color("secondary", Color::Black);
+                (
+                    "● IDLE",
+                    color,
+                    Style::default()
+                        .bold()
+                        .fg(color)
+                        .bg(paper_color("blue_wash", Color::Gray)),
+                )
+            }
+            _ => {
+                let color = paper_color("muted", Color::Black);
+                (
+                    "? UNKNOWN",
+                    color,
+                    Style::default()
+                        .bold()
+                        .fg(color)
+                        .bg(paper_color("surface_alt", Color::Gray)),
+                )
+            }
+        }
+    }
+}
+
+fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
+    let project = task.project.as_deref().unwrap_or_default();
+    let icon = project_entry(project);
+    let title = task
+        .title
+        .as_deref()
+        .unwrap_or_else(|| task.description.trim().lines().next().unwrap_or_default());
+    let label = if project.is_empty() || icon == project {
+        title.to_owned()
+    } else {
+        format!("{icon} {title}")
+    };
+    let (status, color, _) = agent.status();
+    let disabled = paper_color("disabled", Color::DarkGray);
+    let (marker, fg) = match agent.compact_marker() {
+        Some(symbol) => (symbol.fg(disabled), disabled),
+        None => (
+            status.chars().next().unwrap().to_string().bold().fg(color),
+            paper_color("ink", Color::Reset),
+        ),
+    };
+    let mut line = work_view::compact_line(&label, width.saturating_sub(4)).fg(fg);
+    line.spans
+        .splice(..0, [Span::raw(" "), marker, Span::raw(" ")]);
+    line
+}
+
+fn card(
+    app: &App,
+    task: &Task,
+    width: usize,
+    expanded: bool,
+    agent: Agent<'_>,
+    in_grid: bool,
+) -> Card {
+    let project = task.project.as_deref().unwrap_or_default();
+    let dim = matches!(agent, Agent::Live(session) if session.dimmed);
+    let mut lines = Vec::new();
+    let (label, _, style) = agent.status();
+    let mut meta = Line::from(Span::styled(format!("{label:<10}"), style));
+    if dim {
+        meta.push_span(" 󰒲 DIM".bold());
+    }
+    let category = match project {
+        "work"
+            if app.work_category.is_none() && task.work.category != WorkCategory::Uncategorized =>
+        {
+            task.work.category.label()
+        }
+        "improve"
+            if app.improve_category.is_none()
+                && task.improve_category != ImproveCategory::Uncategorized =>
+        {
+            task.improve_category.label()
+        }
+        _ => "",
+    };
+    let all_projects = app.project.is_none();
+    let name = if all_projects {
+        project_name(project)
+    } else {
+        category
+    };
+    if !name.is_empty() {
+        let icon = project_entry(project);
+        let mut label = if icon == project {
+            name.to_owned()
+        } else {
+            format!("{icon} {name}")
+        };
+        if all_projects && !category.is_empty() {
+            let both = format!("{label} / {category}");
+            if meta.width() + Line::from(both.as_str()).width() + 3 <= width {
+                label = both;
+            }
+        }
+        let tag = Span::styled(format!(" {label} "), project_row_style(project));
+        if meta.width() + 1 + tag.width() > width {
+            lines.push(meta);
+            meta = Line::from(tag);
+        } else {
+            meta.push_span(" ");
+            meta.push_span(tag);
+        }
+    }
+    lines.push(meta);
+    let pinned = task.is_pinned_pending() && width > 2;
+    let text_width = if pinned { width - 2 } else { width };
+    let (title, body) = work_view::title_body(task.title.as_deref(), &task.description);
+    let mut text = if expanded {
+        wrap_description(title, text_width).lines
+    } else {
+        vec![work_view::compact_line(title, text_width)]
+    };
+    for (i, line) in text.iter_mut().enumerate() {
+        if pinned {
+            let prefix = if i == 0 {
+                "󰐃 ".fg(paper_color("copper", Color::Yellow))
+            } else {
+                Span::raw("  ")
+            };
+            line.spans.insert(0, prefix);
+        }
+        *line = std::mem::take(line).bold();
+    }
+    lines.extend(text);
+    let mut links = Vec::new();
+    if expanded {
+        for paragraph in body.trim().lines() {
+            lines.extend(detail_lines(paragraph, width));
+        }
+        let layout = work_view::LinkLayout::expanded(width, &task.work, &app.pr_titles);
+        if !layout.lines.is_empty() {
+            lines.push(Line::default());
+        }
+        links = layout.targets;
+        for (row, ..) in &mut links {
+            *row += lines.len();
+        }
+        lines.extend(layout.lines);
+    }
+    if let Agent::Live(session) = agent {
+        append_progress(&mut lines, &session.pin, task, width, expanded, in_grid);
+    }
+    Card { lines, links, dim }
+}
+
+// Align wrapped text under the first word, not under the bullet.
+fn detail_lines(label: &str, width: usize) -> Vec<Line<'static>> {
+    let trimmed = label.trim_start();
+    let indent = label.len() - trimmed.len();
+    let Some((marker, text)) = trimmed.split_once(' ').filter(|(marker, _)| {
+        matches!(*marker, "✓" | "▶" | "○" | "!" | "-" | "*" | "•")
+            || marker
+                .strip_suffix('.')
+                .is_some_and(|n| n.parse::<usize>().is_ok())
+    }) else {
+        return wrap_description(label, width).lines;
+    };
+    let prefix = format!("{}{marker} ", " ".repeat(indent));
+    let margin = Line::from(prefix.as_str()).width();
+    if margin >= width {
+        return wrap_description(label, width).lines;
+    }
+    let mut lines = wrap_description(text, width - margin).lines;
+    for (i, line) in lines.iter_mut().enumerate() {
+        let pad = if i == 0 {
+            prefix.clone()
+        } else {
+            " ".repeat(margin)
+        };
+        line.spans.insert(0, Span::raw(pad));
+    }
+    lines
+}
+
+fn append_progress(
+    lines: &mut Vec<Line<'static>>,
+    pin: &[String],
+    task: &Task,
+    width: usize,
+    expanded: bool,
+    in_grid: bool,
+) {
+    // Keep the current step and any blocker in view on long roadmaps.
+    let current = pin
+        .iter()
+        .position(|line| line.starts_with('▶'))
+        .or_else(|| pin.iter().rposition(|line| line.starts_with('✓')))
+        .unwrap_or(1);
+    let count = if in_grid { 2 } else { 3 };
+    let start = current
+        .saturating_sub(1)
+        .clamp(1, pin.len().saturating_sub(count).max(1));
+    let before_progress = lines.len();
+    for (index, label) in pin.iter().enumerate() {
+        if in_grid && index == 0 && pin.len() > 1 {
+            continue;
+        }
+        if !expanded
+            && index > 0
+            && !(start..start + count).contains(&index)
+            && !label.starts_with('!')
+        {
+            continue;
+        }
+        if index == 0 && (task.title.as_ref() == Some(label) || label == "No pinned progress") {
+            continue;
+        }
+        let color = match label.trim_start().chars().next() {
+            Some('✓') => paper_color("green", Color::Green),
+            Some('▶') => paper_color("amber", Color::Yellow),
+            Some('!') => paper_color("red", Color::Red),
+            _ if index == 0 => paper_color("ink", Color::Reset),
+            _ => paper_color("muted", Color::DarkGray),
+        };
+        if !expanded {
+            lines.push(work_view::compact_line(label, width).fg(color));
+            continue;
+        }
+        if lines.len() == before_progress {
+            lines.push(Line::default());
+        }
+        lines.extend(
+            detail_lines(label, width)
+                .into_iter()
+                .map(|line| line.fg(color)),
+        );
+    }
+}
+
+pub(super) fn popup_height(app: &mut App, width: u16, height: u16) -> usize {
+    let max = usize::from(height) * 75 / 100;
+    let min = (usize::from(height) * 40 / 100).max(12);
+    if app.board.is_none() || max <= min {
+        return max;
+    }
+    if app.visible_tasks().iter().any(|t| t.task.agent.is_some()) {
+        app.board_sessions.sessions = sessions();
+        app.sort_board();
+    }
+
+    // Exclude the popup border and breadcrumb from the Board area.
+    let width = (usize::from(width) * 85 / 100).saturating_sub(2) as u16;
+    let body = Rect::new(0, 0, width, max as u16 - 3);
+    let rows = layout_columns(app, body, None);
+    // Border, breadcrumb, column heading, separator and two spare lines.
+    (rows + 7).clamp(min, max)
+}
+
+pub(super) fn draw(
+    frame: &mut Frame,
+    app: &mut App,
+    header: Rect,
+    area: Rect,
+    project: String,
+    category: Option<&str>,
+) {
+    let ink = paper_color("ink", Color::Rgb(32, 51, 69));
+    let muted = paper_color("muted", Color::DarkGray);
+    let separator = paper_color("border_strong", Color::Gray);
+    let mut heading = Line::from(vec![
+        " 󰓩 Board  ".fg(muted),
+        "│  ".fg(separator),
+        project.fg(ink).bold(),
+    ]);
+    if let Some(category) = category {
+        heading.push_span("  ›  ".fg(separator));
+        heading.push_span(category.fg(paper_color("teal", Color::Cyan)));
+    }
+    let reserve = if matches!(app.mode, Mode::Search) || !app.filter.is_empty() {
+        12
+    } else {
+        0
+    };
+    if app.board_sessions.stale {
+        heading.spans[0] = " ! STALE  ".fg(paper_color("orange", Color::Yellow)).bold();
+    } else if heading.width() + reserve > usize::from(header.width) {
+        heading.spans.drain(..2);
+    }
+    let used = heading.width() + 2;
+    frame.render_widget(heading.bg(paper_color("surface", Color::Reset)), header);
+    work_view::draw_search(frame, app, header, used);
+    layout_columns(app, area, Some(frame));
+}
+
+// The popup measures the same rows without painting them.
+fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> usize {
+    let muted = paper_color("muted", Color::DarkGray);
+    if area.height < 3 || area.width < 5 {
+        return 0;
+    }
+    let wide = area.width >= 128;
+    let tasks = app.visible_tasks();
+    let active = app.board_column(&tasks);
+    let board = app.board.as_ref().unwrap();
+    let expanded = board.empty.is_none()
+        && tasks
+            .get(app.selected)
+            .is_some_and(|t| board.expanded == Some(t.task.id));
+    let grid = wide && (!expanded || COLUMNS[active] == TaskState::InProgress);
+    const SIDE: u16 = 24;
+    const DETAIL: u16 = 72;
+    let single = area.width < if expanded { 4 * SIDE } else { 3 * SIDE };
+    let first = if single { active } else { 0 };
+    let widths = if single {
+        vec![Constraint::Fill(1)]
+    } else if grid {
+        vec![
+            Constraint::Fill(1),
+            Constraint::Fill(2),
+            Constraint::Fill(1),
+        ]
+    } else if expanded && area.width < 3 * DETAIL + 2 {
+        let mut widths = vec![Constraint::Fill(1); 3];
+        widths[active] = Constraint::Length(DETAIL.min(area.width - 2 * (SIDE + 1)));
+        widths
+    } else {
+        vec![Constraint::Ratio(1, 3); 3]
+    };
+    let areas = Layout::horizontal(widths).spacing(1).split(area);
+    let mut heights = vec![0; tasks.len()];
+    let mut links = Vec::new();
+    let mut offsets = board.offsets;
+    let page = usize::from(area.height - 2);
+    let mut tallest = 0;
+    for (n, area) in areas.iter().enumerate() {
+        let col = first + n;
+        let state = COLUMNS[col];
+        let mut rows = Vec::new();
+        let mut targets = Vec::new();
+        let mut focus = None;
+        let mut arrow = None;
+        let mut outlines = Vec::new();
+        let column = app.board_rows(&tasks, state, grid, expanded);
+        let total = column.iter().map(Vec::len).sum::<usize>();
+        let trailing = column
+            .iter()
+            .rev()
+            .flatten()
+            .take_while(|&&i| {
+                app.board_sessions
+                    .runtime(&tasks[i].task)
+                    .compact_marker()
+                    .is_some()
+            })
+            .count();
+        let lanes = Layout::horizontal([Constraint::Fill(1); 2])
+            .spacing(1)
+            .areas::<2>(*area);
+        let mut end = 0;
+        let mut gap = false;
+        let mut position = 0;
+        for group in column {
+            if position > 0 && position == total - trailing {
+                let line = Line::from(format!("── Inactive · {trailing} ──")).fg(muted);
+                rows.push((end, *area, line, false, false));
+                end += 1;
+                gap = true;
+            }
+            position += group.len();
+            let mut cards = Vec::new();
+            for (lane, index) in group.into_iter().enumerate() {
+                let task = &tasks[index].task;
+                let agent = app.board_sessions.runtime(task);
+                let selected = index == app.selected && board.empty.is_none();
+                let inactive = agent.compact_marker().is_some();
+                let side = wide && state != TaskState::InProgress;
+                if (inactive || side) && !task.is_pinned_pending() && !(selected && expanded) {
+                    if selected {
+                        focus = Some((end, 1));
+                        arrow = Some(end);
+                    }
+                    heights[index] = 1;
+                    let line = compact_task(task, agent, area.width as usize - 2);
+                    rows.push((end, *area, line, selected, false));
+                    end += 1;
+                    gap = true;
+                    continue;
+                }
+                let in_grid = grid && !side && !inactive && !(selected && expanded);
+                let cell = if in_grid { lanes[lane] } else { *area };
+                let rail = (!inactive && cell.width >= 7).then(|| agent.status().1);
+                let width = cell.width as usize - 2 - 2 * usize::from(rail.is_some());
+                let card = card(app, task, width, selected && expanded, agent, in_grid);
+                cards.push((index, cell, card, selected, rail));
+            }
+            let Some(height) = cards.iter().map(|(_, _, c, _, _)| c.lines.len()).max() else {
+                continue;
+            };
+            let start = end + usize::from(gap);
+            for (index, cell, mut card, selected, rail) in cards {
+                heights[index] = height.saturating_sub(page) + 1;
+                if selected {
+                    focus = Some((start, height));
+                }
+                if tasks[index].task.is_pinned_pending() && rail.is_some() {
+                    outlines.push((cell, start, height, paper_color("red", Color::Red)));
+                } else if selected && rail.is_none() {
+                    arrow = Some(start);
+                } else if selected {
+                    outlines.push((cell, start, height, muted));
+                }
+                let indent = 2 * usize::from(rail.is_some());
+                targets.extend(
+                    card.links
+                        .into_iter()
+                        .map(|(r, x, w, url)| (start + r, x + indent, w, url)),
+                );
+                card.lines.resize(height, Line::default());
+                for (i, mut line) in card.lines.into_iter().enumerate() {
+                    if let Some(color) = rail {
+                        line.spans.insert(0, "▌ ".fg(color));
+                    }
+                    rows.push((start + i, cell, line, selected, card.dim));
+                }
+            }
+            end = start + height + 1;
+            gap = false;
+        }
+        tallest = tallest.max(end);
+        let Some(frame) = frame.as_deref_mut() else {
+            continue;
+        };
+        let length = end + usize::from(gap);
+        let offset = &mut offsets[col];
+        *offset = (*offset).min(length.saturating_sub(page + 1));
+        if let Some((start, h)) = focus {
+            if h > page {
+                *offset = start + app.selected_line.min(h - page);
+            } else {
+                *offset = (*offset).clamp((start + h).saturating_sub(page), start);
+            }
+        }
+        let indicator = match (*offset > 0, length > *offset + page + 1) {
+            (true, true) => " ↕",
+            (true, false) => " ↑",
+            (false, true) => " ↓",
+            _ => "",
+        };
+        let title = format!(
+            " {} {}  {}{}",
+            state_icon(state),
+            state_name(state),
+            total,
+            indicator
+        );
+        let heading = if col == active {
+            Line::from(title)
+                .fg(paper_color("ink", Color::Rgb(32, 51, 69)))
+                .bold()
+        } else {
+            Line::from(title).fg(muted)
+        };
+        frame.render_widget(heading, Rect::new(area.x, area.y, area.width, 1));
+        frame.render_widget(
+            Line::from("─".repeat(area.width as usize))
+                .fg(paper_color("border_strong", Color::Gray)),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        );
+        for (index, cell, line, selected, dim) in rows {
+            if !(*offset..*offset + page).contains(&index) {
+                continue;
+            }
+            let y = index - *offset;
+            let row = Rect::new(cell.x, area.y + 2 + y as u16, cell.width, 1);
+            if selected {
+                let background = if arrow.is_some() {
+                    "amber_wash"
+                } else {
+                    "surface"
+                };
+                frame.render_widget(
+                    Block::default().bg(paper_color(background, Color::Indexed(238))),
+                    row,
+                );
+                if arrow == Some(*offset + y) {
+                    frame.render_widget(
+                        "❯".fg(paper_color("copper", Color::Yellow)),
+                        Rect::new(row.x, row.y, 1, 1),
+                    );
+                }
+            }
+            let content = Rect::new(row.x + 1, row.y, row.width - 2, 1);
+            frame.render_widget(line, content);
+            if dim {
+                for x in content.x..content.right() {
+                    let cell = &mut frame.buffer_mut()[(x, row.y)];
+                    if cell.fg != paper_color("paper", Color::White) {
+                        cell.set_fg(muted);
+                    }
+                }
+            }
+        }
+        draw_outlines(frame, *offset, outlines);
+        let width = area.width as usize - 2;
+        for (r, x, w, url) in targets {
+            if (*offset..*offset + page).contains(&r) && x < width {
+                let area = Rect::new(
+                    area.x + 1 + x as u16,
+                    area.y + 2 + (r - *offset) as u16,
+                    w.min(width - x) as u16,
+                    1,
+                );
+                links.push(Hyperlink { area, url });
+            }
+        }
+    }
+    if frame.is_none() {
+        return tallest;
+    }
+    app.hyperlinks = links;
+    app.row_heights = heights;
+    app.half_page = (page / 2).max(1);
+    let board = app.board.as_mut().unwrap();
+    if !expanded {
+        board.expanded = None;
+    }
+    board.grid = wide;
+    board.offsets = offsets;
+    tallest
+}
+
+fn draw_outlines(frame: &mut Frame, offset: usize, outlines: Vec<(Rect, usize, usize, Color)>) {
+    let mut previous = [None; 2];
+    for (area, start, height, color) in outlines {
+        let width = usize::from(area.width) - 2;
+        let page = usize::from(area.height) - 2;
+        let end = start + height + 1;
+        let top = if previous.contains(&Some((area.x, area.width, start))) {
+            ("├", "┤")
+        } else {
+            ("╭", "╮")
+        };
+        for (index, (left, right)) in [(start, top), (end, ("╰", "╯"))] {
+            if (offset..=offset + page).contains(&index) {
+                let y = area.y + 1 + (index - offset) as u16;
+                let edge = format!("{left}{}{right}", "─".repeat(width));
+                frame.render_widget(
+                    Line::from(edge).fg(color),
+                    Rect::new(area.x, y, area.width, 1),
+                );
+            }
+        }
+        for index in start.max(offset)..(start + height).min(offset + page) {
+            let y = area.y + 2 + (index - offset) as u16;
+            for x in [area.x, area.right() - 1] {
+                frame.render_widget(Line::from("│").fg(color), Rect::new(x, y, 1, 1));
+            }
+        }
+        previous.rotate_right(1);
+        previous[0] = Some((area.x, area.width, end));
+    }
+}

@@ -286,7 +286,7 @@ fish_add_path -m $HOME/go/bin
 
 # Pi
 abbr -a piu 'command pi update --all'
-function pi --description "Run Pi and name its tmux Agent Board entry"
+function pi --description "Run Pi and name its tmux session for TD"
     if status is-interactive; and set -q TMUX_PANE; and test -n "$TMUX_PANE"; and command -q tmux
         # Clear a stale pane name before starting a new Pi session.
         command tmux set-option -pt "$TMUX_PANE" -u @pi_agent_name >/dev/null 2>/dev/null

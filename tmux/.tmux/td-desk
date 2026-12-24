@@ -1,0 +1,24 @@
+#!/bin/sh
+# Open Desk at the linked task, or on the default dashboard.
+client=$1 pane=$2 width=$3 rows=$4
+shift 4
+height=$("$HOME/.cargo/bin/td" --desk-height "$width" "$rows" "$@" 2>/dev/null) || height=75%
+
+popup() {
+    tmux display-popup -c "$client" -w 85% -h "$height" -b double -S 'fg=#203345' \
+        -T ' 󰧨 Desk ' -e TD_SOURCE_PANE="$pane" -e TD_POPUP=1 "$@"
+}
+
+if [ "$#" -eq 0 ]; then
+    popup -E '"$HOME/.cargo/bin/td"'
+    exit $?
+fi
+
+popup -EE -e TD_FOCUS="$1" -e RUST_BACKTRACE=0 '"$HOME/.cargo/bin/td" "$TD_FOCUS"'
+rc=$?
+# Completing a linked task can close the pane that opened Desk.
+if [ "$rc" -eq 129 ] && panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
+    ! printf '%s\n' "$panes" | grep -Fxq -- "$pane"; then
+    exit 0
+fi
+exit "$rc"

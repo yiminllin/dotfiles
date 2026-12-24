@@ -5,7 +5,6 @@ local WINDOW_PANE_FORMAT = table.concat({
 	"#{pane_id}",
 	"#{pane_left}",
 	"#{pane_current_command}",
-	"#{@pi_agent_board}",
 	"#{pane_start_command}",
 }, "\t")
 local NAMED_AGENT_PANE_FORMAT = table.concat({
@@ -65,14 +64,12 @@ local function inspect_window_for_pi()
 	local panes = {}
 	for _, line in ipairs(vim.split(panes_output, "\n", { trimempty = true })) do
 		local parts = vim.split(line, "\t", { plain = true })
-		if parts[4] ~= "1" then
-			table.insert(panes, {
-				pane_id = parts[1],
-				pane_left = tonumber(parts[2]) or 0,
-				current_command = parts[3] or "",
-				start_command = parts[5] or "",
-			})
-		end
+		table.insert(panes, {
+			pane_id = parts[1],
+			pane_left = tonumber(parts[2]) or 0,
+			current_command = parts[3] or "",
+			start_command = parts[4] or "",
+		})
 	end
 
 	if #panes == 1 then

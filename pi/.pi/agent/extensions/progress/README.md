@@ -2,7 +2,7 @@
 
 A local replacement for `rpiv-todo`. The panel above the input pins a recognizable
 session title and genuine high-level outcomes, with the current milestone highlighted.
-Keep pins as short as possible for Agent Board scanning, not full plans.
+Keep pins as short as possible for TD scanning, not full plans.
 Use plain English. Write a 4–7 word title that names the topic and result.
 Use common words and concrete verbs in short outcome labels and blockers.
 For example, write “Test new drafts for all 273 PRs,” not “Replay full PR corpus.”
@@ -56,34 +56,17 @@ still apply even when absent from the panel.
 
 Status markers ○ / ▶ / ✓ are bold. The current label is also bold.
 Current work uses yellow, done uses green, pending uses muted text,
-and blockers use red through the active theme. Agent Board uses bold status rows
-with the same colors; dimmed agents keep their dimmed style. There are no separate Now or
-Block None rows. The optional `now` field remains available as hidden context.
+and blockers use red through the active theme. The optional `now` field stays hidden.
 Each `progress set` supplies a complete snapshot; identical snapshots are ignored.
 
 - **Alt+T** or **`/progress`**: collapse or expand. Blockers stay visible when collapsed.
 - **`/progress clear`**: dismiss the panel.
 - **`/progress bookmarks`**: ask Pi to update the roadmap from recent transcript bookmarks.
 - Completed plans stay visible until replaced or cleared.
-- **tmux prefix + a**: Agent Board shows equal-sized session blocks in four columns,
-  filled left-to-right, then top-to-bottom. Each block has its own border and a
-  shaded, bold supplied agent name above a separator. The progress goal is bold,
-  blue, and underlined, so emphasis does not depend on font weight alone.
-  Milestones use green for done, amber for current work, gray for pending, and red
-  for blockers. The selected block has a cyan border. Dimmed blocks stay gray.
-  Short blocks get padding; long text wraps. Scroll with **j/k** or **PgUp/PgDn**.
-  Popup height fits the grid content when opened, up to 85% of the
-  screen; one grid row opens shorter than two. Widen terminals below 54 columns.
-- Agent numbers and positions stay fixed across status changes, dimming, and
-  closing another agent. New agents take the first free slot. **1–9** jumps directly;
-  **g → slot number → Enter** jumps to any slot (for example, **g → 12 → Enter**).
-  **Arrows** select any agent, **Enter** jumps, and **Shift+A** dims the selection.
-  The selected number is highlighted; current-window headings stay underlined.
-- Agent Board needs Python 3. Pins publish directly from this extension to tmux.
-  Existing Pi sessions keep extension code in memory: run **`/reload` once per
-  session** to load the progress publisher. Board layout changes only need reopening
-  the popup. Missing publication shows “Progress unavailable”; a connected session
-  without a pin shows “No pinned progress”.
+- **tmux prefix + t**: TD shows progress on linked task cards. Press **L** for
+  full progress, **c** to open the agent, or **d** to toggle dimming.
+- The extension publishes pins to tmux. TD reads them with Python 3.
+  Run **`/reload`** in older Pi sessions to start publishing.
 - The model updates only meaningful outcome, task-status, or blocker changes,
   not every reply or wait. Small follow-ups do not replace the session goals.
 - A genuinely different session purpose replaces the roadmap. Abandoned goals
@@ -112,8 +95,8 @@ pi -e ./pi/.pi/agent/extensions/progress/index.ts
 From the repository root, run the offline checks with the installed Pi SDK:
 
 ```sh
-JITI_FS_CACHE=0 node --test pi/.pi/agent/extensions/{progress,agent-board}/test.mjs
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_pi_agent_board.py
+JITI_FS_CACHE=0 node --test pi/.pi/agent/extensions/{progress,td-sessions}/test.mjs
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_td_sessions.py
 ```
 
 The tests load the actual extension and check rendering and state transitions.

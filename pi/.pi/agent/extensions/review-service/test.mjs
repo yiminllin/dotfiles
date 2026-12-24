@@ -326,18 +326,3 @@ try {
   rmSync(mainDirectory, { recursive: true, force: true });
 }
 console.log("review-service: real extension loading, main guide dispatch and fail-closed worker tools passed");
-// SETUP: Import the current board without starting tmux or its interactive UI.
-const snapshot = "10 1 bash bash\n20 10 pi pi --name main\n30 1 bash bash\n40 30 pi pi --mode rpc --review-worker --session child\n50 1 bash bash\n60 50 pi-review-worker pi-review-worker\n";
-const inspectAncestors = `
-import runpy, sys
-from unittest.mock import patch
-board = runpy.run_path("tmux/.tmux/pi-agent-board.py")
-with patch("subprocess.check_output", return_value=sys.stdin.read()):
-    print("\\n".join(sorted(board["pi_ancestors"]())))
-`;
-// TEST: Supply ordinary Pi, flagged workers and workers with a rewritten process title.
-const visible = execFileSync("python3", ["-c", inspectAncestors], { input: snapshot, encoding: "utf8" }).trim().split("\n");
-// VERIFY: Workers cannot register either themselves or their host as another board entry.
-assert(visible.includes("20") && visible.includes("10"), "normal Pi panes remain discoverable");
-assert(!["30", "40", "50", "60"].some((pid) => visible.includes(pid)));
-console.log("review-service: Agent Board child-session exclusion passed");

@@ -1,5 +1,43 @@
 use super::{title_lookup::PrStatus, *};
 
+pub(super) fn draw_search(frame: &mut Frame, app: &App, header: Rect, used: usize) {
+    let editing = matches!(app.mode, Mode::Search);
+    if !editing && app.filter.is_empty() {
+        return;
+    }
+    let query = if editing { &app.input } else { &app.filter };
+    let width = usize::from(header.width);
+    let available = width.saturating_sub(used).max(12).min(width);
+    let prefix = "  ";
+    let cells = Line::from(query.as_str()).width();
+    let prompt = Line::from(prefix).width();
+    let field = (prompt + cells + 1).max(16).min(available);
+    let area = Rect::new(
+        header.right() - field as u16,
+        header.y,
+        field as u16,
+        header.height,
+    );
+    let style = Style::default()
+        .fg(paper_color("ink", Color::Black))
+        .bg(paper_color("amber_wash", Color::Yellow));
+    frame.render_widget(ratatui::widgets::Clear, area);
+    frame.render_widget(Paragraph::new(prefix).style(style), area);
+    if field > prompt && area.height > 0 {
+        let input = Rect::new(area.x + prompt as u16, area.y, (field - prompt) as u16, 1);
+        let scroll = cells.saturating_sub(usize::from(input.width) - 1);
+        frame.render_widget(
+            Paragraph::new(query.as_str())
+                .style(style)
+                .scroll((0, scroll as u16)),
+            input,
+        );
+        if editing {
+            frame.set_cursor_position((input.x + (cells - scroll) as u16, input.y));
+        }
+    }
+}
+
 pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     let searching = matches!(app.mode, Mode::Search);
     let merging = matches!(app.mode, Mode::Merge);
@@ -52,6 +90,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
             .collect(),
         _ => Vec::new(),
     };
+    let tabs = if choosing_category { tabs } else { Vec::new() };
     let tabs_per_row = ((usize::from(frame.area().width) + 1) / (TAB_WIDTH + 1)).max(1);
     let tab_lines: Vec<_> = tabs
         .chunks(tabs_per_row)
@@ -70,12 +109,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
             )
         })
         .collect();
-    let max_tabs = 1 + WorkCategory::ALL.len().max(ImproveCategory::ALL.len());
-    let tab_height = if matches!(app.project, Some("work" | "improve")) {
-        (max_tabs.div_ceil(tabs_per_row) as u16).min(frame.area().height.saturating_sub(7))
-    } else {
-        0
-    };
+    let tab_height = (tab_lines.len() as u16).min(frame.area().height.saturating_sub(7));
     let footer_lines = if searching {
         vec![Line::from("Enter apply · Esc cancel")]
     } else if merging {
@@ -102,6 +136,23 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
     ])
     .areas(frame.area());
 
+    frame.render_widget(Paragraph::new(tab_lines), tabs_area);
+    let mut scope = project_heading(app.project);
+    let category = app
+        .work_category
+        .map(WorkCategory::label)
+        .or_else(|| app.improve_category.map(ImproveCategory::label));
+    if app.board.is_some() {
+        board::draw(frame, app, header, body, scope, category);
+        if searching {
+            app.hyperlinks.clear();
+        }
+        return;
+    }
+    if let Some(category) = category {
+        scope.push_str(" › ");
+        scope.push_str(category);
+    }
     let visible = app.visible_tasks();
     let done = visible
         .iter()
@@ -114,7 +165,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
             style.add_modifier(Modifier::BOLD),
         )
     };
-    let mut project = Span::styled(format!(" {} ", project_heading(app.project)), selected_tab);
+    let mut project = Span::styled(format!(" {scope} "), selected_tab);
     let project_padding = 16usize.saturating_sub(project.width());
     project
         .content
@@ -138,7 +189,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
                     Span::raw(" "),
                 ]);
             }
-            heading.push(count("✓", done, task_done_style()));
+            heading.push(count(DONE_ICON, done, task_done_style()));
             heading.push(Span::styled(
                 " (24h)",
                 Style::default().add_modifier(Modifier::DIM),
@@ -147,7 +198,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         DashboardView::State(state) => {
             heading.push(count(state_icon(state), visible.len(), state_style(state)));
         }
-        DashboardView::Done => heading.push(count("✓", done, task_done_style())),
+        DashboardView::Done => heading.push(count(DONE_ICON, done, task_done_style())),
     }
     if searching || !app.filter.is_empty() {
         heading.push(Span::raw("  "));
@@ -157,32 +208,13 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         if status_end + 12 > usize::from(header.width) {
             heading.truncate(2);
         }
-        let offset = heading.iter().map(Span::width).sum::<usize>() as u16;
-        let filter_area = Rect::new(
-            header.x + offset,
-            header.y,
-            header.width.saturating_sub(offset),
-            header.height,
-        );
-        if searching {
-            draw_input(frame, "/", &app.input, app.input.len(), filter_area);
-        } else {
-            frame.render_widget(Paragraph::new(format!("/{}", app.filter)), filter_area);
-        }
     } else if app.pr_titles.is_loading() {
         heading.push(Span::raw("  · refreshing links"));
-    } else if !tabs.is_empty() {
-        heading.push(Span::styled(
-            if choosing_category {
-                "  Number: filter · Esc: cancel"
-            } else {
-                "  f: category"
-            },
-            Style::default().add_modifier(Modifier::DIM),
-        ));
     }
-    frame.render_widget(Paragraph::new(Line::from(heading)), header);
-    frame.render_widget(Paragraph::new(tab_lines), tabs_area);
+    let heading = Line::from(heading);
+    let used = heading.width();
+    frame.render_widget(heading, header);
+    draw_search(frame, app, header, used);
     draw_task_table(frame, app, body);
     if searching {
         app.hyperlinks.clear();
@@ -202,9 +234,13 @@ fn keycap(key: &str) -> Span<'static> {
 }
 
 pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
+    ("Space", "Switch between Board and Table"),
+    ("c / C", "Open Pi chat / Agent settings"),
+    ("h / l", "Board: left / right; Ctrl-H/L changes stage"),
+    ("d", "Board: dim or restore linked Pi session"),
     ("p", "Switch project"),
     ("/ / Esc", "Search / Clear applied filter"),
-    ("Tab / S-Tab", "Cycle task views forward / backward"),
+    ("Tab / S-Tab", "Cycle Table task views"),
     (
         "f0–f6",
         "Filter by category (Work and Improve; f0 shows all)",
@@ -219,12 +255,11 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
     ("*", "Pin or unpin a non-recurring pending task"),
-    ("c / C", "Open Pi chat / Agent settings"),
     ("R", "Open Diffview and Pi without a guide"),
     ("y", "Copy title and description"),
     ("L", "Expand or collapse description and links"),
     ("m", "Mark tasks to merge"),
-    ("r", "Refresh link titles (Work, Read, Improve)"),
+    ("r", "Re-sort Board; refresh links in Work, Read, Improve"),
     ("x", "Delete task"),
     ("Esc / q", "Return to All projects / Quit"),
 ];
@@ -328,7 +363,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         if task.state.is_waiting() || task.status == TaskStatus::Completed {
             style = style.add_modifier(Modifier::DIM);
         }
-        let mut links = references::display_links(work);
+        let links = references::display_links(work);
         // Reading presets duplicate their URL in Description. Show a plain title instead.
         let reading_label = (project == "read")
             .then(|| {
@@ -350,7 +385,6 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         let expanded = task_index == app.selected && app.expanded_details == Some(task.id);
         let mut layout = LinkLayout::new(usize::from(links_column.width));
         if expanded {
-            links.sort_by_key(LinkGroup::of);
             layout.expand(links, work, &app.pr_titles);
         } else {
             layout.compact(&links);
@@ -366,7 +400,11 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             link_lines.push(Line::from("-"));
         }
         let done = task.status == TaskStatus::Completed;
-        let state_entry = if done { "✓" } else { state_icon(task.state) };
+        let state_entry = if done {
+            DONE_ICON
+        } else {
+            state_icon(task.state)
+        };
 
         let mark = app.merge_ids.iter().position(|&id| id == task.id);
         let body = reading_label.as_deref().unwrap_or(&task.description);
@@ -543,23 +581,6 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             }
         }
     }
-    if app.dim_other_tasks && !is_empty {
-        let offset = app.table_state.offset();
-        let top = border
-            .margin_y(selected_start, offset, rows_area)
-            .unwrap_or(usize::from(rows_area.y));
-        let bottom = border
-            .margin_y(selected_end, offset, rows_area)
-            .unwrap_or(usize::from(rows_area.bottom()));
-        let dim = Style::default().add_modifier(Modifier::DIM);
-        for y in rows_area.y..rows_area.bottom() {
-            if !(top..=bottom).contains(&usize::from(y)) {
-                frame
-                    .buffer_mut()
-                    .set_style(Rect::new(rows_area.x, y, rows_area.width, 1), dim);
-            }
-        }
-    }
     for (row, indent, width, url) in row_links {
         if let Some(y) = border.row_y(row, app.table_state.offset(), rows_area) {
             let indent = indent as u16;
@@ -658,13 +679,19 @@ impl LinkGroup {
     }
 }
 
-struct LinkLayout {
+pub(super) struct LinkLayout {
     width: usize,
-    lines: Vec<Line<'static>>,
-    targets: Vec<(usize, usize, usize, String)>,
+    pub(super) lines: Vec<Line<'static>>,
+    pub(super) targets: Vec<(usize, usize, usize, String)>,
 }
 
 impl LinkLayout {
+    pub(super) fn expanded(width: usize, work: &WorkDetails, cache: &pr_titles::Cache) -> Self {
+        let mut layout = Self::new(width);
+        layout.expand(references::display_links(work), work, cache);
+        layout
+    }
+
     fn new(width: usize) -> Self {
         Self {
             width,
@@ -703,11 +730,17 @@ impl LinkLayout {
         }
     }
 
-    fn expand(&mut self, links: Vec<DisplayLink>, work: &WorkDetails, cache: &pr_titles::Cache) {
+    fn expand(
+        &mut self,
+        mut links: Vec<DisplayLink>,
+        work: &WorkDetails,
+        cache: &pr_titles::Cache,
+    ) {
         use references::Kind;
         if self.width == 0 {
             return;
         }
+        links.sort_by_key(LinkGroup::of);
         let mixed = links
             .first()
             .zip(links.last())
@@ -753,7 +786,13 @@ impl LinkLayout {
             } else {
                 let label = references::link_label(icon.trim(), &link.label);
                 let detail = tagged_title(tag.as_deref(), title);
-                if kind == Kind::Pr {
+                if Line::from(label.as_str()).width() > self.width {
+                    let mut lines = wrap_link_label(&label, self.width);
+                    if let Some(text) = detail.as_deref().or(title) {
+                        lines.extend(wrap_description(text, self.width).lines);
+                    }
+                    (0, lines)
+                } else if kind == Kind::Pr {
                     let indent = if icon.starts_with(' ') {
                         self.width
                             .saturating_sub(Line::from(label.as_str()).width() + 2)
@@ -852,18 +891,22 @@ fn wrap_link_label(label: &str, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
+pub(super) fn title_body<'a>(title: Option<&'a str>, body: &'a str) -> (&'a str, &'a str) {
+    let body = body.trim();
+    title.map_or_else(
+        || body.split_once('\n').unwrap_or((body, "")),
+        |title| (title, body),
+    )
+}
+
 fn task_text(
     title: Option<&str>,
     body: &str,
     width: usize,
     expanded: bool,
 ) -> (Vec<Line<'static>>, usize) {
-    let body = body.trim();
     let has_title = title.is_some();
-    let (title, body) = title.map_or_else(
-        || body.split_once('\n').unwrap_or((body, "")),
-        |title| (title, body),
-    );
+    let (title, body) = title_body(title, body);
     let mut lines = if title.is_empty() {
         Vec::new()
     } else if expanded {
@@ -899,7 +942,7 @@ fn task_text(
     (lines, title_height)
 }
 
-fn compact_line(label: &str, width: usize) -> Line<'static> {
+pub(super) fn compact_line(label: &str, width: usize) -> Line<'static> {
     let label = label
         .split(|ch: char| ch.is_whitespace() && ch != '\u{2002}')
         .filter(|word| !word.is_empty())
@@ -982,26 +1025,42 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
         .map(|state| {
             (
                 state_icon(state),
-                state.label(),
+                state_name(state),
                 state_shortcut(state),
                 state_style(state),
             )
         })
         .chain(std::iter::once((
-            "✓",
+            DONE_ICON,
             "Done",
             DONE_SHORTCUT,
             task_done_style(),
         )));
-    let inner = popup_panel(frame, &format!(" {} Set state ", UiField::State.icon()));
+    let help = "↑/↓ move · Enter apply · Esc cancel";
+    let footer_rows = if frame.area().width as usize >= Line::from(help).width() + 4 {
+        1
+    } else {
+        2
+    };
+    let inner = sized_popup_panel(
+        frame,
+        &format!(" {} Set state ", UiField::State.icon()),
+        48,
+        TaskState::ALL.len() as u16 + 4 + footer_rows,
+    );
     let [header, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(2.min(inner.height.saturating_sub(2))),
+        Constraint::Length(footer_rows.min(inner.height.saturating_sub(2))),
     ])
     .areas(inner);
+    let current_label = if task.status == TaskStatus::Completed {
+        "Done"
+    } else {
+        state_name(task.state)
+    };
     frame.render_widget(
-        Paragraph::new(format!("{context} · current: {}", task.state_label())),
+        Paragraph::new(format!("{context} · current: {current_label}")),
         header,
     );
     let lines: Vec<_> = choices
@@ -1019,7 +1078,7 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
         })
         .collect();
     draw_picker_rows(frame, lines, Some(app.state_selected), body);
-    draw_popup_help(frame, "↑/↓ move · Enter apply · Esc cancel", footer);
+    draw_popup_help(frame, help, footer);
 }
 
 #[cfg(test)]
@@ -1034,8 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_work_task_is_centered_and_other_tasks_dim_until_navigation() {
-        // SETUP: Link the last task so j can clear focus without moving.
+    fn linked_work_task_is_centered_without_dimming_neighbors() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         for index in 0..24 {
@@ -1051,11 +1109,12 @@ mod tests {
         });
         // TEST: Open the linked task and render the dashboard.
         app.open_linked_task("linked-session");
+        assert_eq!(app.project, None);
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
         terminal
             .draw(|frame| draw_task_table(frame, &mut app, frame.area()))
             .unwrap();
-        // VERIFY: The two-line task is centered and only its neighbors are dimmed.
+        // VERIFY: The two-line task is centered and its neighbors stay visible.
         assert!(matches!(app.mode, Mode::Normal));
         let screen = terminal.backend().buffer();
         assert_eq!(screen[(0, 9)].symbol(), "┏");
@@ -1063,18 +1122,15 @@ mod tests {
         let dim = Modifier::DIM;
         let other = (0..100).find(|&x| screen[(x, 8)].symbol() == "W").unwrap();
         let linked = (0..100).find(|&x| screen[(x, 10)].symbol() == "L").unwrap();
-        assert!(screen[(other, 8)].modifier.contains(dim));
+        assert!(!screen[(other, 8)].modifier.contains(dim));
         assert!(!screen[(linked, 10)].modifier.contains(dim));
 
-        // TEST: Press j at the end of the list.
-        handle_key(&mut app, KeyCode::Char('j')).unwrap();
-        terminal
-            .draw(|frame| draw_task_table(frame, &mut app, frame.area()))
-            .unwrap();
-        // VERIFY: The neighbor returns to normal brightness.
-        assert!(!terminal.backend().buffer()[(other, 8)]
-            .modifier
-            .contains(dim));
+        let id = app.selected_task().unwrap().task.id;
+        app.tasks.last_mut().unwrap().task.state = TaskState::Next;
+        app.open_linked_task("linked-session");
+        app.toggle_board();
+        assert_eq!(app.project, Some("work"));
+        assert_eq!(app.selected_task().unwrap().task.id, id);
     }
 
     #[test]
@@ -1233,8 +1289,8 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            assert!(text.contains(">  State:        │ No state"));
-            for label in ["No [s]tate", "[N]ext", "[I]n progress", "[W]aiting"] {
+            assert!(text.contains(">  State:        │ Backlog"));
+            for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
                 assert!(text.contains(label));
             }
             assert!(text.contains("Not a current"));
@@ -1243,7 +1299,7 @@ mod tests {
         for (state, label) in
             TaskState::ALL
                 .iter()
-                .zip(["No [s]tate", "[N]ext", "[I]n progress", "[W]aiting"])
+                .zip(["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"])
         {
             handle_key(&mut app, KeyCode::Char(state_shortcut(*state))).unwrap();
             assert_eq!(app.form.state, *state);
@@ -1361,7 +1417,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains("Set state"));
-            assert!(text.contains("✓ [D]one"));
+            assert!(text.contains("󰄬 [D]one"));
             assert!(text.contains("Enter apply"));
             assert!(text.contains("Esc cancel"));
             assert!(text.contains("◀"));
@@ -1394,7 +1450,7 @@ mod tests {
             .buffer()
             .content
             .iter()
-            .any(|cell| cell.symbol() == "Ⅱ"
+            .any(|cell| cell.symbol() == "󰏤"
                 && cell.bg == state_style(TaskState::Waiting).bg.unwrap()));
         assert_ne!(
             state_style(TaskState::Waiting).bg,
@@ -1433,7 +1489,7 @@ mod tests {
             .buffer()
             .content
             .iter()
-            .any(|cell| cell.symbol() == "✓"
+            .any(|cell| cell.symbol() == "󰄬"
                 && cell.bg == green
                 && !cell.modifier.contains(Modifier::DIM)));
         for (index, state) in TaskState::ALL.iter().enumerate() {
@@ -1452,8 +1508,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(text.contains("current: Done"));
-        assert!(text.contains("> ✓ [D]one  ◀"));
-        for label in ["No [s]tate", "[N]ext", "[I]n progress", "[W]aiting"] {
+        assert!(text.contains("> 󰄬 [D]one  ◀"));
+        for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
             assert!(text.contains(label));
         }
         handle_key(&mut app, KeyCode::Up).unwrap();
@@ -1463,7 +1519,7 @@ mod tests {
         assert_eq!(app.selected_task().unwrap().task.work, work);
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert!(terminal.backend().buffer().content.iter().any(
-            |cell| cell.symbol() == "Ⅱ" && Some(cell.bg) == state_style(TaskState::Waiting).bg
+            |cell| cell.symbol() == "󰏤" && Some(cell.bg) == state_style(TaskState::Waiting).bg
         ));
     }
 
@@ -2267,7 +2323,7 @@ mod tests {
                     .count(),
                 16
             );
-            ["P", "▶", "→", "Ⅱ", "✓", "0", "1", "2", "3", "4", "5"].map(|symbol| {
+            ["P", "󰔟", "󰓦", "󰏤", "󰄬", "0", "1", "2", "3", "4", "5"].map(|symbol| {
                 let row = u16::from(symbol.as_bytes()[0].is_ascii_digit());
                 (0..100)
                     .find(|&x| buffer[(x, row)].symbol() == symbol)

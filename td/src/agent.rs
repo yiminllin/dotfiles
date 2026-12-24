@@ -103,7 +103,7 @@ pub(crate) fn save_settings(path: &Path, task: &Task, agent: AgentSession) -> Re
         if let Some(session) = find_live_session(&live_sessions()?, &agent.session_id)? {
             save_link(path, task.id, Some(agent.clone()))?;
             return set_agent_name(&session.pane, &agent.name)
-                .context("Name saved, but Agent Board update failed");
+                .context("Name saved, but tmux name update failed");
         }
     }
     save_link(path, task.id, Some(agent))

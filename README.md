@@ -39,10 +39,10 @@ Start `tmux`. Prefix is Ctrl-Space.
 | Action                               | Command / key                                |
 | ------------------------------------ | -------------------------------------------- |
 | Select home (`~`) or a Git workspace | prefix + f                                   |
-| Open tasks                           | prefix + T or `td` ([guide](td/README.md))   |
+| Open tasks                           | prefix + t or `td` ([guide](td/README.md))   |
 | Open current Pi session's task       | prefix + t                                   |
-| Open Agent Board                     | prefix + a                                   |
-| Toggle agent's dimmed entry          | prefix + Shift+A; select with arrows, then Shift+A in Agent Board |
+| Open or resume a task agent          | `c` in TD; `C` to link a session             |
+| Toggle agent dimming                 | `d` on TD Board                              |
 | Start Pi                             | `pi`, then `/login`                          |
 | Reload Pi configuration              | `/reload`                                    |
 | Cycle Pi models                      | Ctrl-P / Ctrl-Shift-P or Alt-] / Alt-[       |

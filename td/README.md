@@ -63,15 +63,15 @@ names are kept as entered.
 `Tab` changes fields:
 - **Worktree:** `Enter` opens Session Finder. `F2` or `Ctrl-P` also browses;
   you can type a path instead.
-- **Session ID:** `Enter` opens Agent Board to link a running session. Use arrows
-  and `Enter`, or a number `1`–`9`, to choose. `Esc` or `q` returns to settings
+- **Session ID:** Press `Enter` to search running Pi sessions by name, path,
+  or ID. Press `Enter` to link the selection or `Esc` to return to settings
   without changes. Selection saves its exact ID, worktree, and displayed name,
   then returns to settings. It does not launch, move, rename, or jump to Pi.
 - **Session ID with a saved link:** In Normal mode, `dd` unlinks it and clears
   the field and Agent column. Pi keeps running, and its history stays intact.
 - **Agent name:** `Enter` focuses **Save settings**. Saving validates and stores
   the settings without launching Pi. In tmux, saving a new name for a running
-  linked agent updates Agent Board immediately.
+  linked agent updates the tmux pane name immediately.
 
 Leave Session ID blank for a new session, or paste a full, exact session ID.
 Text fields start in Insert mode. Press `Esc` for Normal mode and `i` to resume typing.
@@ -89,7 +89,8 @@ worktree changed. If multiple live panes share the ID, close the extra panes and
 retry. If none are live, `c` uses the saved worktree to restart Pi. If the
 existing task window is running another conversation, switch back to the linked
 conversation or close the other Pi pane before retrying. With prefix + `t`, the
-popup closes after a successful launch or jump.
+popup closes after a successful launch or jump. Creating a new window moves a
+pending task to Doing. Jumping to a running session moves only Next tasks to Doing.
 
 New windows go into the agent worktree's tmux workspace, not the calling
 session. `tmux-sessionizer --ensure` reuses a workspace by path or creates a tmux
@@ -107,18 +108,14 @@ a dedicated detached worktree at the PR head. It launches Diffview and Pi there
 and saves the worktree and session ID on the task. Press `c` again to jump to the running review or resume it. Saving the
 PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and a fresh Pi session in a new tmux window. Quick review skips guide generation and does not link the session to the task or change its state. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
 
-Agent Board shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
+The session picker shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links
 use the short default. Existing windows are not renamed when jumping.
 
-Every dashboard, including **All projects**, shows **Agent** immediately after
-**State**. It refreshes about once per second:
-- **A** (green): the linked Pi session is running in tmux.
-- **I** (amber): a session is saved but not detected running in tmux.
+Table shows an **Agent** column. It refreshes about once per second:
+- **●** (green): the linked Pi session is running in tmux.
+- **○** (amber): a session is saved but not detected running in tmux.
 - **Blank**: no session is linked.
-
-Narrow Work dashboards shorten **In progress** to **In prog** to keep PR IDs and
-the **Agent** header readable.
 
 Run `td` inside tmux. Generic agents never create Git worktrees. PR review
 launches do not switch or reset an existing checkout. Existing Pi sessions need
@@ -149,9 +146,9 @@ Associations use append-only events. Rebuild older `td` binaries before they rea
 logs containing these events. Completion can close a confirmed live agent, but it
 never deletes session history.
 
-Press `tmux prefix + t` in a Pi pane to open the linked task. Other tasks stay
-dimmed until you press `j`, `k`, or an up/down arrow. If the pane has no linked
-task or has multiple linked tasks, the popup opens the full task list.
+From Pi or Diffview, `prefix + t` selects the linked task. If it opens Board,
+TD filters by the task's project. Press Esc to return to All projects.
+Table and sessions without a unique linked project start in All projects.
 A Pi session can only be linked to one task. For existing duplicates, unlink it
 from the extra task with `td agent <id> --unlink`.
 
@@ -161,7 +158,7 @@ In a Pi pane, press `tmux prefix + b` to open its Markdown note in the
 **Pi [B]uffer** popup, or `prefix + B` to open it full-screen. Both create the
 same note if needed. Use `:wq` to save and close, or `:q` to close an unchanged note.
 
-New notes use the Agent Board name, for example
+New notes use the agent name, for example
 `~/notes/docs/td-scratch/<task-id>/review-123.md`. If there is no saved agent
 name, the note uses the original task title. Standalone notes use
 `~/notes/docs/pi-scratch/<session-id>/`. Renames do not move existing notes,
@@ -171,20 +168,58 @@ with `/reload` if they do not publish their tmux pane metadata.
 
 ## Task ordering
 
-Pending tasks sort by In progress → Next → No state → Waiting, oldest added
+Pending tasks sort by Doing → Next → Backlog → On hold, oldest added
 first within each state. The TUI Pending view shows tasks completed in the last
-24 hours first, then recurring tasks (including Waiting), then pinned tasks,
+24 hours first, then recurring tasks (including On hold), then pinned tasks,
 then other pending tasks. Pins persist across sessions and clear when you
 complete the task.
 The separate TUI Done view shows newest completions first. Priority and estimate
 are no longer editable or used for sorting. Legacy events and JSON fields stay
 readable.
 
+## Board and Table
+
+TD opens Board for pending tasks in Next, Doing, and On hold. If none
+qualify or the focused task is outside these columns, it opens Table. Press
+`Space` to switch layouts. Both layouts keep the project,
+category, search, and the selected task when visible.
+Table includes the backlog and completed tasks. Use `f` in Work or Improve
+to reveal category choices.
+
+- Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
+  vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
+- At 128 columns or wider, Doing takes half the width and pairs active cards.
+  The colored rail matches the agent status. The border shows selection.
+  Next and On hold use compact rows except for pins and expanded tasks.
+  Below 72 columns, only the focused stage is visible.
+- Each column sorts on entry and on `r`: Input → Error/Conflict → Idle → Running →
+  Unknown → Offline → None → Dimmed. Within a group, recurring tasks come first,
+  then pinned tasks, then other tasks in their usual order. Live updates do not
+  move cards. Press `r` to re-sort without losing the selected task.
+- Offline, unlinked, and dimmed tasks stay on one line when selected. A copper
+  `❯` marks the selection. Press `L` for details. Pinned cards stay full-sized.
+  Only active pins have a red outline.
+- If polling fails, `! STALE` marks the last known Pi status and progress.
+  Dimming is unavailable until the next successful refresh.
+- Cards show linked Pi status and a progress summary. `L` widens the focused
+  column for the full description, links, and plan. On narrow screens it shows
+  just that column. Page Up/Down scroll long cards. Press `L` again to collapse.
+  Leaving the card or switching to Table also collapses it.
+- `– NONE` means no linked session. `◇ OFFLINE` means a saved session is not running.
+- `! INPUT` means Pi needs a response. `× ERROR` means Pi reported an error.
+  `● IDLE` means Pi is available. `⟳ RUNNING` means Pi is working.
+  Agent status does not change task state.
+- Press `d` to dim or restore a live session. Dimmed rows show `󰒲`. Full cards
+  show the actual status and `󰒲 DIM`. Idle time never dims a session.
+  To link an existing session, press `C`, select Session ID, and press `Enter`.
+- On Board, `a` and non-recurring `A` templates default to the selected
+  column. On Table they default to Backlog. Merge opens Table.
+
 ## TUI keys
 
 Press `?` on the dashboard, in Agent settings, or in a task form or Useful links list to see shortcuts. While typing in a text field, press `F1` so `?` stays available as text. Press Esc to return to your draft.
 
-- Tab cycles Pending → No state → Next → In progress → Waiting → Done. Shift-Tab cycles backward. Both wrap around.
+- In Table, Tab cycles Pending → Backlog → Next → Doing → On hold → Done. Shift-Tab cycles backward. Both wrap around.
 - `p` then project initial: switch project view (`i` improve, `w` work, `c` code,
   `n` note, `r` read, `o` opensource, `u` recurring); `-` selects No project, `a` selects All projects
 - In the project picker, use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. `✓` marks the applied project.
@@ -196,19 +231,19 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `A` (Shift+a): add from a preset template
 - `e`: open the edit form for the selected task
 - `L`: expand or collapse the description and links for the selected task
-- `c`: open or jump to the task's Pi chat. Opening a new agent window moves a pending task to In progress.
+- `c`: open or jump to the task's Pi chat. A successful open or jump moves Next to Doing.
 - `R`: open a single-PR review in Diffview with Pi, without generating a guide.
-- `C`: agent settings; Session ID + Enter links through Agent Board, `dd` unlinks
+- `C`: agent settings; Session ID + Enter links a running session, `dd` unlinks
 - `y`: copy the selected task's title and description to the clipboard.
   Uses tmux clipboard forwarding inside tmux, or OSC 52 otherwise. Your terminal
   must allow clipboard writes; this also works over SSH.
 - `m`: mark/unmark the current pending task for merging; move and press `m` on
   each additional task. Enter opens the populated merge form; edit any field and
   use `:wq` to save. Esc cancels with a discard check; `:q!` discards immediately.
-- `x`: delete
-- `*`: pin or unpin a non-recurring pending task. A red outline with left-aligned pushpins marks the pinned group.
+- `x`: delete the selected task. Press `y` to confirm or Esc, Enter, or `n` to cancel.
+- `*`: pin or unpin a non-recurring pending task. Board shows a copper pushpin beside the title. Table outlines the pinned group in red.
 - `s`: open the state picker in any project. Use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. Press the bracketed letter to choose a state. On a completed task, choosing a workflow state reopens it in that state.
-- `S` (Shift+s): advance No state → Next → In progress → Waiting → Done. Completion still asks before closing a linked running Pi agent. `S` does not reopen completed tasks.
+- `S` (Shift+s): advance Backlog → Next → Doing → On hold → Done. On Board, both `S` and `s` → `d` ask before marking a task Done. Press `y` to confirm or `Esc` to cancel. `S` does not reopen completed tasks.
 - `/`: preview matching tasks as you type. Enter applies the filter; Esc restores the previous filter.
 - Esc on the dashboard: clear an applied filter first. With no filter, return to All projects or quit if already there.
 - `q`: quit from any task list
@@ -228,19 +263,19 @@ opening a dashboard selects and centers the first pending task in the current so
 
 ### Workflow state
 
-Every task has a state, including tasks without a project. New tasks default to No state.
+Every task has a state, including tasks without a project.
 Changing project or category preserves state. Standard add/edit forms include State;
-quick-add templates keep their minimal fields and start with No state.
+quick-add templates keep their minimal fields.
 
 | Picker key | State | Meaning | Background |
 |---|---|---|---|
-| `s` | No state | Tracked, but not a current focus | Gray |
+| `s` | Backlog | Tracked, but not a current focus | Gray |
 | `n` | Next | You intend to work on it next | Cyan |
-| `i` | In progress | You are working on it | Purple |
-| `w` | Waiting | Waiting on someone or something before continuing | Amber |
+| `i` | Doing | You are working on it | Purple |
+| `w` | On hold | Waiting on someone or something before continuing | Amber |
 | `d` | Done | Complete the task (dashboard picker only) | Green |
 
-Waiting tasks stay Pending. Choosing Done replaces the workflow badge with a green Done badge. Choose a workflow state to reopen a Done task. Waiting rows are dimmed outside the state badge.
+Tasks on hold stay Pending. Choosing Done replaces the workflow badge with a green Done badge. Choose a workflow state to reopen a Done task. On hold rows are dimmed outside the state badge.
 
 ### Quick-add templates
 
@@ -257,7 +292,7 @@ or arrows and Enter. Each template offers State and, when available, Category.
 | `r` | Reading | One HTTP or HTTPS link with an optional tag | Read |
 | `u` | Recurring | Description and cadence | Recurring |
 
-Templates start with No state. Bare PR numbers use FlightSystems; bare Jira numbers use `FSW`.
+Bare PR numbers use FlightSystems; bare Jira numbers use `FSW`.
 Improve tasks default to Uncategorized.
 
 Templates with a Title field start there. Press Tab then `i` to type or paste a description.
@@ -280,8 +315,8 @@ The URL becomes the Description. The optional tag stays on the link.
 
 For a recurring task, press `A`, then `u`. Enter a description, press Tab, and
 pick Daily (`d`), Weekly (`w`), or Monthly (`m`). Save with `:wq`. The task starts
-in **Next**. Mark it Done with `s`, then `d`. It stays in Pending as **Waiting**
-until its next date, when it returns to **Next** with the same ID. The countdown
+in **Next**. Mark it Done with `s`, then `d`. Board hides it until its next date.
+Table shows it as **On hold**. When due, it returns to **Next** with the same ID. The countdown
 starts from the completion date (UTC), not the previous scheduled date. Monthly
 tasks use the last day of the next month if it is shorter.
 Neither waits for title lookup.
@@ -295,10 +330,10 @@ Use `p`, then `i` to open Improve. In Improve and Work, press `f` to reveal the 
 
 - `f0` / `f1` / `f2` / `f3` / `f4` / `f5` / `f6`: All / td / nvim / agents / terminal / system / Uncategorized
 - Add or edit an Improve task to choose Category with `1`–`6` or arrows.
-- Tab / Shift-Tab cycle task views within the selected category; `/` filters descriptions.
+- In Table, Tab / Shift-Tab cycle task views within the selected category; `/` filters descriptions.
 
-New and existing tasks default to Uncategorized. Adding from a focused category
-still starts Uncategorized; saving switches the filter to the new task's category.
+Board adds start in the focused category. Table adds start Uncategorized;
+saving switches the filter to the new task's category.
 Changing projects preserves saved category metadata. Improve categories are separate
 from Work categories and do not affect sorting. `td show` and `td list --json` include
 `improve_category`; category editing is currently TUI-only, like Work metadata.
@@ -306,13 +341,13 @@ Old events need no rewrite: category changes append update events.
 
 ### Work dashboard (draft)
 
-Use `p`, then `w` to open Work. Other project views keep the original table.
+Use `p`, then `w` to open Work in either layout.
 
 - `f0` / `f1` / `f2` / `f3` / `f4` / `f5`: All / Features / Reviews / Design and learning / Administrative / Uncategorized
-- `a` / `e`: add / edit; ordinary add starts as Uncategorized / No state
+- `a` / `e`: add / edit; Board adds use the focused category and column.
 - `A`: quick-add from a template with a preset category
 - `r`: refresh the selected task's PR and document titles in the background
-- Tab / Shift-Tab: cycle task views within the selected category
+- In Table, Tab / Shift-Tab cycle task views within the selected category.
 - `/`: search descriptions and link references
 - Esc from the dashboard: All projects; `q`: quit
 
@@ -449,7 +484,7 @@ Then press `p`, `w`. The sample references are fictional. This does not use
 
 ### General task behavior
 
-State icons: `✓` Done, `→` Next, `▶` In progress, `Ⅱ` Waiting, and `–` No state.
+State icons: `󰄬` Done, `󰓦` Next, `󰔟` Doing, `󰏤` On hold, and `󰉢` Backlog.
 Project icons (Nerd Font): `󰃖` Work, `󰖷` Improve, `󰅴` Code, `󰎞` Note,
 `󰂺` Read, and `󰘬` Open source. Custom projects show their names.
 Agent icons: `●` Active and `○` Inactive; blank means no linked agent.
@@ -460,7 +495,7 @@ terminal; it does not change background transparency. Use `s` and choose a workf
 After 24 hours they disappear from Pending on the next interaction, but remain
 in Done. This uses a rolling 24-hour window, not the calendar day.
 
-The dashboard header shows the project, active filter, and visible counts. Pending shows counts for Next (`→`), In progress (`▶`), Waiting (`Ⅱ`), and tasks done in the past 24 hours (`✓`). The form header shows
+The dashboard header shows the project, active filter, and visible counts. Pending counts include tasks done in the past 24 hours. The form header shows
 `INSERT`, `NORMAL`, `SELECT`, or `COMMAND`.
 The active field has a `>` marker. Text editing shows the cursor. Colors use the
 dim borders and muted accents without reverse video. The palette suits the
@@ -528,6 +563,9 @@ and run `./td/target/debug/td`, or reinstall with `cargo install --path ./td --l
 
 ## tmux popup
 
-Prefix + `t` opens the installed `td` in a popup. Press `q` from the task list
-to close it. The binding lives in `tmux/.tmux.conf`. Reinstall after source
-changes so the popup uses the updated binary.
+Prefix + `t` opens Desk at 85% of the terminal width. Board fits the tallest
+column plus two spare lines, normally between 40% and 75% of terminal height.
+Table opens at 75%. The popup keeps its opening height until you close it,
+including when you switch layouts with Space. Press `q` from the task list
+to close it. The binding in `tmux/.tmux.conf` calls `tmux/.tmux/td-desk`.
+Reinstall TD after Rust changes.
