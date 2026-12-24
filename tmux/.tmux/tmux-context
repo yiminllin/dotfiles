@@ -10,42 +10,78 @@ if [[ "${1:-}" != --render ]]; then
     -c 'nnoremap <buffer> q <Cmd>qa!<CR>'
 fi
 
-section() {
-  printf '\n\033[1;36m%s\033[0m\n' "$1"
-  printf '\033[2m────────────────────────────────────────────────\033[0m\n\n'
+divider() {
+  printf '\n━━ %s ━━━━━━━━━━━━━━━━━━━━━━\n' "$1"
+}
+
+short_path() {
+  case "$1" in
+    "$HOME"|"$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+change_group() {
+  local label=$1
+  shift
+  (($#)) || return 0
+  printf '\n\033[1m%s · %d\033[0m\n' "$label" "$#"
+  printf '%s\n' "$@"
+}
+
+format_changes() {
+  local green=$'\033[32m' amber=$'\033[33m' teal=$'\033[36m' red=$'\033[31m'
+  local reset=$'\033[0m' line path
+  local -a staged=() conflicted=() unstaged=() untracked=()
+  while IFS= read -r line; do
+    path=${line:3}
+    # Git reports staged changes in the first column and unstaged changes in the second.
+    case "${line:0:2}" in
+      '??') untracked+=("  $teal$path$reset") ;;
+      DD|AU|UD|UA|DU|AA|UU) conflicted+=("  $red$path$reset") ;;
+      ?' ') staged+=("  $green$path$reset") ;;
+      ' '?) unstaged+=("  $amber$path$reset") ;;
+      *)
+        staged+=("  $green$path$reset")
+        unstaged+=("  $amber$path$reset")
+        ;;
+    esac
+  done <<< "$1"
+  change_group STAGED "${staged[@]}"
+  change_group CONFLICTED "${conflicted[@]}"
+  change_group UNSTAGED "${unstaged[@]}"
+  change_group UNTRACKED "${untracked[@]}"
 }
 
 {
   if root=$(git rev-parse --show-toplevel 2>/dev/null); then
     branch=$(git symbolic-ref --quiet --short HEAD || git rev-parse --short HEAD)
-    changes=$(git --no-optional-locks -c color.status=always status --short)
-    printf '\n\033[1m󰉋 %s\033[0m  ║  \033[36m %s\033[0m  ║  ' "${root##*/}" "$branch"
-    if [[ -n "$changes" ]]; then
-      printf '\033[33m● uncommitted changes\033[0m\n'
-    else
-      printf '\033[32m✓ clean\033[0m\n'
+    current=$(git rev-parse --show-prefix)
+    changes=$(git --no-optional-locks status --porcelain=v1 --untracked-files=normal)
+    status=$?
+    printf '󰉋 \033[1m%s\033[0m    %s\n' "$(short_path "$root")" "$branch"
+    if ((status)); then
+      printf '  status unavailable\n'
+    elif [[ -z "$changes" ]]; then
+      printf '  \033[32mclean\033[0m\n'
     fi
-    printf '\n\033[1mWORKTREE  %s\033[0m\n' "$root"
-    if [[ "$PWD" != "$root" ]]; then
-      printf '\033[1mCURRENT   %s\033[0m\n' "$PWD"
+    if [[ -n "$current" ]]; then
+      printf 'Current   %s\n' "$current"
     fi
 
-    section '󰓩 PR STACK'
+    divider '󰓩'
     if command -v git-spice >/dev/null 2>&1; then
-      git-spice log long --no-prompt
+      git-spice log long --no-prompt || :
     else
       printf '\033[2mgit-spice is not installed.\033[0m\n'
     fi
 
-    section '󰏫 CHANGES'
-    if [[ -n "$changes" ]]; then
-      printf '%s\n' "$changes"
-    else
-      printf '\033[32m✓ Working tree clean\033[0m\n'
+    if ((status == 0)) && [[ -n "$changes" ]]; then
+      divider '󰏫'
+      format_changes "$changes"
     fi
   else
-    printf '\n\033[1m󰉋 %s\033[0m\n' "$PWD"
-    printf '\n\033[2mNot in a Git worktree.\033[0m\n'
+    printf '󰉋 \033[1m%s\033[0m\n' "$(short_path "$PWD")"
+    printf '\033[2mNot in a Git worktree.\033[0m\n'
   fi
-  printf '\n'
 } 2>&1
