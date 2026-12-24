@@ -1164,11 +1164,19 @@ impl App {
     }
 
     fn select_project(&mut self, project: Option<&'static str>) {
+        let selected = if self.board.is_some() && self.project.is_some() && project.is_none() {
+            self.selected_task().map(|view| view.task.id)
+        } else {
+            None
+        };
         self.project = project;
         self.work_category = None;
         self.improve_category = None;
         self.mode = Mode::Normal;
         self.focus_dashboard_start();
+        if selected.is_some() {
+            self.follow_selection(selected);
+        }
         self.row_heights.clear();
     }
 
@@ -3925,6 +3933,31 @@ mod tests {
             after_completion
         );
         assert!(handle_key(&mut app, KeyCode::Esc).unwrap());
+    }
+
+    #[test]
+    fn leaving_a_board_project_keeps_the_selected_task() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for (description, project) in [("first", "read"), ("keep selected", "work")] {
+            app.form.values = [description.into(), project.into()];
+            app.form.state = TaskState::Next;
+            save_form(&mut app, None).unwrap();
+        }
+        app.toggle_board();
+        let first = app.visible_tasks()[0].task.clone();
+        let selected = app.visible_tasks()[1].task.clone();
+        handle_key(&mut app, KeyCode::Char('p')).unwrap();
+        handle_key(
+            &mut app,
+            KeyCode::Char(project_shortcut(selected.project.as_deref().unwrap())),
+        )
+        .unwrap();
+        assert_eq!(app.selected_task().unwrap().task.id, selected.id);
+        assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
+        assert_eq!(app.project, None);
+        assert_eq!(app.visible_tasks()[0].task.id, first.id);
+        assert_eq!(app.selected_task().unwrap().task.id, selected.id);
     }
 
     #[test]

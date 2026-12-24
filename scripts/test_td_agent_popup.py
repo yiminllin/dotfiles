@@ -312,6 +312,15 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(saved["session_id"], arguments[1])
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_session_cwd}"), str(review_tree))
                 editor = tmux("split-window", "-P", "-F", "#{pane_id}", "-t", agent_pane, "sleep 60")
+                # Match a regular td-owned window with no review tag or active-pane Pi ID.
+                tmux("set-option", "-wut", agent_pane, "@td_review_task")
+                send(b"\x02t")
+                wait_for(b"Board")
+                self.assertNotIn(b"All projects", b"".join(chunks))
+                send(b"C")
+                wait_for(b"review-123")  # Desk selected the launched task from its window tag.
+                tmux("display-popup", "-C")
+                tmux("set-option", "-wt", agent_pane, "@td_review_task", task)
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_run_state", "RUN")
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_progress", json.dumps({
                     "pid": os.getpid(), "plan": {"goal": "Trace test progress", "milestones": []},

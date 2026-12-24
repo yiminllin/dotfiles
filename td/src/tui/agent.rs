@@ -130,6 +130,13 @@ pub(super) fn launch(
                 && (created_window || task.state == TaskState::Next)
             {
                 set_selected_state(app, TaskState::InProgress)?;
+                if matches!(app.view, DashboardView::State(_)) {
+                    app.view = DashboardView::State(TaskState::InProgress);
+                    app.focus_dashboard_start();
+                    app.follow_selection(Some(task.id));
+                }
+            } else {
+                app.reload_and_follow(task.id)?;
             }
             Ok(true)
         }
@@ -206,7 +213,7 @@ pub(super) fn pick_session(app: &mut App) -> Result<()> {
     })();
     match result {
         Ok(Some(agent)) => {
-            app.reload()?;
+            app.reload_and_follow(id)?;
             app.agent_form.values = [
                 agent.worktree.display().to_string(),
                 agent.name,
@@ -259,7 +266,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             app.agent_form.unlink_pending = false;
             match crate::agent::save_link(&app.path, id, None) {
                 Ok(()) => {
-                    app.reload()?;
+                    app.reload_and_follow(id)?;
                     clear_field(app);
                     app.agent_form.error.clear();
                 }
@@ -315,7 +322,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             .and_then(|agent| crate::agent::save_settings(&app.path, &task, agent));
             match result {
                 Ok(()) => {
-                    app.reload()?;
+                    app.reload_and_follow(task.id)?;
                     app.mode = Mode::Normal;
                 }
                 Err(error) => app.agent_form.error = error.to_string(),
@@ -538,6 +545,31 @@ mod tests {
         assert_eq!(app.agent_form.values[1], "oneX-two-three");
         assert!(app.agent_form.insert);
         assert!(matches!(app.mode, Mode::Agent));
+    }
+
+    #[test]
+    fn saving_agent_settings_keeps_the_selected_next_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for description in ["First task", "Second task"] {
+            app.form.values[0] = description.into();
+            app.form.state = TaskState::Next;
+            save_form(&mut app, None).unwrap();
+        }
+        app.toggle_board();
+        app.selected = 1;
+        let id = app.selected_task().unwrap().task.id;
+        super::super::handle_key(&mut app, KeyCode::Char('c')).unwrap();
+        app.agent_form.values[0] = dir.path().display().to_string();
+        app.agent_form.focus(3);
+        super::super::handle_key(&mut app, KeyCode::Enter).unwrap();
+
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(app.visible_tasks()[0].task.id, id);
+        let task = &app.selected_task().unwrap().task;
+        assert_eq!(task.id, id);
+        assert_eq!(task.state, TaskState::Next);
+        assert!(task.agent.is_some());
     }
 
     #[test]

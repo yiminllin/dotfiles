@@ -146,8 +146,9 @@ Associations use append-only events. Rebuild older `td` binaries before they rea
 logs containing these events. Completion can close a confirmed live agent, but it
 never deletes session history.
 
-From Pi or Diffview, `prefix + t` selects the linked task. If it opens Board,
-TD filters by the task's project. Press Esc to return to All projects.
+From Pi, Diffview, or a window opened by `td`, `prefix + t` selects the linked
+task. If it opens Board, TD filters by the task's project. Press Esc to return
+to All projects without changing the selected task.
 Table and sessions without a unique linked project start in All projects.
 A Pi session can only be linked to one task. For existing duplicates, unlink it
 from the extra task with `td agent <id> --unlink`.
