@@ -322,14 +322,35 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("display-popup", "-C")
                 tmux("set-option", "-wt", agent_pane, "@td_review_task", task)
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_run_state", "RUN")
-                tmux("set-option", "-pt", agent_pane, "@pi_agent_progress", json.dumps({
-                    "pid": os.getpid(), "plan": {"goal": "Trace test progress", "milestones": []},
-                }))
+                # SETUP: Publish a legacy pin with a completed milestone and subtask.
+                progress = {
+                    "pid": os.getpid(), "plan": {"goal": "Trace test progress", "milestones": [
+                        {"status": "done", "label": "🔍 Find the entry point"},
+                        {"status": "current", "label": "📦 Trace active work", "tasks": [
+                            {"status": "done", "label": "Inspect the input"},
+                        ]},
+                        {"status": "pending", "label": "🚀 Verify the result"},
+                    ]},
+                }
+                tmux("set-option", "-pt", agent_pane, "@pi_agent_progress", json.dumps(progress))
                 before_board = events.read_bytes()
-                send(b"\x02t")
-                wait_for(b"Trace test progress")
-                wait_for(b"RUNNING")
                 chunks.clear()
+                # TEST: Open the compact board.
+                send(b"\x02t")
+                # VERIFY: Only the current milestone shows; subtasks do not count.
+                wait_for(b"Trace active work")
+                wait_for(b"1/3")
+                wait_for(b"RUNNING")
+                self.assertNotIn(b"Find the entry point", b"".join(chunks))
+                self.assertNotIn("📦".encode(), b"".join(chunks))
+                send(b"L")
+                wait_for(b"Trace test progress")
+                wait_for(b"Find the entry point")
+                send(b"L")
+                chunks.clear()
+                progress["plan"]["blocker"] = "Need input"
+                tmux("set-option", "-pt", agent_pane, "@pi_agent_progress", json.dumps(progress))
+                wait_for(b"Blocked: Need input")
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_input_wait", str(os.getpid()))
                 wait_for(b"INPUT")
                 tmux("set-option", "-upt", agent_pane, "@pi_agent_input_wait")

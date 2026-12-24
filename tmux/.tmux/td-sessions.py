@@ -93,7 +93,12 @@ def pin_lines(raw):
         lines = [clean(plan["goal"])]
         glyph = {"done": "✓", "current": "▶", "pending": "○"}
         for item in plan["milestones"]:
-            lines.append(f"{glyph[item['status']]} {clean(item['label'])}")
+            label = clean(item["label"])
+            # Older Pi snapshots put a category emoji before the label.
+            head, _, rest = label.partition(" ")
+            if rest and head.rstrip("\ufe0f") in {"🔍", "📦", "👀", "🚀", "📝"}:
+                label = rest
+            lines.append(f"{glyph[item['status']]} {label}")
             if item["status"] != "done":
                 for task in item.get("tasks", []):
                     lines.append(f"  {glyph[task['status']]} {clean(task['label'])}")

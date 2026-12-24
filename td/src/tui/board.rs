@@ -462,14 +462,7 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
     line
 }
 
-fn card(
-    app: &App,
-    task: &Task,
-    width: usize,
-    expanded: bool,
-    agent: Agent<'_>,
-    in_grid: bool,
-) -> Card {
+fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) -> Card {
     let project = task.project.as_deref().unwrap_or_default();
     let dim = matches!(agent, Agent::Live(session) if session.dimmed);
     let mut lines = Vec::new();
@@ -544,7 +537,7 @@ fn card(
     let mut links = Vec::new();
     if expanded {
         for paragraph in body.trim().lines() {
-            lines.extend(detail_lines(paragraph, width));
+            lines.extend(detail_lines(paragraph, width, true));
         }
         let layout = work_view::LinkLayout::expanded(width, &task.work, &app.pr_titles);
         if !layout.lines.is_empty() {
@@ -557,13 +550,20 @@ fn card(
         lines.extend(layout.lines);
     }
     if let Agent::Live(session) = agent {
-        append_progress(&mut lines, &session.pin, task, width, expanded, in_grid);
+        append_progress(&mut lines, &session.pin, task, width, expanded);
     }
     Card { lines, links, dim }
 }
 
-// Align wrapped text under the first word, not under the bullet.
-fn detail_lines(label: &str, width: usize) -> Vec<Line<'static>> {
+// Keep the bullet outside the text when wrapping or truncating.
+fn detail_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>> {
+    let render = |text: &str, width| {
+        if expanded {
+            wrap_description(text, width).lines
+        } else {
+            vec![work_view::compact_line(text, width)]
+        }
+    };
     let trimmed = label.trim_start();
     let indent = label.len() - trimmed.len();
     let Some((marker, text)) = trimmed.split_once(' ').filter(|(marker, _)| {
@@ -572,14 +572,14 @@ fn detail_lines(label: &str, width: usize) -> Vec<Line<'static>> {
                 .strip_suffix('.')
                 .is_some_and(|n| n.parse::<usize>().is_ok())
     }) else {
-        return wrap_description(label, width).lines;
+        return render(label, width);
     };
     let prefix = format!("{}{marker} ", " ".repeat(indent));
     let margin = Line::from(prefix.as_str()).width();
     if margin >= width {
-        return wrap_description(label, width).lines;
+        return render(label, width);
     }
-    let mut lines = wrap_description(text, width - margin).lines;
+    let mut lines = render(text, width - margin);
     for (i, line) in lines.iter_mut().enumerate() {
         let pad = if i == 0 {
             prefix.clone()
@@ -597,53 +597,97 @@ fn append_progress(
     task: &Task,
     width: usize,
     expanded: bool,
-    in_grid: bool,
 ) {
-    // Keep the current step and any blocker in view on long roadmaps.
-    let current = pin
-        .iter()
-        .position(|line| line.starts_with('▶'))
-        .or_else(|| pin.iter().rposition(|line| line.starts_with('✓')))
-        .unwrap_or(1);
-    let count = if in_grid { 2 } else { 3 };
-    let start = current
-        .saturating_sub(1)
-        .clamp(1, pin.len().saturating_sub(count).max(1));
-    let before_progress = lines.len();
-    for (index, label) in pin.iter().enumerate() {
-        if in_grid && index == 0 && pin.len() > 1 {
-            continue;
+    let Some((goal, steps)) = pin.split_first() else {
+        return;
+    };
+    if goal == "No pinned progress" {
+        return;
+    }
+    let find = |prefix: &str| {
+        steps
+            .iter()
+            .find(|line| line.starts_with(prefix))
+            .map(String::as_str)
+    };
+    let blocker = find("! ");
+    let show_goal = task.title.as_ref() != Some(goal);
+    if !expanded {
+        let done = steps.iter().filter(|line| line.starts_with("✓ ")).count();
+        let total = steps
+            .iter()
+            .filter(|line| line.starts_with(['✓', '▶', '○']))
+            .count();
+        let label = blocker
+            .or_else(|| find("▶ "))
+            .or_else(|| find("○ "))
+            .or((total > 0).then_some("✓ Done"))
+            .or(show_goal.then_some(goal.as_str()));
+        if let Some(label) = label {
+            let count = format!("{done}/{total}");
+            let show_count = total > 0 && width >= count.len() + 12;
+            let label_width = if show_count {
+                width - count.len() - 2
+            } else {
+                width
+            };
+            if let Some(mut line) = progress_lines(label, label_width, false).pop() {
+                if show_count {
+                    let remaining = width - line.width();
+                    line.push_span(
+                        format!("{count:>remaining$}").fg(paper_color("muted", Color::DarkGray)),
+                    );
+                }
+                lines.push(line);
+            }
         }
-        if !expanded
-            && index > 0
-            && !(start..start + count).contains(&index)
-            && !label.starts_with('!')
-        {
-            continue;
-        }
-        if index == 0 && (task.title.as_ref() == Some(label) || label == "No pinned progress") {
-            continue;
-        }
-        let color = match label.trim_start().chars().next() {
-            Some('✓') => paper_color("green", Color::Green),
-            Some('▶') => paper_color("amber", Color::Yellow),
-            Some('!') => paper_color("red", Color::Red),
-            _ if index == 0 => paper_color("ink", Color::Reset),
-            _ => paper_color("muted", Color::DarkGray),
-        };
-        if !expanded {
-            lines.push(work_view::compact_line(label, width).fg(color));
-            continue;
-        }
-        if lines.len() == before_progress {
-            lines.push(Line::default());
-        }
+        return;
+    }
+    if !show_goal && steps.is_empty() {
+        return;
+    }
+    lines.push(Line::default());
+    if show_goal {
         lines.extend(
-            detail_lines(label, width)
+            wrap_description(goal, width)
+                .lines
                 .into_iter()
-                .map(|line| line.fg(color)),
+                .map(Line::bold),
         );
     }
+    for label in blocker.into_iter().chain(
+        steps
+            .iter()
+            .map(String::as_str)
+            .filter(|line| !line.starts_with("! ")),
+    ) {
+        lines.extend(progress_lines(label, width, true));
+    }
+}
+
+fn progress_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>> {
+    let mut rows = detail_lines(label, width, expanded);
+    let marker = label.trim_start().split(' ').next().unwrap_or_default();
+    let muted = paper_color("muted", Color::DarkGray);
+    let color = match marker {
+        "✓" => paper_color("green", Color::Green),
+        "▶" => paper_color("amber", Color::Yellow),
+        "○" => muted,
+        "!" => paper_color("red", Color::Red),
+        _ => return rows,
+    };
+    let style = match marker {
+        "▶" => Style::default().bold(),
+        "!" => Style::default().fg(color).bold(),
+        _ => Style::default().fg(muted),
+    };
+    for row in &mut rows {
+        row.style = style;
+    }
+    if let Some(prefix) = rows.first_mut().and_then(|row| row.spans.first_mut()) {
+        prefix.style = Style::default().fg(color).bold();
+    }
+    rows
 }
 
 pub(super) fn popup_height(app: &mut App, width: u16, height: u16) -> usize {
@@ -799,7 +843,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let cell = if in_grid { lanes[lane] } else { *area };
                 let rail = (!inactive && cell.width >= 7).then(|| agent.status().1);
                 let width = cell.width as usize - 2 - 2 * usize::from(rail.is_some());
-                let card = card(app, task, width, selected && expanded, agent, in_grid);
+                let card = card(app, task, width, selected && expanded, agent);
                 cards.push((index, cell, card, selected, rail));
             }
             let Some(height) = cards.iter().map(|(_, _, c, _, _)| c.lines.len()).max() else {

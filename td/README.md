@@ -202,7 +202,8 @@ to reveal category choices.
   Only active pins have a red outline.
 - If polling fails, `! STALE` marks the last known Pi status and progress.
   Dimming is unavailable until the next successful refresh.
-- Cards show linked Pi status and a progress summary. `L` widens the focused
+- Linked cards show one progress row: blocker first, otherwise the current or
+  next milestone. A done/total count appears when it fits. `L` widens the focused
   column for the full description, links, and plan. On narrow screens it shows
   just that column. Page Up/Down scroll long cards. Press `L` again to collapse.
   Leaving the card or switching to Table also collapses it.

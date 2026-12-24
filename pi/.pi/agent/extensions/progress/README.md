@@ -6,9 +6,7 @@ Keep pins as short as possible for TD scanning, not full plans.
 Use plain English. Write a 4–7 word title that names the topic and result.
 Use common words and concrete verbs in short outcome labels and blockers.
 For example, write “Test new drafts for all 273 PRs,” not “Replay full PR corpus.”
-Use only these milestone emoji: 🔍 planning/investigation, 📦 deliverables,
-👀 review, 🚀 verification/submission, and 📝 documentation. Not every category
-needs a row. No emoji in titles or nested tasks. Keep ○ / ▶ / ✓ for status.
+Write labels without emoji or status markers. Pi and TD add colored status icons.
 Describe what the user gains, not how we implement it. Keep requested deliverables
 identifiable; track procedural requirements in hidden `now` context.
 Related replies and detours keep the session goal, not a fixed milestone structure.
@@ -29,13 +27,13 @@ For example, a PR-chain roadmap can keep these outcomes across repeated passes:
 
 ```text
 Frontend — independent generation and execution
-✓ 🔍 Scope agreed
-▶ 📦 Independent generation
+✓ Scope agreed
+▶ Independent generation
     ✓ Standalone output
     ▶ Existing workflow support
-○ 📦 Independent execution
-○ 👀 Review complete
-○ 🚀 Verified and submitted
+○ Independent execution
+○ Review complete
+○ Verified and submitted
 ```
 
 Formatting, API wiring, build checks, restacking, and remote-head checks are

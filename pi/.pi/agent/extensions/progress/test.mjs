@@ -238,7 +238,8 @@ test("rendering fits narrow terminals, Unicode, and long content", async () => {
     now: "检查启动状态 👩‍💻 ".repeat(8),
     blocker: "A long blocker ".repeat(8),
   });
-  assert.match(f.lines(ctx).join("\n"), /▶ 📦 Fix readiness handling/);
+  assert.match(f.lines(ctx).join("\n"), /▶ Fix readiness handling/);
+  assert.doesNotMatch(f.lines(ctx).join("\n"), /📦/);
   assert.doesNotMatch(f.lines(ctx).join("\n"), /检查启动状态/);
   for (const width of [1, 2, 3, 12, 30, 80, 160]) {
     for (const line of f.lines(ctx, width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
