@@ -83,7 +83,6 @@ class AgentPopupTests(unittest.TestCase):
                 "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]" --td-task "$argv[2]"')
                         + '; then printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
                         + '; sleep .5; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
-                        + 'if test "$3" = -- && test "${TD_PI_SESSION_ID:-}" = ""; then exec sleep 60; fi; '
                         + 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
                         + '; exec pi --session-id "$TD_PI_SESSION_ID" --name "$TD_PI_AGENT_NAME"',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
@@ -210,24 +209,78 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("new-window", "-d", "-c", str(worktree))
                 self.assertIn(str(worktree), tmux("list-panes", "-a", "-F", "#{pane_current_path}"))
                 original_window = tmux("display-message", "-p", "#{window_id}")
+                subprocess.check_call([
+                    str(BINARY), "--events", str(events), "agent", task, "--worktree", str(worktree),
+                    "--session", "existing-link", "--link-only",
+                ], env=env)
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
                 wait_for_dashboard()
+                def task_data():
+                    return json.loads(subprocess.check_output(
+                        [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
+                    ))
+
+                def unlink():
+                    subprocess.check_call(
+                        [str(BINARY), "--events", str(events), "agent", task, "--unlink"], env=env,
+                    )
+
                 before_quick = events.read_bytes()
                 send(b"R")
-                self.assertEqual(popup.wait(timeout=5), 0)
+                wait_for(b"Replace linked Pi session?")
+                send(b"n")
+                wait_for_dashboard()
+                self.assertEqual(events.read_bytes(), before_quick)
+                self.assertFalse(launch.exists())
+                state = task_data()["state"]
+                send(b"R")
+                wait_for(b"Replace linked Pi session?")
+                send(b"y")
+                end = time.monotonic() + 8
+                while popup.poll() is None and time.monotonic() < end:
+                    drain(.1)
+                self.assertEqual(popup.poll(), 0, b"".join(chunks)[-2000:])
                 quick_window = tmux("display-message", "-p", "#{window_id}")
                 self.assertNotEqual(quick_window, original_window)
                 self.assertEqual(tmux("display-message", "-p", "#{@td_review_task}"), task)
+                quick = task_data()["agent"]
+                self.assertEqual(quick["worktree"], str(review_tree))
+                self.assertEqual(task_data()["state"], state)
+                self.assertEqual(tmux("display-message", "-p", "#{@td_agent_session}"), quick["session_id"])
+                quick_pane = tmux("display-message", "-p", "#{pane_id}")
+                end = time.monotonic() + 5
+                while not tmux("display-message", "-pt", quick_pane, "#{@pi_session_cwd}") and time.monotonic() < end:
+                    drain(.1)
+                self.assertEqual(launch.read_text().splitlines(),
+                                 ["--session-id", quick["session_id"], "--name", "quick-review-123"])
+                self.assertEqual((root / "review-call").read_text().splitlines(), [
+                    "-c", 'review --quick --prepared-pr "$argv[1]"; or read -P \'Press Enter to close: \'',
+                    "--", review_plan,
+                ])
+
                 send(b"\x02t")  # Default prefix in the private server.
                 wait_for(b"Agent")  # Review task opens in Work, not All projects.
-                send(b"C")
-                wait_for(b"review-123")
-                tmux("display-popup", "-C")
-                self.assertEqual(events.read_bytes(), before_quick)
+                wait_for_agent(True)
+                send(b"R")
+                wait_for(b"Replace linked Pi session?")
+                send(b"y")
+                end = time.monotonic() + 5
+                while tmux("display-message", "-p", "#{window_id}") == quick_window and time.monotonic() < end:
+                    drain(.1)
+                self.assertNotEqual(task_data()["agent"]["session_id"], quick["session_id"])
+                self.assertEqual(tmux("display-message", "-pt", quick_pane, "#{@pi_session_id}"), quick["session_id"])
+                replacement = tmux("display-message", "-p", "#{window_id}")
+                self.assertNotEqual(replacement, quick_window)
+                end = time.monotonic() + 5
+                while not tmux("display-message", "-pt", replacement, "#{@pi_session_cwd}") and time.monotonic() < end:
+                    drain(.1)
                 tmux("select-window", "-t", original_window)
                 tmux("kill-window", "-t", quick_window)
+                tmux("kill-window", "-t", replacement)
+                unlink()
+                launch.unlink()
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -311,10 +364,6 @@ class AgentPopupTests(unittest.TestCase):
                 ))["agent"]
                 self.assertEqual(renamed, {**saved, "name": "Review notes"})
 
-                def task_data():
-                    return json.loads(subprocess.check_output(
-                        [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
-                    ))
                 self.assertEqual(task_data()["state"], "next")
                 send(b" ")
                 wait_for(b"Board")

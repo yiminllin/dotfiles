@@ -249,6 +249,17 @@ class ReviewCLI(unittest.TestCase):
         self.assertTrue(any(call == ["rust_analyzer_json", "//sim:all"] for call in self.recorded()))
         self.assertFalse(any(call[0] == "gh" or "fetch" in call for call in self.recorded()))
 
+        self.calls.write_text("")
+        self.env.update(TD_PI_SESSION_ID="quick-session", TD_PI_AGENT_NAME="quick-review-42")
+        self.run_fish('review --quick --prepared-pr "$argv[2]"', prepared.stdout.strip(), cwd=created)
+        context, nvim = self.context()
+        self.assertEqual(context["repo"], str(created))
+        self.assertIsNone(context["path"])
+        launch = self.run_deferred_agent(nvim)
+        self.assertIn("--session-id 'quick-session'", launch)
+        self.assertIn("--name 'quick-review-42' --append-system-prompt", launch)
+        self.assertFalse(any(call[0] == "gh" or "fetch" in call for call in self.recorded()))
+
     def test_no_agent_needs_no_artifacts(self):
         self.run_fish("review --no-agent")
         context, nvim = self.context()

@@ -208,42 +208,62 @@ pub(crate) fn review_pr(task: &Task) -> Option<&str> {
     number.parse::<u64>().ok().map(|_| reference)
 }
 
+fn review_repo(pr: &str) -> Option<&str> {
+    pr.split_once("/pull/")
+        .and_then(|(repo, _)| github_repo(repo))
+}
+
+fn matches_review_repo(path: &Path, expected: &str) -> bool {
+    Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(path)
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && github_repo(String::from_utf8_lossy(&output.stdout).trim())
+                    .is_some_and(|repo| repo.eq_ignore_ascii_case(expected))
+        })
+}
+
 fn review_checkout(pr: &str) -> Result<PathBuf> {
-    let expected = pr
-        .split_once("/pull/")
-        .and_then(|(repo, _)| github_repo(repo));
-    if let Some(expected) = expected {
+    if let Some(expected) = review_repo(pr) {
         let panes = tmux(&["list-panes", "-a", "-F", "#{pane_current_path}"])?;
         let paths = std::env::current_dir()
             .ok()
             .into_iter()
             .chain(panes.lines().map(PathBuf::from));
-        for path in paths {
-            let output = Command::new("git")
-                .args(["remote", "get-url", "origin"])
-                .current_dir(&path)
-                .output();
-            if let Ok(output) = output {
-                if output.status.success()
-                    && github_repo(String::from_utf8_lossy(&output.stdout).trim())
-                        .is_some_and(|repo| repo.eq_ignore_ascii_case(expected))
-                {
-                    return Ok(path);
-                }
-            }
+        if let Some(path) = paths
+            .into_iter()
+            .find(|path| matches_review_repo(path, expected))
+        {
+            return Ok(path);
         }
     }
     bail!("No matching repo in tmux. Choose a checkout of the PR repo.")
 }
 
-pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
+pub(crate) fn open_quick_review(
+    path: &Path,
+    task: &Task,
+    pr: &str,
+    preparing: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     if std::env::var_os("TMUX").is_none() {
         bail!("Quick review needs tmux; run td inside a tmux session");
     }
     let root = match &task.agent {
-        Some(agent) if agent.worktree.is_dir() => agent.worktree.clone(),
+        Some(agent)
+            if agent.worktree.is_dir()
+                && review_repo(pr)
+                    .is_none_or(|repo| matches_review_repo(&agent.worktree, repo)) =>
+        {
+            agent.worktree.clone()
+        }
         _ => review_checkout(pr)?,
     };
+    preparing()?;
+    let (worktree, plan) = prepare_pr(&root, pr, task.id)?;
+    let agent = AgentSession::new(worktree, None, format!("quick-{}", default_name(task)))?;
     let mut target = vec!["display-message", "-p"];
     let source_pane = std::env::var("TD_SOURCE_PANE").ok();
     if let Some(pane) = &source_pane {
@@ -254,6 +274,7 @@ pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
     let output = Command::new("tmux")
         .args([
             "new-window",
+            "-d",
             "-t",
             &format!("{session}:"),
             "-P",
@@ -263,13 +284,16 @@ pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
             "quick-review",
             "-c",
         ])
-        .arg(root)
+        .arg(&agent.worktree)
         .args([
+            "env",
+            &format!("TD_PI_SESSION_ID={}", agent.session_id),
+            &format!("TD_PI_AGENT_NAME={}", agent.name),
             "fish",
             "-c",
-            "review --quick \"$argv[1]\"; or read -P 'Press Enter to close: '",
+            "review --quick --prepared-pr \"$argv[1]\"; or read -P 'Press Enter to close: '",
             "--",
-            pr,
+            &plan,
         ])
         .output()
         .context("could not open quick review window")?;
@@ -280,13 +304,10 @@ pub(crate) fn open_quick_review(task: &Task, pr: &str) -> Result<()> {
         );
     }
     let pane = String::from_utf8(output.stdout)?;
-    tmux(&[
-        "set-option",
-        "-wt",
-        pane.trim(),
-        "@td_review_task",
-        &task.id.to_string(),
-    ])?;
+    let pane = pane.trim();
+    tag_agent_window(pane, &agent.session_id, Some(task.id))?;
+    save_link(path, task.id, Some(agent))?;
+    tmux(&["select-window", "-t", pane])?;
     Ok(())
 }
 
@@ -814,27 +835,27 @@ pub(crate) fn open_with_status(
     }
     let pane = String::from_utf8(output.stdout)?;
     let pane = pane.trim();
-    tmux(&["set-option", "-wt", pane, "automatic-rename", "off"])?;
-    tmux(&[
-        "set-option",
-        "-wt",
-        pane,
-        "@td_agent_session",
-        &agent.session_id,
-    ])?;
-    if review.is_some() {
-        tmux(&[
-            "set-option",
-            "-wt",
-            pane,
-            "@td_review_task",
-            &task.id.to_string(),
-        ])?;
-    } else {
+    tag_agent_window(pane, &agent.session_id, review.is_some().then_some(task.id))?;
+    if review.is_none() {
         set_agent_name(pane, &name)?;
     }
     tmux(&["switch-client", "-t", pane])?;
     tmux(&["select-window", "-t", pane])?;
     tmux(&["select-pane", "-t", pane])?;
     Ok(true)
+}
+
+fn tag_agent_window(pane: &str, session_id: &str, review_task: Option<Uuid>) -> Result<()> {
+    tmux(&["set-option", "-wt", pane, "automatic-rename", "off"])?;
+    tmux(&["set-option", "-wt", pane, "@td_agent_session", session_id])?;
+    if let Some(id) = review_task {
+        tmux(&[
+            "set-option",
+            "-wt",
+            pane,
+            "@td_review_task",
+            &id.to_string(),
+        ])?;
+    }
+    Ok(())
 }

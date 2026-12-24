@@ -41,6 +41,11 @@ impl Sessions {
     }
 }
 
+pub(super) enum Launch {
+    Regular,
+    Quick,
+}
+
 #[derive(Default)]
 pub(super) struct AgentForm {
     values: [String; 3],
@@ -49,7 +54,7 @@ pub(super) struct AgentForm {
     insert: bool,
     motions: TextMotions,
     error: String,
-    pub(super) launch_requested: bool,
+    pub(super) launch_requested: Option<Launch>,
     pub(super) pick_requested: bool,
     pub(super) link_requested: bool,
     pub(super) unlink_pending: bool,
@@ -87,7 +92,7 @@ pub(super) fn begin(app: &mut App, configure: bool) {
     }
     app.agent_form.focus(0);
     if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
-        app.agent_form.launch_requested = true;
+        app.agent_form.launch_requested = Some(Launch::Regular);
     } else {
         app.mode = Mode::Agent;
     }
@@ -95,12 +100,29 @@ pub(super) fn begin(app: &mut App, configure: bool) {
 
 pub(super) fn launch(
     app: &mut App,
+    launch: Launch,
     preparing: impl FnOnce(&mut App) -> Result<()>,
 ) -> Result<bool> {
     let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
         return Ok(false);
     };
     let path = app.path.clone();
+    if matches!(launch, Launch::Quick) {
+        let Some(pr) = crate::agent::review_pr(&task) else {
+            return Ok(false);
+        };
+        return match crate::agent::open_quick_review(&path, &task, pr, || preparing(app)) {
+            Ok(()) => {
+                app.reload_and_follow(task.id)?;
+                Ok(true)
+            }
+            Err(error) => {
+                begin(app, true);
+                app.agent_form.error = error.to_string();
+                Ok(false)
+            }
+        };
+    }
     match crate::agent::open_with_status(&path, &task, None, None, None, || preparing(app)) {
         Ok(created_window) => {
             if task.status == TaskStatus::Pending
@@ -115,23 +137,6 @@ pub(super) fn launch(
             app.agent_form.error = error.to_string();
             app.mode = Mode::Agent;
             Ok(false)
-        }
-    }
-}
-
-pub(super) fn launch_quick(app: &mut App) -> bool {
-    let Some(view) = app.selected_task() else {
-        return false;
-    };
-    let Some(pr) = crate::agent::review_pr(&view.task) else {
-        return false;
-    };
-    match crate::agent::open_quick_review(&view.task, pr) {
-        Ok(()) => true,
-        Err(error) => {
-            begin(app, true);
-            app.agent_form.error = error.to_string();
-            false
         }
     }
 }
@@ -437,6 +442,14 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             .style(Style::default().fg(paper_color("red", Color::Red)))
             .wrap(ratatui::widgets::Wrap { trim: true }),
         error,
+    );
+}
+
+pub(super) fn draw_quick_confirmation(frame: &mut Frame) {
+    let inner = sized_popup_panel(frame, " Replace linked Pi session? ", 48, 5);
+    frame.render_widget(
+        Paragraph::new("The previous session stays open.\ny Replace · Esc Cancel"),
+        inner,
     );
 }
 

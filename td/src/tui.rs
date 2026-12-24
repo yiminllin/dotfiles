@@ -865,6 +865,7 @@ enum Mode {
     ConfirmDiscard(Option<Uuid>),
     ConfirmDone(Uuid),
     ConfirmDelete(Uuid),
+    ConfirmQuickReview(Uuid),
     Merge,
     Search,
     Project,
@@ -1339,8 +1340,8 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                     redraw = false;
                     continue;
                 }
-                if std::mem::take(&mut app.agent_form.launch_requested) {
-                    let opened = agent::launch(&mut app, |app| {
+                if let Some(launch) = app.agent_form.launch_requested.take() {
+                    let opened = agent::launch(&mut app, launch, |app| {
                         io::stdout().sync_update(|_| {
                             terminal
                                 .draw(|frame| {
@@ -1355,14 +1356,6 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                     if opened && std::env::var("TD_POPUP").is_ok_and(|value| value == "1") {
                         return Ok(());
                     }
-                }
-                if matches!(app.mode, Mode::Normal)
-                    && key.code == KeyCode::Char('R')
-                    && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
-                    && agent::launch_quick(&mut app)
-                    && std::env::var("TD_POPUP").is_ok_and(|value| value == "1")
-                {
-                    return Ok(());
                 }
                 let link_session = std::mem::take(&mut app.agent_form.link_requested);
                 let pick_worktree = std::mem::take(&mut app.agent_form.pick_requested);
@@ -1539,8 +1532,33 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         return Ok(false);
     }
+    if let Mode::ConfirmQuickReview(id) = app.mode {
+        match key {
+            KeyCode::Char('y' | 'Y') => {
+                app.mode = Mode::Normal;
+                if app.selected_task().is_some_and(|view| view.task.id == id) {
+                    app.agent_form.launch_requested = Some(agent::Launch::Quick);
+                }
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('n' | 'N') => app.mode = Mode::Normal,
+            _ => {}
+        }
+        return Ok(false);
+    }
     if matches!(app.mode, Mode::Agent) {
         agent::handle_key(app, key)?;
+        return Ok(false);
+    }
+    if matches!(app.mode, Mode::Normal) && key == KeyCode::Char('R') {
+        if let Some(task) = app.selected_task().map(|view| &view.task) {
+            if crate::agent::review_pr(task).is_some() {
+                if task.agent.is_some() {
+                    app.mode = Mode::ConfirmQuickReview(task.id);
+                } else {
+                    app.agent_form.launch_requested = Some(agent::Launch::Quick);
+                }
+            }
+        }
         return Ok(false);
     }
     if matches!(app.mode, Mode::Normal) && matches!(key, KeyCode::Char('c' | 'C')) {
@@ -1789,7 +1807,12 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k' | 'g' | 'G' | 'z') => {}
             _ => return Ok(false),
         },
-        Mode::Agent | Mode::ConfirmDone(_) | Mode::ConfirmDelete(_) => unreachable!(),
+        Mode::Agent
+        | Mode::ConfirmDone(_)
+        | Mode::ConfirmDelete(_)
+        | Mode::ConfirmQuickReview(_) => {
+            unreachable!()
+        }
         Mode::Help(scroll) => {
             let len = app
                 .shortcut_help(app.help_return)
@@ -2467,6 +2490,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             | Mode::Command(_)
             | Mode::ConfirmDone(_)
             | Mode::ConfirmDelete(_)
+            | Mode::ConfirmQuickReview(_)
             | Mode::ConfirmDiscard(_)
     ) {
         let mode = app.mode;
@@ -2478,6 +2502,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             Mode::ConfirmDone(id) | Mode::ConfirmDelete(id) => {
                 agent::draw_confirmation(frame, app, id)
             }
+            Mode::ConfirmQuickReview(_) => agent::draw_quick_confirmation(frame),
             Mode::Agent => agent::draw(frame, app),
             Mode::Templates | Mode::QuickAdd => templates::draw(frame, app),
             Mode::State => work_view::draw_state_picker(frame, app),

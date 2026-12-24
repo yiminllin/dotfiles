@@ -106,7 +106,7 @@ settings and press `c` again. That checkout identifies the repo.
 td shows **Preparing PR worktree** while it fetches the PR and base and prepares
 a dedicated detached worktree at the PR head. It launches Diffview and Pi there
 and saves the worktree and session ID on the task. Press `c` again to jump to the running review or resume it. Saving the
-PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and a fresh Pi session in a new tmux window. Quick review skips guide generation and does not link the session to the task or change its state. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
+PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and link a fresh Pi session in a new tmux window. Quick review skips guide generation and leaves the task state unchanged. If a Pi session is already linked, confirm before replacing the link. The previous session stays open. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
 
 The session picker shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links
@@ -232,7 +232,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `e`: open the edit form for the selected task
 - `L`: expand or collapse the description and links for the selected task
 - `c`: open or jump to the task's Pi chat. A successful open or jump moves Next to Doing.
-- `R`: open a single-PR review in Diffview with Pi, without generating a guide.
+- `R`: open a quick PR review in Diffview and link its Pi session without generating a guide.
 - `C`: agent settings; Session ID + Enter links a running session, `dd` unlinks
 - `y`: copy the selected task's title and description to the clipboard.
   Uses tmux clipboard forwarding inside tmux, or OSC 52 otherwise. Your terminal

@@ -87,17 +87,23 @@ function __review_split_pi --argument-names repo_root title caller boundary pi_a
     echo "review: started Pi in this window (prefix + z to show)"
 end
 
-function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh kind
+function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh kind linked_quick
     command -q pi; or return 1
     set -l caller (__review_caller)
     or return 1
+    set -l session_arg
+    if test -n "$TD_PI_SESSION_ID"; and begin
+            test -n "$bootstrap_path"; or test "$linked_quick" = 1
+        end
+        set session_arg "--session-id "(__review_shell_string "$TD_PI_SESSION_ID")
+    end
     if test -z "$bootstrap_path"
         set -l pr_permission ''
         if test "$kind" = pr
             set pr_permission ' Read-only GitHub queries for this PR in its repository are also authorized using existing authentication.'
         end
         set -l context_arg (__review_shell_string "This is a quick Diffview review. The user authorizes read-only inspection of the pinned Git range $boundary and this repository without asking again.$pr_permission This permission does not authorize source edits, GitHub writes, login, credential inspection, unrelated network access, or changing the pinned range. Do not generate a review guide automatically.")
-        __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--append-system-prompt $context_arg"
+        __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--append-system-prompt $context_arg $session_arg"
         return $status
     end
     set -l existing (__review_find_pi "$repo_root" "$title" "$caller")
@@ -128,10 +134,7 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
     end
     set -l prompt_arg (__review_shell_string "$prompt")
     set -l directory_arg (__review_shell_string (path dirname "$bootstrap_path"))
-    set -l session_arg
-    if set -q TD_PI_SESSION_ID; and test -n "$TD_PI_SESSION_ID"
-        set session_arg "--session-id "(__review_shell_string "$TD_PI_SESSION_ID")
-    else
+    if not set -q session_arg[1]
         set -l service_file (path dirname "$bootstrap_path")/review-service.json
         if test -r "$service_file"
             set -l saved (command python3 -c 'import json, os, sys, time
@@ -339,12 +342,13 @@ function review --description "Open Diffview with a Pi review assistant"
         set guide_dir "$HOME/notes/projects/$repo_key/pr-reviews/$label"
     end
     set -l title "review-$label"
-    if set -q TD_PI_AGENT_NAME; and test -n "$TD_PI_AGENT_NAME"
-        set title "$TD_PI_AGENT_NAME"
-    end
     set -l guide "$guide_dir/guide.json"
     set -l bootstrap "$guide_dir/assistant-bootstrap.md"
+    set -l linked_quick 0
     if set -q _flag_quick
+        if set -q _flag_prepared_pr; and test -n "$TD_PI_SESSION_ID"
+            set linked_quick 1
+        end
         if test "$kind" = pr
             set title "quick_review:$repo_key#$label"
         else if test "$label" = HEAD
@@ -355,6 +359,11 @@ function review --description "Open Diffview with a Pi review assistant"
         end
         set guide ''
         set bootstrap ''
+    end
+    if test -n "$TD_PI_AGENT_NAME"; and begin
+            not set -q _flag_quick; or test $linked_quick = 1
+        end
+        set title "$TD_PI_AGENT_NAME"
     end
     set -l context (command python3 -c 'import json,sys
 root,key,kind,label,base,head,guide,title,metadata,no_agent=sys.argv[1:]
@@ -404,7 +413,7 @@ The review-service extension runs each Diffview thread in a separate Pi session.
     set -l startup "require('utils.diffview_review').set_active_guide_context(vim.json.decode($context_lua)); local args = vim.json.decode($diff_lua); table.insert(args, 1, '--imply-local=false'); vim.api.nvim_cmd({cmd='DiffviewOpen',args=args}, {})"
     set -l agent_command "lua vim.defer_fn(function() require('utils.diffview_review').jump_to_initial_guide_file() end, 200)"
     if test $no_agent = 0
-        set -l command_json (command python3 -c 'import json,sys; print(json.dumps(["fish","-c","source \"$argv[1]\"; __review_start_pi $argv[2..-1]","--"]+sys.argv[1:]))' "$source_path" "$root" "$title" "$bootstrap" "$boundary" "$refresh" "$kind")
+        set -l command_json (command python3 -c 'import json,sys; print(json.dumps(["fish","-c","source \"$argv[1]\"; __review_start_pi $argv[2..-1]","--"]+sys.argv[1:]))' "$source_path" "$root" "$title" "$bootstrap" "$boundary" "$refresh" "$kind" "$linked_quick")
         set -l command_lua (__review_lua_string "$command_json")
         set agent_command "lua vim.defer_fn(function() vim.system(vim.json.decode($command_lua), {text=true}, function(result) vim.schedule(function() vim.notify(vim.trim(result.stdout .. result.stderr), result.code == 0 and vim.log.levels.INFO or vim.log.levels.WARN, {title='Review agent'}) end) end) end, 200)"
     end

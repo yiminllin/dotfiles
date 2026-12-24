@@ -255,7 +255,7 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
     ("*", "Pin or unpin a non-recurring pending task"),
-    ("R", "Open Diffview and Pi without a guide"),
+    ("R", "Open quick review and link Pi"),
     ("y", "Copy title and description"),
     ("L", "Expand or collapse description and links"),
     ("m", "Mark tasks to merge"),
