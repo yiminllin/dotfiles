@@ -7,7 +7,7 @@ The starting skill decides whether to ask. The PR writer selects the presentatio
 | Scope | One mechanism or path, this PR, or the full stack. Name the actual boundaries in the proposed choices. |
 | Detail | Conceptual roles, exact source names and types, or mixed (plain overview with exact key handoffs and focused details). |
 | Comparison | Current behavior or before/after at named revisions. |
-| Diagram template | Box flow, before/after boxes, numbered overview, or tree (current or aligned comparison). |
+| Diagram template | Box flow, before/after boxes, numbered overview, tree (current or aligned comparison), or horizontal call tree (calls from an entry point). |
 | Explanation view | Plain explanation, ASCII diagram, core code, or LaTeX; allow useful combinations. |
 | Core-code view | Source excerpt, simplified code, or pseudocode. |
 | PR structure | Brief, focused, or grouped (numbered overview + details). |

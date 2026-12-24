@@ -111,6 +111,28 @@ def test_tree_shows_nested_siblings_and_relationships() -> None:
     assert "\\-- Linker" in diagram
 
 
+def test_call_tree_aligns_siblings_and_labels_only_their_own_edges() -> None:
+    diagram = render(
+        {
+            "kind": "call_tree",
+            "root": {
+                "name": "A()",
+                "children": [
+                    {"name": "b()", "via": "request", "children": [{"name": "d()", "via": "plan"}]},
+                    {"name": "call_c()", "via": "key"},
+                ],
+            },
+        }
+    )
+    assert diagram.splitlines() == [
+        "[ A() ]-+-------> [ b()      ]------> [ d() ]",
+        "        | request                plan",
+        "        |",
+        "        +-------> [ call_c() ]",
+        "          key",
+    ]
+
+
 def test_routes_keep_parallel_paths_separate_and_repeat_shared_owner() -> None:
     diagram = render(
         {

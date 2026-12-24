@@ -44,6 +44,14 @@ Use `render.py` with `kind: "graph"` for a branching box diagram or two-way flow
 
 Nodes accept optional unique `id`, required `name`, optional `via`, and optional `children`. Put annotations in a separate map keyed by existing node IDs, not padded into node names. The renderer lays out the tree, records node rows, wraps the annotation column, then joins the columns using those IDs. Annotation wrapping preserves branch stems. Default `annotation_width` is 32. The complete output must fit within 120 columns; shorten optional detail or use a symbol legend if an intact identifier cannot fit.
 
+## Horizontal call tree
+
+```json
+{"kind":"call_tree","root":{"name":"A()","children":[{"name":"b()","via":"request","children":[{"name":"d()","via":"plan"}]},{"name":"c()","via":"key"}]}}
+```
+
+Each node has a `name` and optional `children`. Use exact function names and label `via` with the relevant source variables or argument expressions. Omit unrelated arguments and leave `via` unset if no input matters. Verify each call at its source site. Mark recursive or unresolved calls without expanding them. Verify recursive call sites manually because the edge checker rejects self-loops. For returns or state, expand the relevant call in a separate `graph`.
+
 ## Before/after trees
 
 ```json
@@ -59,6 +67,7 @@ The existing `before_after` flow schema remains supported: each side supplies `n
 - **Box flow:** Use the graph example above for a left-to-right workflow. Use `flow` for a simple vertical sequence when width is limited. Keep actions or owners in boxes and payloads on arrows. Route branches into a shared downstream stage instead of repeating it.
 - **Before/after boxes:** Use `{"kind":"before_after","before":{...},"after":{...}}` with graph fields (`canvas`, `nodes`, `edges`) on each side. It renders two stacked panels in one block. Put matched stages on the same columns and relative rows in both specs. Use optional `before_label` and `after_label` for scope labels. Preserve the distinction between stage identity and its displayed name.
 - **Numbered overview:** Use the graph schema. Prefix the relevant node name or arrow label with `[1]`, `[2]`, etc. Reserve space for each callout in the layout. Reuse those IDs in the detail headings. Label the changed handoff, not an unrelated box.
+- **Horizontal call tree:** Use `call_tree` for calls from a named entry point. Split wide trees at a named function rather than dropping relevant edges.
 - **Tree:** Use the tree templates above for ownership, dependencies, and symbol moves. In a comparison, leave unmatched entries opposite blank rows or branch stems, not unrelated symbols.
 
 For a delta comparison, set `"changed": true` on graph or flow nodes with verified changes (including additions and removals on the side where they exist). The renderer paints only their horizontal borders with equals signs. For a changed transfer between unchanged owners, mark its label (e.g. `[changed] JobBundle`); keep the connector and box borders unchanged. Omit changed flags for neutral architecture views. Compare source evidence, not display strings, when deciding which elements changed.

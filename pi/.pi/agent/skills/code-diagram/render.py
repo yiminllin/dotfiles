@@ -205,6 +205,64 @@ def render_tree(root: object) -> list[str]:
     return [line for _, line, _ in tree_column({"root": root})]
 
 
+def render_call_tree(root: object) -> list[str]:
+    """Place the first child beside its caller and each sibling below its subtree."""
+    boxes: list[tuple[int, int, str, list[tuple[int, str]]]] = []
+    widths: list[int] = []
+    gaps: list[int] = []
+
+    def place(value: object, depth: int, row: int) -> tuple[int, str]:
+        if depth >= MAX_CANVAS_WIDTH // 10 or row >= MAX_CANVAS_HEIGHT:
+            raise DiagramError("call tree exceeds the canvas; split it into smaller trees")
+        fields = {"name", "children"} | ({"via"} if depth else set())
+        node = keys(value, {"name"}, fields, "call tree node")
+        name = text(node["name"], "call tree name")
+        via = text(node["via"], "call tree input") if "via" in node else ""
+        if depth == len(widths):
+            widths.append(0)
+            gaps.append(0)
+        widths[depth] = max(widths[depth], len(name) + 4)
+        if depth:
+            gaps[depth - 1] = max(gaps[depth - 1], 7, len(via) + 4)
+        children = node.get("children", [])
+        if not isinstance(children, list):
+            raise DiagramError("call tree children must be an array")
+        branches: list[tuple[int, str]] = []
+        boxes.append((depth, row, name, branches))
+        last = row
+        for child in children:
+            child_row = last + 3 if branches else row
+            last, child_via = place(child, depth + 1, child_row)
+            branches.append((child_row, child_via))
+        return last, via
+
+    last_row, _ = place(root, 0, 0)
+    columns = [0]
+    for width, gap in zip(widths[:-1], gaps[:-1], strict=True):
+        columns.append(columns[-1] + width + gap)
+    width = columns[-1] + widths[-1]
+    if width > MAX_CANVAS_WIDTH:
+        raise DiagramError("call tree exceeds 120 columns; shorten labels or split the tree")
+    canvas = [[" "] * width for _ in range(last_row + 2)]
+    for depth, row, name, branches in boxes:
+        left, right = columns[depth], columns[depth] + widths[depth]
+        canvas[row][left:right] = f"[ {name.ljust(widths[depth] - 4)} ]"
+        if not branches:
+            continue
+        target = columns[depth + 1]
+        start = right
+        if len(branches) > 1:
+            start = right + 1
+            canvas[row][right] = "-"
+            for stem_row in range(row, branches[-1][0] + 1):
+                canvas[stem_row][start] = "|"
+        for child_row, via in branches:
+            joint = "+" if len(branches) > 1 else "-"
+            canvas[child_row][start:target] = joint + "-" * (target - start - 3) + "> "
+            canvas[child_row + 1][right + 3 : right + 3 + len(via)] = via
+    return "\n".join("".join(row).rstrip() for row in canvas).rstrip().splitlines()
+
+
 def render_tree_comparison(before: object, after: object) -> list[str]:
     left, right = tree_column(before), tree_column(after)
     left_ids = {node_id for node_id, _, _ in left if node_id is not None}
@@ -509,6 +567,10 @@ def render(value: object) -> str:
             before = flow_spec(spec["before"], "diagram.before")
             after = flow_spec(spec["after"], "diagram.after")
             lines = render_comparison(before, after)
+    elif kind == "call_tree":
+        fields = {"kind", "root"}
+        keys(spec, fields, fields, "diagram")
+        lines = render_call_tree(spec["root"])
     elif kind == "tree":
         keys(spec, {"kind", "root"}, {"kind", "root", "annotations", "annotation_width"}, "diagram")
         lines = [

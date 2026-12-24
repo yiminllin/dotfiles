@@ -1,6 +1,6 @@
 ---
 name: code-diagram
-description: Draw a concise, source-backed ASCII diagram of code, a subsystem, or a PR. Use for architecture/data-flow maps, "diagram this PR", or "summarize what changed in this PR" when a visual explanation is wanted.
+description: Draw a concise, source-backed ASCII diagram of code, a subsystem, or a PR. Use for horizontal call trees or call stacks, architecture/data-flow maps, "diagram this PR", or "summarize what changed in this PR" when a visual explanation is wanted.
 ---
 
 # Code Diagram
@@ -9,7 +9,7 @@ Explain one coherent code mechanism with a readable, source-backed ASCII diagram
 
 ## 1. Agree on the view
 
-Follow [Explanation choices](../code-explainer/choices.md). Ask for the diagram template, source scope and detail in one menu, unless already resolved by the user or the calling skill. Offer a box flow, before/after boxes, numbered overview or tree. The user chooses; do not ask about highlight styling.
+Follow [Explanation choices](../code-explainer/choices.md). Ask for the diagram template, source scope and detail in one menu, unless already resolved by the user or the calling skill. Offer relevant templates: box flow, before/after boxes, numbered overview, tree, or horizontal call tree. An explicit horizontal call stack request selects the call tree. The user chooses; do not ask about highlight styling.
 
 Use [diagram templates](layout.md#templates) to produce a complete first draft at the selected detail. Reuse approved geometry and stable stage identities when the scope still matches. Invoke the bundled renderer and copy its output unchanged; correct the spec rather than hand-spacing output. Only stage a layout checkpoint if requested.
 
@@ -65,6 +65,7 @@ Read [layout.md](layout.md) for schemas and examples:
 - `flow`: one linear transfer or error-return path.
 - `graph`: branches, parallel lanes, shared owners, and separate request/response connectors. Explicit IDs, rectangles, ports, and orthogonal routes.
 - `tree`: hierarchy with optional node-ID-aligned annotations.
+- `call_tree`: entry point on the left, one column per call depth, and siblings on a shared stem. Label each forward arrow with the relevant source variables or argument expressions passed to that callee. Use a focused `graph` for relevant returns (separate reverse arrows) and state changes (inside boxes). The tree does not imply sibling execution order.
 - `before_after`: stacked graph panels, two positional flows, or two trees aligned by verified common node IDs. Use graph panels when positional flows would imply a false match.
 - `routes`: independent boxed linear paths only. Mark repeated owners as the same instance; prefer `graph` for a real shared boundary.
 
