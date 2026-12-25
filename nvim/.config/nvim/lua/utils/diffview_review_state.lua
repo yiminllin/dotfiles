@@ -12,6 +12,7 @@ local function ensure_state(state, ctx)
     viewed = type(state.viewed) == "table" and state.viewed or {},
     read_hunks = type(state.read_hunks) == "table" and state.read_hunks or {},
     comments = type(state.comments) == "table" and state.comments or {},
+    github_review_drafts = type(state.github_review_drafts) == "table" and state.github_review_drafts or nil,
     first_pass_comments = type(state.first_pass_comments) == "table" and state.first_pass_comments or nil,
     dismissed_guide_comments = type(state.dismissed_guide_comments) == "table" and state.dismissed_guide_comments or {},
     dismissed_github_comments = type(state.dismissed_github_comments) == "table" and state.dismissed_github_comments

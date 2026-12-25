@@ -51,6 +51,12 @@ end
 open({ path = "src/a.lua", side = "LEFT", line = 7, startSide = "LEFT", startLine = 5 })
 choose("+ Add inline comment here")
 editor("First inline")
+local storage = require("utils.diffview_review_state")
+local ctx = { root = vim.fn.tempname() }
+ctx.state_path = ctx.root .. "/diffview-review.json"
+assert(storage.save(ctx, state, error))
+state = storage.load(ctx, error)
+assert(state.github_review_drafts, "Saved drafts must survive reload")
 open({ path = "src/b.lua", side = "RIGHT", line = 12 })
 choose("+ Add inline comment here")
 editor("Second inline")
