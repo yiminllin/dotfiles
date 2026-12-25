@@ -203,11 +203,12 @@ if is_fedora; then
 fi
 
 ################################################################################
-# Install td
+# Install local Rust tools
 ################################################################################
 
-echo "Installing td"
+echo "Installing td and tex2text"
 cargo install --path "$SCRIPT_DIR/td" --root "$HOME/.cargo" --locked
+cargo install --path "$SCRIPT_DIR/tex2text" --root "$HOME/.cargo" --locked
 
 ################################################################################
 # Install Pi

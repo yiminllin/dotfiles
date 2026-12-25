@@ -50,6 +50,7 @@
 | du-dust | Disk usage analyzer | [Cargofile](Cargofile) |
 | td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [install.sh](install.sh), [td/README.md](td/README.md) |
 | review-tui | Docked Guide and Threads for Diffview reviews | [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
+| tex2text | LaTeX to plain text with stacked fractions and inline scripts | [install.sh](install.sh) |
 
 ### Python Tools
 

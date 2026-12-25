@@ -1,0 +1,10 @@
+[package]
+name = "tex2text"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rust-latex-parser = "0.1.1"
+term-maths = "1.0.0"

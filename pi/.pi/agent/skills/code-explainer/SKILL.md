@@ -46,6 +46,8 @@ Investigate enough source to choose the view. Load these procedures as needed; t
 | Timing or spatial relationships | Offer a compact timeline or geometric sketch where it explains more than boxes. |
 | Both behavior and relationships, or an explicit request for both | Load both specialists; combine complementary views of the same verified scope. |
 
+For terminal formulas, use `tex2text '\frac{a}{b}'` and show the result in a `text` code block. Keep the original LaTeX if requested, if `tex2text` is unavailable, or if the result is unclear or inaccurate.
+
 Recommend views that answer different questions. When combining views, use consistent names and put snippets beside the corresponding stages. Cover distinct mechanisms, not every changed file. In mixed detail, name the key handoffs in the overview and use exact symbols in focused views.
 
 ## Numbered overview + details
