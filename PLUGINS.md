@@ -10,7 +10,7 @@
 | Essential/Core | mini.hipatterns | Highlight patterns in text | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
 | Essential/Core | nvim-treesitter | Syntax highlighting & parsing | [treesitter.lua](nvim/.config/nvim/lua/plugins/treesitter.lua) |
 | Essential/Core | nvim-treesitter-context | Show code context | [treesitter.lua](nvim/.config/nvim/lua/plugins/treesitter.lua) |
-| Essential/Core | snacks.nvim | Modern picker/explorer/UI utilities | [snacks.lua](nvim/.config/nvim/lua/plugins/snacks.lua) |
+| Essential/Core | snacks.nvim | Picker, explorer, indent guides, smooth scrolling and Zen mode | [snacks.lua](nvim/.config/nvim/lua/plugins/snacks.lua) |
 | Essential/Core | trouble.nvim | Diagnostics & quickfix list | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | Essential/Core | aerial.nvim | Code outline/symbol navigator | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | Essential/Core | plenary.nvim | Lua utility library | [git.lua](nvim/.config/nvim/lua/plugins/git.lua), [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
@@ -18,7 +18,6 @@
 | Essential/Core | vim-tmux-navigator | Seamless tmux/vim navigation | [plugins/init.lua](nvim/.config/nvim/lua/plugins/init.lua) |
 | Essential/Core | persistence.nvim | Session management | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | Editing | conform.nvim | Code formatter | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
-| Editing | Comment.nvim | Toggle comments | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
 | Editing | nvim-autopairs | Auto-close brackets | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
 | Editing | which-key.nvim | Keymap helper | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | Editing | todo-comments.nvim | Highlight TODO/FIXME | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
@@ -31,11 +30,8 @@
 | Git | gitlinker.nvim | Generate git links | [git.lua](nvim/.config/nvim/lua/plugins/git.lua) |
 | UI/Visual | Paper | Shared light theme | [paper](paper/README.md) |
 | UI/Visual | lualine.nvim | Status line | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
-| UI/Visual | indent-blankline.nvim | Indent guides | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | UI/Visual | nvim-colorizer.lua | Color code highlighting | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
-| UI/Visual | neoscroll.nvim | Smooth scrolling | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | UI/Visual | oil.nvim | File browser | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
-| UI/Visual | zen-mode.nvim | Distraction-free mode | [ui.lua](nvim/.config/nvim/lua/plugins/ui.lua) |
 | Languages | godbolt.nvim | Compiler explorer integration | [editing.lua](nvim/.config/nvim/lua/plugins/editing.lua) |
 
 ---

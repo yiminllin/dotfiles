@@ -1,5 +1,9 @@
 | Name | Description |
 |---|---|
+| [Comment.nvim](https://github.com/numToStr/Comment.nvim) | Toggled line and block comments. Neovim now handles line comments. |
+| [neoscroll.nvim](https://github.com/karb94/neoscroll.nvim) | Animated scrolling. Replaced by Snacks Scroll. |
+| [zen-mode.nvim](https://github.com/folke/zen-mode.nvim) | Centered the editing window. Replaced by Snacks Zen. |
+| [indent-blankline.nvim](https://github.com/lukas-reineke/indent-blankline.nvim) | Drew indentation guides and highlighted the current scope. Replaced by Snacks Indent. |
 | [tmux-sensible](https://github.com/tmux-plugins/tmux-sensible) | Set tmux defaults and navigation shortcuts. |
 | [tmux-fzf](https://github.com/sainnhe/tmux-fzf) | Fuzzy menu for tmux commands and sessions. |
 | [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) | Saved and restored tmux layouts. |

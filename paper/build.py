@@ -74,7 +74,7 @@ def nvim():
         paper/ink_strong Cursor lCursor
         paper EndOfBuffer
         disabled NonText Whitespace
-        border WinSeparator VertSplit IblIndent
+        border WinSeparator VertSplit SnacksIndent
         ink/surface NormalFloat Pmenu StatusLine TabLineFill WinBar DiffviewStatusLine
         muted/surface StatusLineNC TabLine WinBarNC DiffviewStatusLineNC DiffviewDiffDeleteDim DiffviewDiffFiller Folded
         border_strong/surface FloatBorder
@@ -95,7 +95,7 @@ def nvim():
         muted Comment @comment DiffviewNonText DiffviewReviewCommentSign DiffviewReviewPanelViewed DiffviewReviewStatusMuted
         red DiagnosticError Error ErrorMsg GitSignsDelete
         amber DiagnosticWarn WarningMsg
-        blue DiagnosticInfo DiffviewFolderSign IblScope SnacksPickerMatch WhichKey OilDir Directory
+        blue DiagnosticInfo DiffviewFolderSign SnacksIndentScope SnacksPickerMatch WhichKey OilDir Directory
         teal DiagnosticHint
         green DiagnosticOk GitSignsAdd
         amber Changed diffChanged GitSignsChange

@@ -10,7 +10,6 @@ vim.opt.runtimepath:prepend(site)
 vim.pack.add({
   "https://github.com/ellisonleao/gruvbox.nvim.git",
   "https://github.com/folke/snacks.nvim.git",
-  "https://github.com/numToStr/Comment.nvim.git",
   "https://github.com/tpope/vim-sleuth.git",
   "https://github.com/windwp/nvim-autopairs.git",
 }, { confirm = false })
@@ -19,7 +18,6 @@ require("gruvbox").setup({})
 vim.o.background = "light"
 vim.cmd.colorscheme("gruvbox")
 
-require("Comment").setup({})
 require("nvim-autopairs").setup({})
 require("snacks").setup({
   picker = { enabled = true },

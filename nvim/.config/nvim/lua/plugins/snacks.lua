@@ -87,6 +87,7 @@ require("snacks").setup({
   },
   -- File explorer, picker
   explorer = { enabled = true },
+  indent = { enabled = true, animate = { enabled = false } },
   -----------------
   -- Performance --
   -----------------
@@ -99,6 +100,7 @@ require("snacks").setup({
   --------
   -- UI --
   --------
+  scroll = { enabled = true },
   -- Better vim.ui.input
   input = { enabled = true },
   -- Better vim.notify
@@ -115,6 +117,7 @@ require("snacks").setup({
 
 -- stylua: ignore
 require("utils.plugin-keymaps")({
+  { "<leader>z<space>", function() Snacks.zen() end, desc = "[Z]en Mode" },
   { "<leader>sh", function() Snacks.picker.help() end, desc = "[S]earch [H]elp" },
   { "<leader>sk", function() Snacks.picker.keymaps() end, desc = "[S]earch [K]eymaps" },
   {

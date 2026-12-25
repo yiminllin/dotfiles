@@ -84,11 +84,6 @@ require("utils.plugin-keymaps")({
   },
 })
 
-require("ibl").setup({
-  indent = { repeat_linebreak = true },
-  scope = { show_start = false, show_end = false },
-})
-
 local function venn_mode()
   if vim.b.venn_enabled then
     return "VENN"
@@ -156,8 +151,6 @@ for _, sections in ipairs({ config.sections, config.inactive_sections }) do
 end
 lualine.setup(config)
 
-require("neoscroll").setup({})
-
 require("colorizer").setup({
   "*",
 })
@@ -179,5 +172,3 @@ vim.keymap.set(
   require("oil.actions").yank_entry.callback,
   { desc = "[O]pen Parent Directory, and [Y]ank entry" }
 )
-
-vim.keymap.set("n", "<leader>z<space>", require("zen-mode").toggle, { desc = "[Z]en Mode" })
