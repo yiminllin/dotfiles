@@ -23,6 +23,7 @@ wl-clipboard
 btop
 nvtop
 gh
+jq
 
 # Languages / tooling
 clang

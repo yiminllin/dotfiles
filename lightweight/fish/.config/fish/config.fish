@@ -1,7 +1,3 @@
-if status is-interactive
-    # Lightweight fish: minimal abbrs, no tmux/task/agent integration
-end
-
 # So Go-installed tools, fzf, and (on Debian) tarball nvim are in PATH after minimal install
 fish_add_path -m $HOME/go/bin
 fish_add_path $HOME/.fzf/bin $HOME/.local/bin
@@ -40,7 +36,7 @@ type -q bat && abbr -a cat bat
 ################################################################################
 # FZF built-in key bindings
 ################################################################################
-if type -q fzf
+if status is-interactive; and type -q fzf
     fzf --fish | source
 end
 

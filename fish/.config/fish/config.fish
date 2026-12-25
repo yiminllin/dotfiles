@@ -1,7 +1,3 @@
-if status is-interactive
-    # Commands to run in interactive sessions can go here
-end
-
 fish_add_path --prepend --move --path "$HOME/.local/bin"
 
 ################################################################################
@@ -62,9 +58,6 @@ function to_devbox
         -L 3030:localhost:3030 -i ~/.ssh/id_ed25519_zipline ubuntu@$devbox_host $argv
 end
 abbr -a devbox to_devbox
-
-abbr -a fs_notes_sync 'mkdir -p ~/Desktop/notes && rsync -az --delete -e "ssh -i ~/.ssh/id_ed25519_zipline" ubuntu@devbox_yimin_lin.int.flyzipline.com:/home/ubuntu/github/FlightSystems/notes/ ~/Desktop/notes/'
-abbr -a syncfs "mutagen sync create --name flightsystems --ignore-vcs -i '/bazel-*' -i '/.aspect/rules/**' -i '/build/' -i '/fc_build/' -i '/target/' -i '/FlightCode/perception/target/' -i '/local_artifacts/' -i '/outputs/' -i '/plan_configs/' -i '/peregrine_out/' -i '/.starling/' -i '/.zip_sim/' -i '/harness_out/' -i '/gnc_lasca_outputs/' -i '/doc_cpp/' -i '/doc_python/' -i '/.phoenix/' -i '/ci_workdir/' -i '/compile_commands.json' -i '/rust-project.json' -i '/execution_log.binpb.zst' -i '.cache/' -i '.mypy_cache/' -i '.pytest_cache*/' -i '.ruff_cache/' -i '.hypothesis/' -i '__pycache__/' -i '*.pyc' -i '*.pyo' -i '.DS_Store' -i '.coverage' -i 'coverage.xml' -i 'htmlcov/' -i '.venv/' -i 'venv/' -i 'pyenv/' -i '.pyenv/' -i '.hil-env/' -i 'flight_systems_venv/' -i 'python*-env/' -i '.python*-env/' -i 'node_modules/' -i '/firmware2/out/' -i '/firmware2/tools/build/' -i '/firmware2/.presubmit/' -i '/firmware2/src/fw2_rpc/' -i '/firmware2/src/rpc/fw2_rpc/' -i '/DetectAndAvoid/build/' -i '/DetectAndAvoid/.metaflow/' -i '/DetectAndAvoid/cached_flight_logs/' -i '/DetectAndAvoid/cached_encounter_data/' -i '/DetectAndAvoid/daa_env/' -i '/DetectAndAvoid/local_scratchpad/' -i '/DetectAndAvoid/scratch_pads/' -i '/gnc/droid/build/' -i '/gnc/winch/build/' -i '/gnc/zip/build/' ~/FlightSystems ubuntu@devbox_yimin_lin.int.flyzipline.com:/home/ubuntu/github/FlightSystems"
 
 function jira_list_fzf
     set q '(assignee = currentUser() OR reporter = currentUser()) AND status NOT IN ("Done", "Canceled") ORDER BY duedate ASC, parent, created ASC'
@@ -250,9 +243,9 @@ set -gx PHOENIX_LOG_UPLOAD_S3_PREFIX "s3://developers-local-sim-logs/yimin.lin"
 # FZF
 ################################################################################
 fish_add_path -p $HOME/.fzf/bin
-if type -q fzf
+if status is-interactive; and type -q fzf
     fzf --fish | source
-    if status is-interactive; and functions -q fzf-history-widget; and command -q python3
+    if functions -q fzf-history-widget; and command -q python3
         and test -r "$__fish_config_dir/lib/git_history.fish"
         source "$__fish_config_dir/lib/git_history.fish"
     end
@@ -344,5 +337,6 @@ function pi --description "Run Pi and name its tmux session for TD"
     return $pi_status
 end
 
-# direnv hook
-direnv hook fish | source
+if status is-interactive; and command -q direnv
+    direnv hook fish | source
+end

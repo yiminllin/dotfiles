@@ -71,6 +71,7 @@
 | Utilities | btop | System monitor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Utilities | nvtop | GPU monitor | [Brewfile](Brewfile), [Dnffile](Dnffile) |
 | Utilities | gh | GitHub CLI | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
+| Utilities | jq | Filter Jira results for the Fish picker | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Clipboard | xsel | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Clipboard | xclip | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Clipboard | wl-clipboard | Wayland clipboard (Fedora) | [Dnffile](Dnffile) |

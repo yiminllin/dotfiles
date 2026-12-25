@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-from pathlib import Path
 import sys
 import unicodedata
 
@@ -12,14 +11,14 @@ def entry_key(entry):
 
 
 def save_label(file, entry, location, branch):
-    home = str(Path.home())
+    home = os.path.expanduser("~")
     if branch:
         location = f"{location}:{branch}"
     elif location == home or location.startswith(home + "/"):
         location = "~" + location[len(home):]
     label = "".join(c if c.isprintable() else "?" for c in location)
     try:
-        file.parent.mkdir(parents=True, exist_ok=True)
+        os.makedirs(os.path.dirname(file) or ".", exist_ok=True)
         fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "ab") as log:
             command = entry.partition(b"\t")[2]
@@ -62,7 +61,7 @@ def show_history(file):
     entry_labels = {}
     command_labels = {}
     try:
-        with file.open("rb") as log:
+        with open(file, "rb") as log:
             for line in log:
                 entry_digest, sep, rest = line.rstrip(b"\n").partition(b"\t")
                 if not sep:
@@ -99,7 +98,7 @@ def show_history(file):
 
 
 if __name__ == "__main__":
-    context_file = Path(sys.argv[1])
+    context_file = sys.argv[1]
     if len(sys.argv) > 2:
         save_label(context_file, sys.stdin.buffer.read(), *sys.argv[2:])
     else:

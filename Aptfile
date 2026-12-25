@@ -15,6 +15,7 @@ xclip
 btop
 # nvtop   # Remove temporarily
 gh
+jq
 
 # Languages
 clangd

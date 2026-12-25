@@ -11,6 +11,7 @@ brew "direnv"
 brew "btop"
 brew "nvtop"
 brew "gh"
+brew "jq"
 
 # Languages
 brew "llvm"          # clangd, clang-format are part of llvm/clang on macOS
