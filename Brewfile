@@ -2,18 +2,14 @@
 brew "neovim"
 brew "fish"
 brew "curl"
-brew "wget"
 brew "stow"
 brew "unzip"
-brew "tldr"
 brew "git-lfs"
 brew "direnv"
 
 # Tools
-brew "ncdu"
 brew "btop"
 brew "nvtop"
-brew "lazygit"
 brew "gh"
 
 # Languages
@@ -22,8 +18,6 @@ brew "clang-format"
 brew "python@3.12"
 brew "go"
 
-# Dependencies
-brew "imagemagick"
 # tmux build dependencies
 brew "autoconf"
 brew "automake"

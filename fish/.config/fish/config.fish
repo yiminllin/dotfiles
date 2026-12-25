@@ -237,11 +237,6 @@ abbr -a h nvim_help
 # Man pager
 set -x MANPAGER 'nvim +Man!'
 
-function rexi_string --description "Test regex on the input string"
-    echo $argv | rexi
-end
-abbr -a rexi rexi_string
-
 # Show hidden files in completion
 set -U fish_complete_hidden 1
 

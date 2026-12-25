@@ -11,10 +11,8 @@ libuuid-devel
 neovim
 fish
 curl
-wget
 stow
 unzip
-tldr
 git-lfs
 direnv
 
@@ -22,10 +20,8 @@ direnv
 xsel
 xclip
 wl-clipboard
-ncdu
 btop
 nvtop
-lazygit
 gh
 
 # Languages / tooling

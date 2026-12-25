@@ -52,18 +52,10 @@ if is_debian; then
     sudo apt-get update
     sudo apt-get install -y software-properties-common
     sed 's/#.*//;/^$/d' Aptfile | xargs sudo apt-get install -y
-    # Install Lazygit manually
-    LAZYGIT_VERSION=$(curl -s "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" | \grep -Po '"tag_name": *"v\K[^"]*')
-    curl -Lo lazygit.tar.gz "https://github.com/jesseduffield/lazygit/releases/download/v${LAZYGIT_VERSION}/lazygit_${LAZYGIT_VERSION}_Linux_x86_64.tar.gz"
-    tar xf lazygit.tar.gz lazygit
-    sudo install lazygit -D -t /usr/local/bin/
-    rm -rf lazygit lazygit.tar.gz
 fi
 
 if is_fedora; then
     sudo dnf makecache --refresh
-    sudo dnf install -y dnf-plugins-core
-    sudo dnf copr enable -y dejan/lazygit
     sudo dnf install -y $(sed 's/#.*//;/^$/d' Dnffile)
 fi
 

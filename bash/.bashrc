@@ -81,9 +81,7 @@ export PATH="/Library/TeX/texbin/:$PATH"
 export PS1="\[\e[30;47m\]\u\[\e[m\]\[\e[30;47m\]<\[\e[m\]\[\e[32;47m\]\w\[\e[m\]\[\e[30;47m\]>\[\e[m\]\[\e[33;47m\]\`parse_git_branch\`\[\e[m\] "
 export VISUAL="nvim"
 export EDITOR="nvim"
-if command -v vivid >/dev/null 2>&1; then
-    export LS_COLORS="$(vivid generate solarized-light)"
-fi
+export LS_COLORS='di=34:ln=36:ex=32:or=31:pi=33:so=35'
 export SHELL_PATH=$(which fish)
 export EDITOR_PATH=$(which nvim)
 export XDG_CONFIG_HOME="$HOME/.config"

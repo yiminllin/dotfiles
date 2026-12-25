@@ -4,17 +4,14 @@ clang
 libclang-14-dev
 fish
 curl
-wget
 stow
 unzip
-tldr
 git-lfs
 direnv
 
 # Tools
 xsel
 xclip
-ncdu
 btop
 # nvtop   # Remove temporarily
 gh
@@ -35,4 +32,3 @@ libpng-dev
 zlib1g-dev
 libfontconfig1-dev
 uuid-dev
-imagemagick         # For image.nvim

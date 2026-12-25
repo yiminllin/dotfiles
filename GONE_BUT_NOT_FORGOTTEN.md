@@ -1,5 +1,13 @@
 | Name | Description |
 |---|---|
+| [lazygit](https://github.com/jesseduffield/lazygit) | Terminal interface for Git. |
+| [tokei](https://github.com/XAMPPRocky/tokei) | Counts lines of code by language. |
+| [tldr](https://tldr.sh/) | Shows command examples. |
+| [ncdu](https://dev.yorhel.nl/ncdu) | Interactive disk usage browser. |
+| [wget](https://www.gnu.org/software/wget/) | Downloads files over HTTP, HTTPS, and FTP. |
+| [ImageMagick](https://imagemagick.org/) | Converts images for picker previews. |
+| [rexi](https://pypi.org/project/rexi/) | Interactive regular expression tester. |
+| [vivid](https://github.com/sharkdp/vivid) | Generates LS_COLORS from themes. |
 | [Pi Agent Board and Agent Board TUI](td/README.md#board-and-table) | Standalone Python grid and Rust session list. TD now shows agent progress on tasks. |
 | [Pierre Diffs](https://diffs.com), [markdown-it](https://github.com/markdown-it/markdown-it) | Rendered diffs and discussions in the retired browser review prototype. |
 | [esbuild](https://esbuild.github.io/), [Playwright](https://playwright.dev/) | Bundled and tested the browser review prototype. |

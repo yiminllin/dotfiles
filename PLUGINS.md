@@ -52,8 +52,6 @@
 | eza | Modern ls replacement | [Cargofile](Cargofile) |
 | git-delta | Better git diff | [Cargofile](Cargofile) |
 | du-dust | Disk usage analyzer | [Cargofile](Cargofile) |
-| tokei | Line counter | [Cargofile](Cargofile) |
-| vivid | LS_COLORS generator | [Cargofile](Cargofile) |
 | td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [install.sh](install.sh), [td/README.md](td/README.md) |
 | review-tui | Docked Guide and Threads for Diffview reviews | [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
 
@@ -61,7 +59,6 @@
 
 | Tool | Purpose | Install File |
 | ------ | --------- | -------------- |
-| rexi | Interactive regex testing | [Uvfile](Uvfile) |
 | visidata | CSV/data visualization & editing | [Uvfile](Uvfile) |
 
 ### System Packages
@@ -72,14 +69,10 @@
 | Essential | neovim | Text editor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | fish | Shell | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | curl | HTTP client | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | wget | File downloader | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | stow | Symlink manager | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Essential | unzip | Archive extractor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | tldr | Command documentation | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Utilities | ncdu | Disk usage analyzer (TUI) | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Utilities | btop | System monitor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Utilities | nvtop | GPU monitor | [Brewfile](Brewfile), [Dnffile](Dnffile) |
-| Utilities | lazygit | Git TUI | [Brewfile](Brewfile), [install.sh](install.sh) (Debian/Ubuntu), [Dnffile](Dnffile) |
 | Utilities | gh | GitHub CLI | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Clipboard | xsel | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | Clipboard | xclip | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
@@ -145,7 +138,6 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 
 | Tool | Purpose | Install Method |
 |------|---------|----------------|
-| imagemagick | Image conversion for Snacks picker previews | [Brewfile](Brewfile), [Aptfile](Aptfile) |
 | pkg-config/pkgconf-pkg-config | Build dependency metadata lookup | [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | libfontconfig1-dev/fontconfig-devel | Fontconfig development files | [Aptfile](Aptfile), [Dnffile](Dnffile) |
 | uuid-dev/libuuid-devel | UUID development files | [Aptfile](Aptfile), [Dnffile](Dnffile) |
