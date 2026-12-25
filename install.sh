@@ -45,6 +45,7 @@ if is_debian; then
     sudo rm -rf /opt/nvim-linux-x86_64
     sudo tar -C /opt -xzf nvim-linux-x86_64.tar.gz
     rm -rf nvim-linux-x86_64.tar.gz
+    export PATH="/opt/nvim-linux-x86_64/bin:$PATH"
 fi
 
 if is_debian; then
@@ -84,6 +85,11 @@ if is_macos; then
         exit 1
     }
     brew bundle --file="$SCRIPT_DIR/Brewfile"
+fi
+
+if ! nvim --headless -u NONE -i NONE '+if !has("nvim-0.12") | cquit | endif' +qa; then
+    echo "Install Neovim 0.12 or newer and put it on PATH before continuing." >&2
+    exit 1
 fi
 
 ################################################################################

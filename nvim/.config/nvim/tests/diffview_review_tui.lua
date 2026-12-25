@@ -1,6 +1,6 @@
 local api = vim.api
 vim.opt.runtimepath:append(vim.fn.getcwd() .. "/nvim/.config/nvim")
-vim.opt.runtimepath:append(vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/lazy/diffview.nvim"))
+vim.opt.runtimepath:append(vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/site/pack/core/opt/diffview.nvim"))
 local root = vim.fn.tempname()
 vim.fn.mkdir(root, "p")
 local function git(...)

@@ -2,7 +2,7 @@
 -- These checks exercise the native panel even when run from inside tmux.
 vim.env.TMUX_PANE = nil
 local repo = vim.fn.getcwd()
-local plugin = vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/lazy/diffview.nvim")
+local plugin = vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/site/pack/core/opt/diffview.nvim")
 assert(vim.fn.isdirectory(plugin) == 1, "Set DIFFVIEW_PLUGIN to the installed Diffview directory")
 local root = vim.fn.tempname()
 vim.fn.mkdir(root, "p")

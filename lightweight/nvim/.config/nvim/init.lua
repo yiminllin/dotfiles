@@ -1,4 +1,9 @@
--- Lightweight Neovim: basic editing + searching only (no LSP, no tmux/kitty/cursor).
+-- Lightweight Neovim: basic editing and searching.
+if vim.fn.has("nvim-0.12") == 0 then
+  error("This Neovim config requires Neovim 0.12 or newer (vim.pack).")
+end
+
+vim.loader.enable()
 require("settings")
 require("keymaps")
 require("autocmds")
@@ -9,21 +14,4 @@ if vim.uv.fs_stat(paper) then
   vim.cmd.colorscheme("paper")
 end
 
-local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not vim.loop.fs_stat(lazypath) then
-  vim.fn.system({
-    "git",
-    "clone",
-    "--filter=blob:none",
-    "https://github.com/folke/lazy.nvim.git",
-    "--branch=stable",
-    lazypath,
-  })
-  if not vim.loop.fs_stat(lazypath) then
-    vim.notify("Failed to clone lazy.nvim. Check network and git.", vim.log.levels.ERROR)
-    return
-  end
-end
-vim.opt.rtp:prepend(lazypath)
-
-require("lazy").setup("plugins")
+require("plugins")

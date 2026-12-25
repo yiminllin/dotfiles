@@ -7,11 +7,25 @@ if test -d ~/dotfiles
 
     # Try to pull. --ff-only ensures it aborts if there is a merge conflict.
     if git pull --ff-only >/dev/null 2>&1
-        # Update Neovim plugins
-        if test -x $run_onchange
-            $run_onchange nvim-plugins nvim/.config/nvim/lua/plugins nvim/.config/nvim/lazy-lock.json -- bash -c 'nvim --headless "+Lazy! sync" +qa >/dev/null 2>&1'
-        else
-            nvim --headless "+Lazy! sync" +qa >/dev/null 2>&1
+        # Restore pinned revisions for the active Neovim profile.
+        set -l config_home ~/.config
+        if test -n "$XDG_CONFIG_HOME"
+            set config_home "$XDG_CONFIG_HOME"
+        end
+        set -l app nvim
+        if test -n "$NVIM_APPNAME"
+            set app "$NVIM_APPNAME"
+        end
+        set -l config "$config_home/$app"
+        set -l lock "$config/nvim-pack-lock.json"
+        if test -f "$lock"
+            set -l sync nvim --headless -i NONE -u "$config/init.lua" -l scripts/sync_nvim_packages.lua
+            if test -x $run_onchange
+                $run_onchange nvim-pack (path resolve -- "$lock") scripts/sync_nvim_packages.lua -- $sync
+            else
+                $sync
+            end
+            or echo "Neovim package sync failed" >&2
         end
 
         # Update Tmux plugins

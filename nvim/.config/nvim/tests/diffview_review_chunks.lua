@@ -1,6 +1,6 @@
 -- SETUP: Real Git fixtures separate same-file/cross-file hunks and unequal revision lengths.
 local repo = vim.fn.getcwd()
-local plugin = vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/lazy/diffview.nvim")
+local plugin = vim.env.DIFFVIEW_PLUGIN or (vim.fn.stdpath("data") .. "/site/pack/core/opt/diffview.nvim")
 vim.opt.runtimepath:append(repo .. "/nvim/.config/nvim")
 vim.opt.runtimepath:append(plugin)
 local root = vim.fn.tempname()

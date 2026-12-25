@@ -5,6 +5,7 @@
 | [gruvbox.nvim](https://github.com/ellisonleao/gruvbox.nvim) | Neovim colorscheme; replaced by Paper. |
 | [vim-solarized8](https://github.com/lifepillar/vim-solarized8) | Diffview colorscheme; replaced by Paper. |
 | [kitty-scrollback.nvim](https://github.com/mikesmithgh/kitty-scrollback.nvim) | Replaced by Kitty's built-in scrollback pager with a small Neovim config. |
+| [lazy.nvim](https://github.com/folke/lazy.nvim) | Plugin manager; replaced by Neovim's built-in `vim.pack`. |
 | [wilder.nvim](https://github.com/gelguy/wilder.nvim) | Shows command-line suggestions; replaced by native completion in Neovim 0.12. |
 | [nvim-cmp](https://github.com/hrsh7th/nvim-cmp) | Shows insert-mode completion from multiple sources. |
 | [LuaSnip](https://github.com/L3MON4D3/LuaSnip) | Expands snippets and moves between placeholders. |

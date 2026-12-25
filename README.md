@@ -25,7 +25,10 @@ cd ~ && git clone git@github.com:yiminllin/dotfiles.git && cd dotfiles && bash .
 The installer backs up conflicting files to `~/.dotfiles-backups/<timestamp>/` before Stow links them.
 On macOS, use `chsh -s /bin/bash` for the login shell; Bash starts Fish.
 Kitty opens scrollback with Ctrl+Shift+H using Neovim 0.12 or newer. It does not load plugins.
-In Neovim, run `:checkhealth`. Validation skips unavailable optional tools.
+Both Neovim profiles require Neovim 0.12 or newer. Open `nvim` once to install
+pinned plugins. The full profile builds Tree-sitter
+parsers and needs `tree-sitter` CLI 0.26.1+ and a C compiler. Run `:checkhealth`
+to check your setup.
 
 For Julia, run `juliaup add <julia_version>` and
 `julia -e 'using Pkg; Pkg.add("LanguageServer")'`.
@@ -84,5 +87,8 @@ On Fedora, set Resize Window to Cmd + Shift + \.
 | Poll every 30 minutes in Fish                    | `source ~/dotfiles/scripts/dotfiles_polling.fish; dotfiles_auto_poll & disown` |
 
 Dotfile pulls require a fast-forward; resolve divergence or conflicts manually.
+The auto-updater restores the active Neovim profile's lockfile. To choose new
+plugin revisions, run `:lua vim.pack.update()`, review and write the update
+buffer, then commit that profile's `nvim-pack-lock.json`.
 Selected install/update steps cache manifest checksums in `~/.cache/dotfiles/`.
 Set `DOTFILES_RUN_ONCHANGE_FORCE=1` or remove a matching cache stamp to rerun a skipped step.

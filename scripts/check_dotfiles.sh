@@ -45,19 +45,18 @@ check_fish_syntax() {
 
 check_json() {
   local file
+  local -a parse
   if command -v python3 >/dev/null 2>&1; then
-    while IFS= read -r -d '' file; do
-      case "$file" in */node_modules/*|*/.git/*|*/.ruff_cache/*|pi/.pi/agent/auth.json|pi/.pi/agent/sessions/*) continue ;; esac
-      python3 -m json.tool "$file" >/dev/null || return 1
-    done < <(find . -type f -name '*.json' -not -path './.git/*' -print0)
+    parse=(python3 -m json.tool)
   elif command -v jq >/dev/null 2>&1; then
-    while IFS= read -r -d '' file; do
-      case "$file" in */node_modules/*|*/.git/*|*/.ruff_cache/*|pi/.pi/agent/auth.json|pi/.pi/agent/sessions/*) continue ;; esac
-      jq empty "$file" >/dev/null || return 1
-    done < <(find . -type f -name '*.json' -not -path './.git/*' -print0)
+    parse=(jq empty)
   else
     return 77
   fi
+  while IFS= read -r -d '' file; do
+    case "$file" in */node_modules/*|*/.git/*|*/.ruff_cache/*|./pi/.pi/agent/auth.json|./pi/.pi/agent/sessions/*) continue ;; esac
+    "${parse[@]}" "$file" >/dev/null || return 1
+  done < <(find . \( -path './.git' -o -path './.pi/scratch' \) -prune -o -type f -name '*.json' -print0)
 }
 
 check_lua_parse() {

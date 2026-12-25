@@ -4,7 +4,7 @@ Personal dotfiles for macOS, Debian/Ubuntu, and Fedora. Main languages: Lua and 
 
 - Install with `./install.sh`; use `./install_minimal.sh` for the lightweight setup.
 - Manage symlinks with Stow and platform packages with Homebrew, APT, or DNF.
-- Neovim uses lazy.nvim. Plugin specs live in `nvim/.config/nvim/lua/plugins/`.
+- Neovim uses `vim.pack` (0.12+). Keep the package list in `lua/plugins/init.lua` and revisions in `nvim-pack-lock.json`. In the full profile, group small setups by topic and keep larger setups in separate files under `lua/plugins/`.
 - Keep Neovim entry, settings, mappings, and events in `init.lua`, `lua/settings.lua`, `lua/keymaps.lua`, and `lua/autocmds.lua`.
 - Lua: use 2-space indentation, local variables, descriptive names, `vim.opt`/`vim.g`, and `pcall()` for error handling. Format with Stylua.
 - Run `scripts/check_dotfiles.sh` and test affected workflows, plugin interactions, and macOS compatibility. No global formatter is prescribed for other languages.

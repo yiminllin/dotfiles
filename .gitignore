@@ -15,8 +15,8 @@ pi/.pi/agent/.projects-memory-before-notes-*
 **/*.pem
 
 # Neovim Runtime Files
-# Plugin dependency lock file
-nvim/.config/nvim/lazy-lock.json
+# Legacy lockfiles left behind by lazy.nvim; track nvim-pack-lock.json.
+**/lazy-lock.json
 # Vim file history
 nvim/.config/nvim/.netrwhist
 # Application and error logs

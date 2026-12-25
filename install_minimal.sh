@@ -23,7 +23,7 @@ is_macos() {
 
 ################################################################################
 # System packages: fish, neovim, tmux, ripgrep, stow (fzf from git below)
-# Snacks.nvim needs Neovim >= 0.9.4; on Debian we use tarball for latest.
+# vim.pack requires Neovim 0.12 or newer.
 ################################################################################
 echo "[minimal] Installing system packages..."
 
@@ -36,7 +36,7 @@ if is_debian; then
   for pkg in fd-find bat eza git-delta; do
     sudo apt-get install -y "$pkg" 2>/dev/null || echo "[minimal] Skip $pkg (not in repo)."
   done
-  # Neovim from tarball so we get 0.9.4+ (required by snacks.nvim)
+  # Debian packages may be older than Neovim 0.12.
   echo "[minimal] Installing Neovim from release tarball..."
   arch=$(uname -m)
   if [ "$arch" = "x86_64" ]; then
@@ -81,6 +81,11 @@ elif is_macos; then
 else
   echo "Unsupported OS. Install manually: fish, neovim, tmux, ripgrep, stow."
   exit 1
+fi
+
+if ! nvim --headless -u NONE -i NONE '+if !has("nvim-0.12") | cquit | endif' +qa; then
+    echo "Install Neovim 0.12 or newer and put it on PATH before continuing." >&2
+    exit 1
 fi
 
 ################################################################################
