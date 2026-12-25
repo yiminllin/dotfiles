@@ -36,5 +36,9 @@ bright_red = "#aa4a49"
 bright_amber = "#836c33"
 copper = "#884538"
 
+[review_tui]
+current_background = "#efe4cc"
+selection = "#dedee3"
+
 [terminal]
 ansi = ["ink_strong", "red", "green", "amber", "blue", "amber", "teal", "secondary", "muted", "bright_red", "bright_green", "bright_amber", "bright_blue", "copper", "bright_teal", "ink"]

@@ -671,7 +671,7 @@ function M.session(ctx, actions)
       markdown_group(overview, "Review flow", guide.diagram, true)
     end
     local semantic = ctx.view.review_chunks
-    local active_hunk, scroll_line
+    local active_hunk, scroll_line, active_file
     local commit_open = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab and workspace.patch.commit
     if commit_open then
       data.current = commit_open.key == "range" and "All changes"
@@ -681,6 +681,7 @@ function M.session(ctx, actions)
       if vim.api.nvim_win_is_valid(win) then
         local line = vim.api.nvim_win_get_cursor(win)[1]
         scroll_line = line
+        active_file = first.active_file(workspace, line)
         local rows = workspace.patch.sides
         local row = rows[side][line]
         if commit_open.key == "range" then
@@ -691,8 +692,8 @@ function M.session(ctx, actions)
         end
       end
     elseif vim.api.nvim_get_current_tabpage() == tab then
-      local entry = ctx.view.cur_entry
-      data.current = entry and entry.path or nil
+      active_file = ctx.view.cur_entry
+      data.current = active_file and active_file.path or nil
       active_hunk = semantic and actions.current_hunk()
     end
     local range = commit_open and commit_open.key == "range" and workspace.patch
@@ -861,6 +862,7 @@ function M.session(ctx, actions)
       if range and scroll_line and #data.section_rail == 0 then
         for _, file in ipairs(range.files) do
           add("guide", "file-group:" .. file.path, file.path, { file.path }, 0, { file_row = file.row, file = file })
+          data.guide[#data.guide].current = file == active_file
           for _, id in ipairs(file.hunks) do
             local hunk = semantic and semantic.catalog and semantic.catalog.by_id[id]
             local start = range.hunk_landing[id]
@@ -894,7 +896,7 @@ function M.session(ctx, actions)
             add("guide", "file:" .. item.path, item.status .. " " .. (preview and preview.icon .. " " or "") .. item.name,
               { item.path }, depth, { file_row = item.row, file = item }, viewed)
             local row = data.guide[#data.guide]
-            row.current = workspace.active_file and workspace.active_file.path == item.path or false
+            row.current = active_file and active_file.path == item.path or false
             if row.current then row.distance = 0 end
           end
         end
@@ -909,13 +911,11 @@ function M.session(ctx, actions)
       -- A range on either side beats a nearby range. Prefer the focused side on ties.
       distance[id] = math.min(distance[id] or math.huge, gap * 2 + (same_side and 0 or 1))
     end
-    if commit_open then
-      local line = vim.api.nvim_win_get_cursor(workspace.wins[workspace.side])[1]
-      local file = first.active_file(workspace, line)
+    if commit_open and active_file then
       for _, anchor in ipairs(workspace.note_anchors) do
         local note = workspace.notes_by_id[anchor.id]
-        if file and (note.file == file.path or note.file == file.oldpath) then
-          score("thread:" .. anchor.id, line, anchor.row, anchor.last, anchor.side == workspace.side)
+        if note.file == active_file.path or note.file == active_file.oldpath then
+          score("thread:" .. anchor.id, scroll_line, anchor.row, anchor.last, anchor.side == workspace.side)
         end
       end
     end
@@ -979,7 +979,10 @@ function M.session(ctx, actions)
     for _, row in ipairs(data.threads) do
       if file ~= row.path then
         file = row.path
-        table.insert(data.thread_tree, { id = "thread-tree:" .. file, label = file, detail = {}, jumpable = false })
+        table.insert(data.thread_tree, {
+          id = "thread-tree:" .. file, label = file, detail = {}, jumpable = false,
+          current = active_file and (file == active_file.path or file == active_file.oldpath) or false,
+        })
       end
       table.insert(data.thread_tree, {
         id = row.id, label = row.label, detail = {}, jumpable = row.jumpable, replyable = row.replyable,

@@ -320,15 +320,16 @@ def main():
             PORTS / "review-tui.json": json.dumps({
                 role: C[color] for role, color in {
                     "background": "paper", "panel": "surface", "text": "ink",
+                    "group_background": "surface_alt",
                     "muted": "secondary", "accent": "teal", "border": "border_strong",
-                    "selection": "blue_wash", "viewed": "green", "error": "red",
+                    "viewed": "green", "error": "red",
                     "heading": "blue", "code": "orange", "code_background": "surface_alt",
                     "state_open": "surface_alt", "state_done": "green_wash",
                     "state_unread": "teal_wash", "state_replying": "blue_wash",
                     "state_pending": "amber_wash", "state_attention": "red_wash",
                     "severity_low": "amber", "severity_info": "muted",
                 }.items()
-            }, indent=2) + "\n",
+            } | DATA["review_tui"], indent=2) + "\n",
             ROOT.parent / "pi/.pi/agent/themes/paper.json": json.dumps(pi(), indent=2) + "\n",
         }
     except KeyError as error:

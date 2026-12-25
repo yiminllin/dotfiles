@@ -2,10 +2,10 @@
   "background": "#fdfbf2",
   "panel": "#f6f1e7",
   "text": "#203345",
+  "group_background": "#efe9dd",
   "muted": "#435f87",
   "accent": "#057e5a",
   "border": "#b8baac",
-  "selection": "#e4e4e9",
   "viewed": "#2f4941",
   "error": "#a33b3a",
   "heading": "#53589a",
@@ -18,5 +18,7 @@
   "state_pending": "#f5ead2",
   "state_attention": "#f4e6e1",
   "severity_low": "#786022",
-  "severity_info": "#5e6973"
+  "severity_info": "#5e6973",
+  "current_background": "#efe4cc",
+  "selection": "#dedee3"
 }

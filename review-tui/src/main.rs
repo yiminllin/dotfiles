@@ -1155,7 +1155,50 @@ impl App {
                 .collect();
             (labels, self.lists[0].offset())
         };
-        let rows = List::new(items).block(block).highlight_style(selected);
+        let stripe = match self.color("background") {
+            Color::Rgb(r, g, b) => Color::Rgb(
+                r.saturating_sub(8),
+                g.saturating_sub(8),
+                b.saturating_sub(8),
+            ),
+            color => color,
+        };
+        let group_background = self.color("group_background");
+        let current_background = self.color("current_background");
+        let is_current = |row: &Row| {
+            if row.id.starts_with("section:") {
+                self.snapshot.section_cursor.as_ref() == Some(&row.id)
+            } else {
+                row.current && (row.is_group() || row.id.starts_with("file:"))
+            }
+        };
+        let items = items
+            .into_iter()
+            .zip(&visible)
+            .enumerate()
+            .map(|(i, (item, &row))| {
+                if current_background != Color::Reset && is_current(&rows[row]) {
+                    item.style(Style::new().bg(current_background))
+                } else if rows[row].is_group() && group_background != Color::Reset {
+                    item.style(Style::new().bg(group_background))
+                } else if i % 2 == 1 {
+                    item.style(Style::new().bg(stripe))
+                } else {
+                    item
+                }
+            });
+        let list_selection = if current_background != Color::Reset
+            && cursor.and_then(|row| rows.get(row)).is_some_and(is_current)
+        {
+            Style::new()
+                .bg(current_background)
+                .add_modifier(Modifier::UNDERLINED)
+        } else {
+            selected
+        };
+        let rows = List::new(items)
+            .block(block)
+            .highlight_style(list_selection);
         let mut viewport = ListState::default()
             .with_selected(index)
             .with_offset(offset);
