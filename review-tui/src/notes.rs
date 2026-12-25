@@ -1,10 +1,8 @@
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
 };
-use serde::Deserialize;
 use unicode_width::UnicodeWidthChar;
 
 pub struct Styles {
@@ -12,73 +10,6 @@ pub struct Styles {
     pub accent: Style,
     pub muted: Style,
     pub code: Style,
-}
-
-#[derive(Deserialize, PartialEq)]
-pub struct Message {
-    author: String,
-    body: String,
-    role: String,
-}
-
-pub struct Card {
-    pub start: usize,
-    pub end: usize,
-    pub style: Style,
-}
-
-pub fn conversation(
-    context: &str,
-    messages: &[Message],
-    styles: &Styles,
-    width: u16,
-    left: &mut usize,
-) -> (Vec<Line<'static>>, usize, Vec<Card>) {
-    let mut pan = *left;
-    let (mut lines, mut overflow) = render(context, styles, usize::from(width), &mut pan);
-    if messages.is_empty() {
-        *left = pan;
-        return (lines, overflow, Vec::new());
-    }
-    let height = |lines: &[Line<'static>]| {
-        Paragraph::new(lines.to_vec())
-            .wrap(Wrap { trim: false })
-            .line_count(width)
-    };
-    let mut position = height(&lines);
-    let mut cards = Vec::new();
-    for message in messages {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-            position += 1;
-        }
-        let (icon, style) = match message.role.as_str() {
-            "agent" => ("", styles.accent),
-            "github" => ("", styles.muted),
-            _ => ("", styles.heading),
-        };
-        let author = message
-            .author
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut card = vec![Line::styled(format!("{icon} {author}"), style)];
-        let mut pan = *left;
-        let (body, limit) = render(&message.body, styles, usize::from(width), &mut pan);
-        overflow = overflow.max(limit);
-        card.extend(body);
-        card.push(Line::default());
-        let end = position + height(&card).saturating_sub(1);
-        cards.push(Card {
-            start: position,
-            end,
-            style,
-        });
-        lines.extend(card);
-        position = end + 1;
-    }
-    *left = (*left).min(overflow);
-    (lines, overflow, cards)
 }
 
 pub fn preview(markdown: &str) -> String {
@@ -135,9 +66,11 @@ pub fn render(
             .max()
             .unwrap_or(0);
         let pan = (*left).min(block_width.saturating_sub(width));
+        let inset = if block_width + 4 <= width { 2 } else { 0 };
         for &row in block {
             let line = &mut notes.lines[row];
-            line.spans = vec![Span::raw(code_slice(&line.to_string(), pan, width))];
+            let code = code_slice(&line.to_string(), pan, width - inset);
+            line.spans = vec![Span::raw(" ".repeat(inset)), Span::raw(code)];
         }
     }
     (notes.lines, overflow)
@@ -236,7 +169,17 @@ impl Notes<'_> {
             ) => {
                 self.inline.pop();
             }
-            Event::End(TagEnd::Heading(_)) => {
+            Event::End(TagEnd::Heading(level)) => {
+                if level == HeadingLevel::H3 {
+                    if !self.lines.is_empty() {
+                        self.lines.push(Line::default());
+                    }
+                    for span in &mut self.spans {
+                        if span.style.bg.is_none() {
+                            span.content = span.content.to_uppercase().into();
+                        }
+                    }
+                }
                 self.gap();
                 self.inline.pop();
             }
@@ -306,7 +249,7 @@ impl Notes<'_> {
             }
             Event::Code(text) => self.push(text.into_string(), self.styles.code),
             Event::TaskListMarker(checked) => {
-                self.push(if checked { "✓ " } else { "○ " }, self.styles.accent)
+                self.push(if checked { " " } else { "○ " }, self.styles.accent)
             }
             Event::Rule => {
                 self.gap();
@@ -324,44 +267,6 @@ mod tests {
     use ratatui::style::Color;
 
     #[test]
-    fn message_anchors_follow_wrapped_bodies() {
-        use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
-        let styles = Styles {
-            heading: Style::new().fg(Color::Blue),
-            accent: Style::new().fg(Color::Cyan),
-            muted: Style::default(),
-            code: Style::default(),
-        };
-        let messages = [
-            Message {
-                author: "You".into(),
-                body: "A long prompt wraps across more than one row.".into(),
-                role: "user".into(),
-            },
-            Message {
-                author: "Pi".into(),
-                body: "Answer".into(),
-                role: "agent".into(),
-            },
-        ];
-        let width = 18;
-        let (lines, _, cards) = conversation("Review thread", &messages, &styles, width, &mut 0);
-        let area = Rect::new(0, 0, width, 24);
-        let mut buffer = Buffer::empty(area);
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, &mut buffer);
-        for (card, icon, color) in [(&cards[0], "", Color::Blue), (&cards[1], "", Color::Cyan)]
-        {
-            let cell = &buffer[(0, card.start as u16)];
-            assert_eq!(cell.symbol(), icon);
-            assert_eq!(cell.fg, color);
-        }
-        assert!(cards[0].end > cards[0].start + 3);
-        assert_eq!(cards[1].start, cards[0].end + 2);
-    }
-
-    #[test]
     fn pans_code_without_clipping_prose() {
         let styles = Styles {
             heading: Style::default(),
@@ -371,7 +276,7 @@ mod tests {
         };
         let mut left = usize::MAX;
         let (lines, overflow) = render(
-            "Prose stays wrapped.\n\n~~~\n012345界end\n~~~",
+            "Prose stays wrapped.\n\n~~~\n012345界end\n~~~\n\n### Why\n\nDetails",
             &styles,
             4,
             &mut left,
@@ -380,32 +285,7 @@ mod tests {
         assert_eq!(lines[0].to_string(), "Prose stays wrapped.");
         assert_eq!(lines[2].to_string(), " end");
         assert_eq!(lines[2].style.bg, Some(Color::White));
-    }
-
-    #[test]
-    fn pan_keeps_shorter_blocks_and_message_rows_visible() {
-        let styles = Styles {
-            heading: Style::default(),
-            accent: Style::default(),
-            muted: Style::default(),
-            code: Style::default(),
-        };
-        let messages = [Message {
-            author: "Pi".into(),
-            role: "agent".into(),
-            body: "```\nshort\n```\n\n```\n012345678901234567890123456789\n```".into(),
-        }];
-        let (first, _, before) = conversation("Details", &messages, &styles, 16, &mut 0);
-        let mut pan = usize::MAX;
-        let (panned, _, after) = conversation("Details", &messages, &styles, 16, &mut pan);
-        assert_eq!(first.len(), panned.len());
-        assert_eq!(
-            (before[0].start, before[0].end),
-            (after[0].start, after[0].end)
-        );
-        assert!(panned
-            .iter()
-            .any(|line| line.to_string().trim_end() == "short"));
+        assert_eq!(lines[5].to_string(), "WHY");
     }
 
     #[test]
@@ -429,7 +309,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("│ Explanation"));
-        assert!(text.contains("  // *keep literal*\n  call();"));
+        assert!(text.contains("    // *keep literal*\n    call();"));
         assert_eq!(notes[0].spans[0].style.fg, Some(Color::Blue));
         let spans = notes
             .iter()

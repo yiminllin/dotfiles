@@ -14,7 +14,8 @@ function M.open(title, initial, on_save, close_after_save)
   vim.bo[bufnr].filetype = "markdown"
   vim.bo[bufnr].swapfile = false
 
-  local width = math.min(68, math.max(32, vim.api.nvim_win_get_width(source_win) - 4), vim.o.columns - 2)
+  local minimum = vim.w[source_win].review_indicators and 1 or 32
+  local width = math.min(68, math.max(minimum, vim.api.nvim_win_get_width(source_win) - 4), vim.o.columns - 2)
   local origin = vim.fn.win_screenpos(source_win)
   local cursor_row = origin[1] + vim.fn.winline() - 2 + (vim.wo[source_win].winbar ~= "" and 1 or 0)
   local below = vim.o.lines - vim.o.cmdheight - 2 - cursor_row - 1
@@ -104,6 +105,7 @@ function M.open(title, initial, on_save, close_after_save)
   })
   vim.bo[bufnr].modified = false
   vim.cmd.startinsert()
+  return winid
 end
 
 return M

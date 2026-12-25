@@ -143,6 +143,8 @@ local document = {
   },
 }
 local plan = assert(chunks.plan(catalog, document))
+assert(plan.hunk_index[b.id] == 1 and plan.hunk_index[a[1].id] == 2 and plan.hunk_index[a[2].id] == 1,
+  "Hunk positions follow Guide order and restart in each section")
 assert(plan.owner[a[1].id] ~= plan.owner[a[2].id], "one file can belong to multiple semantic chunks")
 for _, kind in ipairs({ "missing", "duplicate", "unknown", "boundary", "dependency" }) do
   local invalid = vim.deepcopy(document)
@@ -279,32 +281,10 @@ assert(chunks.read_count(plan.chunks[1].hunks, state) == 1)
 local winbar = vim.w[win].diffview_review_code_bar.text
 assert(winbar:find("a.lua", 1, true) and not winbar:match("Hunks") and not winbar:match("Sections"),
   "Code headers keep the filename without repeating Guide progress")
-local rail = vim.api.nvim_buf_get_extmarks(
-  vim.api.nvim_win_get_buf(win),
-  vim.api.nvim_create_namespace("diffview_review"),
-  0,
-  -1,
-  { details = true }
-)
-local viewed_rows = vim.tbl_map(function(line)
-  return line - 1
-end, catalog.changed_lines[a[1].id].RIGHT)
-local double_rows = {}
-for _, mark in ipairs(rail) do
-  if vim.trim(mark[4].sign_text or "") == "║" and mark[4].sign_hl_group == "DiffviewReviewActiveGroup" then
-    double_rows[#double_rows + 1] = mark[2]
-  end
-end
-assert(vim.deep_equal(double_rows, viewed_rows), "every changed line in the active viewed hunk has a bright amber double rail")
-for _, mark in ipairs(rail) do
-  if mark[4].sign_hl_group == "DiagnosticOk" then
-    assert(vim.tbl_contains(catalog.changed_lines[a[2].id].RIGHT, mark[2] + 1), "context lines have no gutter marker")
-  end
-end
-assert(vim.w[win].diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true), "A partially viewed file stays yellow")
+assert(vim.w[win].diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true), "A partially viewed file keeps the open badge")
 at_hunk("runtime", a[2])
 toggle_hunk()
-assert(vim.w.diffview_review_code_bar.text:find("%#DiffviewReviewWinbarViewed# ● ", 1, true), "The last viewed hunk turns the file badge green")
+assert(vim.w.diffview_review_code_bar.text:find("%#DiffviewReviewWinbarViewed# ● ", 1, true), "The last viewed hunk fills the file badge")
 toggle_hunk()
 assert(vim.w.diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true), "Unviewing a hunk resets the badge")
 at_hunk("configuration", a[1])

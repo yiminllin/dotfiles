@@ -163,7 +163,7 @@ function M.open(snapshot, target)
                 if not snapshot.keep_focus then vim.api.nvim_set_current_win(win) end
                 local cursor = vim.api.nvim_win_get_cursor(win)
                 if not snapshot.keep_focus or cursor[1] ~= line or cursor[2] ~= 0 then
-                  vim.api.nvim_win_set_cursor(win, { line, 0 })
+                  vim.api.nvim_win_set_cursor(win, { line, target.col or 0 })
                   vim.api.nvim_win_call(win, function()
                     vim.cmd(snapshot.keep_focus and "normal! zv" or "normal! zvzz")
                   end)

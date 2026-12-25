@@ -288,9 +288,9 @@ for _, key in ipairs({ "]t", "[t" }) do
 end
 assert(result(server, "read", whole.id).threads[1].state == "Pending")
 api.nvim_win_set_cursor(0, { 3, 0 })
+press("]u")
+assert(api.nvim_win_get_cursor(0)[1] == 3, "Unread jumps skip acknowledged threads")
 press("]t")
-assert(api.nvim_win_get_cursor(0)[1] == 3, "Native comment jumps skip acknowledged threads")
-press("]c")
 assert(vim.wait(2000, function() return api.nvim_win_get_cursor(0)[1] == 2 end))
 assert(result(server, "cycle_thread", whole.id).threads[1].state == "Done")
 assert(result(server, "read", whole.id).threads[1].state == "Done")
@@ -349,25 +349,175 @@ local function assert_banner(text)
   local function line(win)
     return api.nvim_buf_get_lines(api.nvim_win_get_buf(win), row - 1, row, false)[1]
   end
-  assert(line(panes[1]):find(text, 1, true) and line(panes[2]) == "", "The file banner has one label across both panes")
+  local item = require("utils.diffview_review_first_pass").rows[api.nvim_win_get_buf(panes[1])][row]
+  assert(item.file and (item.file.status .. "   " .. item.file.name):find(text, 1, true))
+  assert(line(panes[1]) == "" and line(panes[2]) == "", "File labels stay out of the code")
 end
 assert(not explorer(), "Scrollview has no separate Files split")
 assert_balanced()
 assert_banner("a.lua")
 local bar =
   api.nvim_eval_statusline(vim.wo.winbar, { winid = api.nvim_get_current_win(), use_winbar = true, maxwidth = 60 }).str
-assert(bar:find(string.rep("█", 12) .. string.rep("░", 12) .. "  1/2", 1, true))
+assert(bar:find("1/2", 1, true))
 local narrow =
   api.nvim_eval_statusline(vim.wo.winbar, { winid = api.nvim_get_current_win(), use_winbar = true, maxwidth = 22 }).str
 assert(narrow:find("1/2", 1, true))
 local before, after = unpack(code_panes())
+local function highlighted_word(win, group)
+  local buf = api.nvim_win_get_buf(win)
+  local marks = api.nvim_buf_get_extmarks(buf, api.nvim_get_namespaces().DiffviewReviewFirstPass, 0, -1, { details = true })
+  for _, mark in ipairs(marks) do
+    if mark[4].hl_group == group then
+      return api.nvim_buf_get_text(buf, mark[2], mark[3], mark[2], mark[4].end_col, {})[1]
+    end
+  end
+end
+assert(highlighted_word(before, "DiffviewLeftDiffText") == "base")
+assert(highlighted_word(after, "DiffviewRightDiffText") == "two")
+
+-- Use a split in place of the terminal so this test also runs without the Rust binary.
+do
+  local group = api.nvim_create_augroup("TestReviewIndicators", {})
+  local dock = api.nvim_open_win(api.nvim_create_buf(false, true), false, { split = "left", win = after, width = 42 })
+  vim.wo[dock].winbar = " Review "
+  local host = { win = dock }
+  local indicators = require("utils.diffview_review_indicators")
+  host.progress = indicators.progress({ hunks = { { id = "a" }, { id = "b" } } },
+    { read_hunks = { a = true } }, {
+      section_rail = {
+        { title = "Behavior", active = true, total = 1, done = 1, weight = 2 },
+        { title = "Tests", total = 1, done = 0, weight = 1 },
+      },
+      threads = { { state = "Unread", unread = 1 }, { state = "Done", unread = 0 } },
+    })
+  host.progress.position = { 3, 5 }
+  indicators.attach(host, group)
+  for _, win in ipairs({ before, after }) do
+    vim.b[api.nvim_win_get_buf(win)].review_indicators = { { line = 2, last = 2, count = 1 } }
+  end
+  host.refresh_indicators()
+  local function overlay()
+    return vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
+      return api.nvim_win_get_config(win).win == dock
+    end)
+  end
+  assert(vim.wait(1000, overlay))
+  local function pane_label(win)
+    return vim.trim(api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true }).str)
+  end
+  assert(pane_label(before) == "Before" and pane_label(after) == "AFTER")
+  assert(pane_label(dock):find("a.lua", 1, true))
+  local function highlighted(win)
+    return vim.wo[win].winhighlight:find("WinSeparator:DiffviewReviewFocusBorder", 1, true)
+      and vim.wo[win].fillchars:find("vert:┃", 1, true)
+  end
+  assert(not highlighted(before) and highlighted(dock))
+  local ns = api.nvim_get_namespaces().DiffviewReviewIndicators
+  local function overlay_text()
+    local rows, colors = {}, {}
+    local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(overlay()), ns, 0, -1, { details = true })
+    for _, mark in ipairs(marks) do
+      local span = mark[4].virt_text[1]
+      rows[span[1]], colors[span[1]] = mark[2], span[2]
+    end
+    return rows, colors, marks
+  end
+  local header, colors, marks = overlay_text()
+  assert(header.Behavior == 0 and header["●"] == 1 and header[" 1"] == 3 and not header["50%"])
+  local deletions = vim.w[after].review_deletions
+  vim.w[after].review_deletions = { 1, 2 }
+  host.refresh_indicators(true)
+  local pinned = overlay_text()
+  assert(pinned.Behavior == 0 and pinned["●"] == 1 and pinned[" 1"] == 3)
+  assert(pinned["− Removed lines"] >= 4, "Deletion labels must not displace the header")
+  vim.w[after].review_deletions = deletions
+  host.refresh_indicators(true)
+  local function bounds(row)
+    local first, last = math.huge, 0
+    for _, mark in ipairs(marks) do
+      local text = mark[4].virt_text[1][1]
+      if mark[2] == row and (text == "●" or text:find("─") or text:find("━")) then
+        local col = mark[4].virt_text_win_col
+        first, last = math.min(first, col), math.max(last, col + vim.fn.strdisplaywidth(text))
+      end
+    end
+    return { first, last }
+  end
+  assert(vim.deep_equal(bounds(header["●"]), bounds(header["●"] + 1)), "Both tracks share their endpoints")
+  assert(colors["● 1"] == "DiffviewReviewUnreadCount" and colors[" 1"] == "DiffviewReviewOpenCount")
+  assert(colors[" 1"] == "DiffviewReviewDoneCount")
+  assert(vim.iter(marks):any(function(mark)
+    return mark[4].virt_text[1][1] == "+ 2"
+      and api.nvim_buf_get_lines(api.nvim_win_get_buf(after), mark[2], mark[2] + 1, false)[1] == "  return 'two'"
+  end), "The middle change marker aligns with the unprefixed source line")
+  for win, label in pairs({ [before] = "┤  1", [after] = " 1 ├" }) do
+    assert(header[label], label)
+    vim.b[api.nvim_win_get_buf(win)].review_indicators = nil
+  end
+  local cursor, selected = api.nvim_win_get_cursor(after), nil
+  local inline = require("utils.diffview_review_inline")
+  inline.pick(host, { { label = "First", comment = 1 }, { label = "Second", comment = 2 } },
+    function(item) selected = item end, function() error("Unexpected new note") end)
+  assert(vim.wait(1000, function()
+    return overlay_text()["[2] Second"]
+  end), "Numbered choices appear in the middle pane")
+  press("2")
+  assert(selected == 2 and not host.inline and api.nvim_get_current_win() == after)
+  assert(vim.deep_equal(api.nvim_win_get_cursor(after), cursor), "Picking a thread preserves the code cursor")
+  inline.open(host, {
+    id = "example", unread = 0,
+    messages = require("utils.diffview_review_threads").messages({
+      author = "vscode", body = "First line\nSecond line", replies = { { author = "Pi", body = "Reply" } },
+    }),
+  })
+  assert(vim.wait(1000, function()
+    local _, styles = overlay_text()
+    return not styles["+ 2"] and not styles["●"]
+      and styles["╭ "] and styles["├ "] and styles.Reply and styles["󰀄"] and styles["󰚩"] and styles["󰀄"] ~= styles["󰚩"]
+  end), "The inline conversation includes replies")
+  local messages = require("utils.diffview_review_threads").messages({
+    body = "Question?", replies = { { body = "Older" }, { body = "Middle" }, { body = "Recent" }, { body = "Latest" } },
+  })
+  messages[2].unread, messages[5].unread = true, true
+  local seen = {}
+  function host.handle(request)
+    assert(request.op == "read")
+    for _, i in ipairs(request.visible) do
+      seen[i], messages[i].unread = true, false
+    end
+    return {}
+  end
+  inline.open(host, { id = "long", messages = messages, unread = 2 })
+  assert(vim.wait(1000, function() return seen[5] end))
+  local compact = overlay_text()
+  assert(compact["Question?"] and compact.Recent and compact.Latest and not compact.Older and not compact.Middle)
+  assert(not seen[2] and compact.Latest - compact.Recent >= 3, "Hidden replies stay unread and messages have space")
+  press("]m")
+  assert(vim.wait(1000, function() return seen[2] and overlay_text().Older end))
+  press("za")
+  assert(vim.wait(1000, function() return not overlay_text().Older end))
+  assert(api.nvim_get_current_win() == after, "Inline comments leave focus on code")
+  api.nvim_set_current_win(dock)
+  assert(vim.wait(1000, function() return not overlay() and vim.wo[dock].winbar:find("DiffviewReviewPaneActive", 1, true) end))
+  assert(highlighted(before) and highlighted(dock))
+  api.nvim_set_current_win(before)
+  assert(vim.wait(1000, function() return highlighted(before) and not highlighted(dock) end))
+  api.nvim_set_current_win(after)
+  assert(vim.wait(1000, function() return not highlighted(before) and highlighted(dock) end))
+  assert(not vim.wo[before].winhighlight:find("DiffviewReviewBeforeWord", 1, true))
+  api.nvim_win_close(dock, true)
+  assert(vim.wait(1000, function() return not vim.w[after].review_indicators end))
+  api.nvim_del_augroup_by_id(group)
+  api.nvim_set_current_win(after)
+end
 assert_focused_header(after, true)
 assert_focused_header(before, false)
 api.nvim_set_current_win(before)
 assert_focused_header(before, true)
 assert_focused_header(after, false)
-assert(vim.wo[before].winhighlight:find("WinSeparator:DiagnosticHint", 1, true))
+assert(vim.wo[before].winhighlight:find("DiffviewReviewBeforeWord", 1, true))
 api.nvim_set_current_win(after)
+assert(not vim.wo[before].winhighlight:find("DiffviewReviewBeforeWord", 1, true))
 local after_only_key = (vim.g.mapleader or "\\") .. "gdo"
 press(after_only_key)
 assert(api.nvim_win_get_config(before).hide and api.nvim_get_current_win() == after)
@@ -385,34 +535,45 @@ local function assert_native_section(id, text)
 end
 assert(result(server, "jump", "file:new.lua"))
 assert_banner("new.lua")
+press("[r")
+assert(api.nvim_get_current_line():find("return 'two'", 1, true))
+press("]r")
+assert(api.nvim_get_current_line():find("return 'rename'", 1, true))
+api.nvim_win_set_cursor(0, { api.nvim_win_get_cursor(0)[1], 5 })
+press("<leader><Tab>")
+assert_native_section("rename", "return 'rename'")
+assert(api.nvim_win_get_cursor(0)[2] == 5)
 press("]r")
 assert_native_section("behavior", "return 'two'")
-assert(route.mode == "guide" and route.id:match("^section:behavior:") and not route.stay_in_code)
+assert(route.mode == "guide" and route.id:match("^section:behavior:") and route.stay_in_code)
 local native_before = lib.get_current_view().cur_layout.a.id
 press(after_only_key)
 assert(api.nvim_win_get_config(native_before).hide)
 press(after_only_key)
 assert(not api.nvim_win_get_config(native_before).hide)
-press("]r")
-assert_native_section("rename", "return 'rename'")
-press("]r")
-assert_banner("new.lua")
 press("[r")
 assert_native_section("rename", "return 'rename'")
-press("[r")
-assert_native_section("behavior", "return 'two'")
-press("[r")
-assert_banner("new.lua")
+api.nvim_set_current_win(lib.get_current_view().cur_layout.a.id)
+api.nvim_win_set_cursor(0, { 2, 4 })
+press("<leader><Tab>")
+assert(api.nvim_get_current_line():find("return 'base'", 1, true) and api.nvim_win_get_cursor(0)[2] == 4)
+press("<leader><Tab>")
+assert_native_section("rename", "return 'base'")
+assert(api.nvim_get_current_win() == lib.get_current_view().cur_layout.a.id)
+api.nvim_set_current_win(lib.get_current_view().cur_layout.b.id)
+press("<leader><Tab>")
+assert(api.nvim_get_current_line():find("return 'rename'", 1, true))
 local overview_tab, overview_win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
 assert(result(server, "continuous"))
 assert(api.nvim_get_current_tabpage() == overview_tab and api.nvim_get_current_win() == overview_win,
   "Reopening the pinned patch reuses the existing tab and code window")
 press("gg]c")
 local first_change = api.nvim_win_get_cursor(0)[1]
-assert(api.nvim_get_current_line():find("+  return 'two'", 1, true))
-assert(result(server, "snapshot").guide_cursor == "overview", "Scrollview keeps Guide on Overview")
+assert(api.nvim_get_current_line():find("  return 'two'", 1, true))
+local scroll_guide = result(server, "snapshot")
+assert(scroll_guide.guide_cursor == guide[3].id and scroll_guide.guide[3].distance == 0, "Guide follows the Scrollview hunk")
 press("<Tab>")
-assert(api.nvim_get_current_line():find("+  return 'rename'", 1, true))
+assert(api.nvim_get_current_line():find("  return 'rename'", 1, true))
 assert(vim.w.diffview_review_code_bar.text:find("2/2", 1, true))
 for _, win in ipairs(code_panes()) do
   assert(api.nvim_win_get_cursor(win)[1] == api.nvim_win_get_cursor(0)[1], "hunk jump aligns both panes")
@@ -428,14 +589,11 @@ api.nvim_del_autocmd(count_enters)
 assert(tab_enters == 0, "Marking a hunk in Scrollview never switches tabs")
 local rail = result(server, "snapshot").section_rail
 assert(rail[1].done + rail[2].done == 1, "Scrollview updates Guide progress")
-local hunk_marks = api.nvim_get_namespaces().DiffviewReviewFirstPassHunks
-for _, win in ipairs(code_panes()) do
-  local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), hunk_marks,
-    { first_change - 1, 0 }, { first_change - 1, -1 }, { details = true })
-  assert(vim.iter(marks):any(function(mark)
-    return vim.trim(mark[4].sign_text or "") == "║" and mark[4].sign_hl_group == "DiffviewReviewActiveGroup"
-  end), "Scrollview updates the viewed rail on both sides without reopening")
-end
+press("<leader><Tab>")
+assert_native_section("behavior", "return 'two'")
+assert(result(server, "snapshot").guide[3].viewed)
+press("<leader><Tab>")
+assert(vim.w.diffview_review_code_bar.text:find("", 1, true), "The viewed file is marked in the header")
 press((vim.g.mapleader or "\\") .. "gdv")
 assert(result(server, "jump", "file:a.lua"))
 assert_banner("a.lua")
@@ -448,6 +606,8 @@ assert(
   "First Pass retains source syntax over the diff"
 )
 press("q")
+assert(api.nvim_get_current_tabpage() == overview_tab, "q must not close Scrollview")
+press("<leader><Tab>")
 local pass = result(server, "expand", first_pass[2].id).first_pass
 assert(api.nvim_get_current_tabpage() == tab, "Expanding counts must not leave Diffview")
 local opened = result(server, "jump", first_pass[2].id)
@@ -475,8 +635,8 @@ assert(vim.bo.buftype ~= "acwrite", "Hunk metadata cannot accept notes")
 local rows = api.nvim_buf_get_lines(0, 0, -1, false)
 local change, rename
 for i, text in ipairs(rows) do
-  change = change or (text:find("+  return 'one'", 1, true) and i)
-  rename = rename or (text:find("+  return 'rename'", 1, true) and i)
+  change = change or (text:find("  return 'one'", 1, true) and i)
+  rename = rename or (text:find("  return 'rename'", 1, true) and i)
 end
 assert(change and rename and rename > change)
 vim.o.lines = 12
@@ -498,6 +658,8 @@ comment("First commit, after", "Vj")
 local note_marks =
   api.nvim_buf_get_extmarks(0, api.nvim_get_namespaces().DiffviewReviewFirstPassComments, 0, -1, { details = true })
 assert(#note_marks == 2 and note_marks[1][2] == change - 1)
+assert(vim.deep_equal(vim.b.review_indicators, { { line = change, last = change + 1, count = 1, unread = 1, attention = false, done = false, busy = false } }),
+  "A multi-line comment retains both ends of its range")
 assert(vim.trim(note_marks[1][4].sign_text) == "╭󰌾" and vim.trim(note_marks[2][4].sign_text) == "╰")
 assert(note_marks[1][4].sign_hl_group == "DiffviewReviewPatchNote" and not note_marks[1][4].virt_lines)
 api.nvim_set_current_win(left)
@@ -509,7 +671,7 @@ local thread = assert(vim.iter(notes):find(function(row)
 end))
 assert(#notes == 3 and not thread.replyable and thread.kind == "note" and thread.state == "Unread")
 press("C")
-assert(route.mode == "read_thread" and route.id == thread.id, "First Pass routes to the commit note under the cursor")
+assert(route.mode == "read_thread" and route.id == thread.id and route.stay_in_code, "First Pass routes to the commit note under the cursor")
 local function count_rename_markers()
   return #api.nvim_buf_get_extmarks(0, api.nvim_get_namespaces().DiffviewReviewFirstPassComments,
     { rename - 1, 0 }, { rename - 1, -1 }, {})
@@ -523,8 +685,8 @@ local last_error = vim.v.errmsg
 press("[r]r")
 assert(vim.v.errmsg == last_error, "With no sections in the patch, the keys do not fall through to spell checking")
 assert(result(server, "jump", thread.id))
-assert(vim.w.diffview_review_code_bar.text:find("‹ Before", 1, true))
-assert(api.nvim_get_current_line():find("-  return 'base'", 1, true))
+assert(vim.w.diffview_review_code_bar.text:find("Before", 1, true))
+assert(api.nvim_get_current_line():find("  return 'base'", 1, true))
 local state = vim.json.decode(table.concat(vim.fn.readfile(state_path), "\n"))
 local saved = state.first_pass_comments[base .. ".." .. two]
 assert(#state.comments == 1 and #saved == 2)
@@ -532,7 +694,7 @@ assert(saved[1].commit == one and saved[1].side == "RIGHT" and saved[1].end_line
 assert(saved[2].file == "old.lua" and saved[2].side == "LEFT")
 
 assert(result(server, "jump", "commit:range"))
-press("jj")
+press("3j")
 comment("All changes note")
 local range_snapshot = result(server, "snapshot")
 assert(range_snapshot.guide[1].section_pos == 0 and #range_snapshot.section_rail == 2)
@@ -551,7 +713,7 @@ end
 assert(patch_note_ids[whole.id], "Continuous diff must show the native Diffview note")
 local continuous_tab = api.nvim_get_current_tabpage()
 local scroll_win = api.nvim_get_current_win()
-assert(result(server, "snapshot").guide_cursor == "overview")
+assert(result(server, "snapshot").scrollview)
 assert(api.nvim_get_current_tabpage() == continuous_tab and api.nvim_get_current_win() == scroll_win)
 assert(result(server, "jump", whole.id) and api.nvim_get_current_tabpage() == continuous_tab)
 local source = api.nvim_get_current_win()
@@ -562,7 +724,8 @@ assert(api.nvim_get_current_tabpage() == continuous_tab and api.nvim_get_current
 assert(vim.deep_equal(cursor, api.nvim_win_get_cursor(source)))
 local native = vim.json.decode(table.concat(vim.fn.readfile(state_path), "\n")).comments[1]
 assert(#native.replies == 1 and native.replies[1].body == "Reply from Continuous diff")
-assert(result(server, "jump", guide[3].id))
+assert(result(server, "jump", guide[3].id) and api.nvim_get_current_tabpage() == continuous_tab)
+press("<leader><Tab>")
 assert(result(server, "jump", range_note.id) and api.nvim_get_current_tabpage() == tab)
 
 local other_tab, other = open(one, two, "Second review")
@@ -591,6 +754,13 @@ assert(
 assert(result(grouped, "snapshot").guide[3].viewed, "Navigation preserves viewed status")
 local cleared = result(grouped, "set_viewed", rows[3].id, false).guide
 assert(not cleared[3].viewed and not cleared[4].viewed)
+assert(result(grouped, "jump", rows[4].id))
+assert(vim.wait(2000, function() return api.nvim_get_current_line():find("return 'rename'", 1, true) end))
+comment("Preview across files")
+local cross_file = result(grouped, "snapshot").threads[1]
+assert(result(grouped, "jump", rows[3].id))
+assert(vim.wait(2000, function() return api.nvim_get_current_line():find("return 'two'", 1, true) end))
+api.nvim_win_set_cursor(0, { 3, 1 })
 local preview_view = lib.get_current_view()
 local guide_focus = api.nvim_open_win(api.nvim_create_buf(false, true), true, {
   relative = "editor", row = 1, col = 1, width = 15, height = 2,
@@ -598,13 +768,32 @@ local guide_focus = api.nvim_open_win(api.nvim_create_buf(false, true), true, {
 local function preview(id)
   assert(result(grouped, "preview", id) == true)
 end
+local function preview_marks(win)
+  return api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), api.nvim_get_namespaces().DiffviewReviewPreview, 0, -1, { details = true })
+end
+preview(cross_file.id)
+assert(vim.wait(2000, function()
+  return preview_view.cur_entry.path == "new.lua" and #preview_marks(preview_view.cur_layout.b.id) > 0
+end, 20), "Thread preview loads and highlights the other file")
+assert(api.nvim_get_current_win() == guide_focus)
+local preview_state = result(grouped, "snapshot")
+assert(preview_state.threads[1].unread == 1 and not preview_state.guide[4].viewed)
+assert(result(grouped, "return_code"))
+assert(vim.wait(2000, function()
+  local win = preview_view.cur_layout.b.id
+  return preview_view.cur_entry.path == "a.lua" and vim.deep_equal(api.nvim_win_get_cursor(win), { 3, 1 })
+    and #preview_marks(win) == 0
+end, 20), "Cancel restores the original file and cursor")
 preview(rows[4].id)
-assert(vim.wait(2000, function() return preview_view.cur_entry.path == "new.lua" end, 20))
+assert(vim.wait(2000, function()
+  return preview_view.cur_entry.path == "new.lua" and #preview_marks(preview_view.cur_layout.b.id) > 0
+end, 20), "Guide previews highlight the selected hunk")
 assert(api.nvim_get_current_win() == guide_focus, "Preview must not focus pinned code")
 preview(rows[3].id)
 preview("overview")
 vim.wait(100, function() return preview_view.cur_entry.path == "a.lua" end, 10)
 assert(preview_view.cur_entry.path == "new.lua", "Overview cancels a pending code preview")
+assert(#preview_marks(preview_view.cur_layout.b.id) == 0 and #preview_marks(preview_view.cur_layout.a.id) == 0)
 preview(rows[3].id)
 assert(vim.wait(2000, function()
   return result(grouped, "snapshot").guide_cursor == rows[3].id
@@ -640,12 +829,7 @@ vim.o.lines = 30
 local _, tree, tree_state = open(two, tree_head, "Tree")
 assert(result(tree, "continuous"))
 assert(not explorer())
-assert_banner("▰ 1/3  A  │  a.lua")
-local banner_marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(code_panes()[1]),
-  api.nvim_get_namespaces().DiffviewReviewFirstPass, 0, -1, { details = true })
-assert(vim.iter(banner_marks):any(function(mark)
-  return mark[2] == 0 and mark[4].hl_group == "DiagnosticOk"
-end), "The added-file badge is green in the banner")
+assert_banner("A   a.lua")
 local function file_row(id)
   return vim.iter(result(tree, "snapshot").guide):find(function(row) return row.id == id end)
 end
@@ -656,12 +840,12 @@ assert(file_row(folder_id).indent == 1 and parent.indent == 3 and child.indent =
 assert(child.viewed == false)
 assert(result(tree, "jump", folder_id))
 assert(not file_row(file_id), "Folding a folder hides its files")
-press("q")
+press("<leader><Tab>")
 assert(result(tree, "continuous"))
 assert(not file_row(file_id), "Folder folds survive reopening Scrollview")
 assert(result(tree, "jump", folder_id))
 assert(result(tree, "jump", file_id))
-assert_banner("▰ 1/3  A  │  a.lua")
+assert_banner("A   a.lua")
 comment("Inspect this whole file")
 assert(file_row(file_id).label:find("󰌾 a.lua", 1, true))
 local file_note_namespace = api.nvim_get_namespaces().DiffviewReviewFirstPassComments
@@ -674,21 +858,14 @@ end
 local snapshot = result(tree, "snapshot")
 local file_note = snapshot.threads[1]
 assert(file_note.label:find("src/shared/c/a.lua · file note", 1, true))
-assert(snapshot.thread_tree[1].label == "src/shared/c/" and snapshot.thread_tree[1].indent == 0)
-assert(snapshot.thread_tree[2].label == "a.lua" and snapshot.thread_tree[2].indent == 1)
-assert(snapshot.thread_tree[3].id == file_note.id and snapshot.thread_tree[3].indent == 2)
+assert(snapshot.thread_tree[1].label == "src/shared/c/a.lua")
+assert(snapshot.thread_tree[2].id == file_note.id and snapshot.thread_tree[2].message_count == 1)
+assert(not snapshot.thread_tree[2].messages, "The index only needs summaries")
 press("C")
-assert(route.mode == "read_thread" and route.id == file_note.id and not route.stay_in_code)
-assert_banner("▰ 1/3  A  │  a.lua")
+assert(route.mode == "read_thread" and route.id == file_note.id and route.stay_in_code)
+assert_banner("A   a.lua")
 assert(result(tree, "jump", "file:src/shared/d/B.lua"))
-assert_banner("2/3  A  │  B.lua")
-local landing = api.nvim_get_namespaces().DiffviewReviewFileLanding
-vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
-local marks = api.nvim_buf_get_extmarks(0, landing, 0, -1, { details = true })
-local cursor_row = api.nvim_win_get_cursor(0)[1] - 1
-assert(#marks == 2 and marks[1][2] == cursor_row and marks[2][2] == cursor_row)
-assert(vim.iter(marks):any(function(mark) return mark[4].line_hl_group == "DiffviewReviewFileLanding" end))
-assert(vim.iter(marks):any(function(mark) return vim.trim(mark[4].sign_text or "") == "→" end))
+assert_banner("A   B.lua")
 local review_lsp = require("utils.diffview_review_lsp")
 local request = review_lsp.request
 local calls = {}
@@ -746,7 +923,7 @@ assert(api.nvim_get_current_line():find("return 1", 1, true))
 press("]c]c")
 assert(api.nvim_get_current_line():find("return 2", 1, true), "Hunk cycling wraps to the first file")
 press("]t")
-assert_banner("▰ 1/3  A  │  a.lua")
+assert_banner("A   a.lua")
 vim.api.nvim_exec_autocmds("CursorHold", {})
 local preview = vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
   local config = api.nvim_win_get_config(win)
@@ -754,7 +931,7 @@ local preview = vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
 end)
 assert(not preview, "inline comment previews stay disabled")
 assert(result(tree, "jump", file_note.id))
-assert_banner("▰ 1/3  A  │  a.lua")
+assert_banner("A   a.lua")
 press((vim.g.mapleader or "\\") .. "gda")
 assert(vim.api.nvim_get_current_line() == "", "The file banner opens a new private note")
 vim.cmd("q!")
@@ -774,11 +951,11 @@ assert(vim.tbl_contains(scoped.guide[2].detail, "0 of 1 viewed"))
 assert(result(tree, "jump", scoped.guide[2].id))
 assert(api.nvim_get_current_line():find("return 3", 1, true), "An excluded section opens in the full patch")
 local scroll_tab, scroll_row = api.nvim_get_current_tabpage(), api.nvim_win_get_cursor(0)[1]
-press("]r[r")
+press("<leader><Tab>]r[r")
 assert(api.nvim_get_current_tabpage() == scroll_tab and api.nvim_win_get_cursor(0)[1] == scroll_row,
   "When scope is empty, section keys do not jump within Scrollview")
-press("q")
-assert(api.nvim_get_current_tabpage() == owner)
+api.nvim_set_current_tabpage(owner)
+api.nvim_set_current_win(lib.get_current_view().cur_layout:get_main_win().id)
 assert(vim.wait(3000, function()
   return lib.get_current_view().files:len() == 0 and api.nvim_buf_get_name(0) == "diffview://null"
 end, 20), "Native Diffview applies the pending scope on return")
@@ -852,7 +1029,7 @@ local control_path = vim.fs.dirname(tree_state) .. "/agent-controls/waiting-fixt
 assert(vim.wait(1000, function() return vim.fn.filereadable(control_path) == 1 end))
 assert(vim.json.decode(vim.fn.readfile(control_path)[1]).value == "B.lua")
 vim.ui.select = select
-press("q")
+press("<leader><Tab>")
 tree.dispose()
 tree.close()
 vim.cmd.DiffviewClose()
@@ -883,6 +1060,12 @@ assert(vim.iter(marks):any(function(mark)
 end), "A deletion-only hunk is visible as a marker on After")
 press((vim.g.mapleader or "\\") .. "gdv")
 assert(result(removal, "snapshot").guide[3].viewed, "The deletion marker is a navigable hunk")
+assert(result(removal, "continuous"))
+local scroll_tab = api.nvim_get_current_tabpage()
+press((vim.g.mapleader or "\\") .. "gdx")
+assert(not api.nvim_tabpage_is_valid(scroll_tab) and not api.nvim_tabpage_is_valid(deletion_view.tabpage),
+  "Close both Scrollview and the owning Diffview")
+assert(api.nvim_tabpage_is_valid(tab) and api.nvim_tabpage_is_valid(other_tab))
 removal.dispose()
 removal.close()
 print("diffview_review_tui: socket isolation, native guide actions, commit patch and comment round trip passed")

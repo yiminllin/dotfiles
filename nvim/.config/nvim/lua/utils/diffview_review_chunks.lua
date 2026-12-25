@@ -32,6 +32,7 @@ function M.parse(names, patch, base, head, keep_patches)
   end
   local catalog =
     { context = { base_oid = base, head_oid = head }, hunks = {}, by_id = {}, change_starts = {}, changed_lines = {} }
+  catalog.positions, catalog.rows = {}, 0
   for file_index, lines in ipairs(sections) do
     local file, hunks, current = files[file_index], {}, nil
     local attributes, submodule = {}, false
@@ -79,6 +80,8 @@ function M.parse(names, patch, base, head, keep_patches)
     elseif #attributes > 0 then
       hunks[1].file_change = table.concat(attributes, " · ")
     end
+    local positions = { LEFT = {}, RIGHT = {}, start = catalog.rows + 1 }
+    catalog.positions[file.path] = positions
     for _, hunk in ipairs(hunks) do
       hunk.id = "h-"
         .. vim.fn
@@ -87,8 +90,13 @@ function M.parse(names, patch, base, head, keep_patches)
       if hunk.kind == "hunk" then
         local left, right = hunk.left_start, hunk.right_start
         local starts, changed = {}, { LEFT = {}, RIGHT = {} }
+        local before, after = catalog.rows, catalog.rows
         for index = 2, #hunk.patch do
           local marker = hunk.patch[index]:sub(1, 1)
+          -- Align each replacement block as one side-by-side run.
+          if marker == " " then
+            before, after = math.max(before, after), math.max(before, after)
+          end
           if marker == "-" then
             starts.LEFT = starts.LEFT or left
             table.insert(changed.LEFT, left)
@@ -97,14 +105,21 @@ function M.parse(names, patch, base, head, keep_patches)
             table.insert(changed.RIGHT, right)
           end
           if marker == " " or marker == "-" then
+            before = before + 1
+            positions.LEFT[left] = before
             left = left + 1
           end
           if marker == " " or marker == "+" then
+            after = after + 1
+            positions.RIGHT[right] = after
             right = right + 1
           end
         end
         catalog.change_starts[hunk.id] = starts
         catalog.changed_lines[hunk.id] = changed
+        catalog.rows = math.max(before, after)
+      else
+        catalog.rows = catalog.rows + 1
       end
       if not keep_patches then
         hunk.patch = nil
@@ -112,6 +127,7 @@ function M.parse(names, patch, base, head, keep_patches)
       if catalog.by_id[hunk.id] then
         return nil, "Duplicate hunk identity"
       end
+      positions[#positions + 1] = { last = catalog.rows, id = hunk.id }
       catalog.by_id[hunk.id] = hunk
       table.insert(catalog.hunks, hunk)
     end
@@ -199,7 +215,7 @@ function M.plan(catalog, guide)
   if type(guide.chunks) ~= "table" or (#guide.chunks == 0 and #catalog.hunks > 0) then
     return nil, "No section plan yet; generate/update the guide"
   end
-  local plan = { chunks = {}, by_id = {}, owner = {}, hunk_group = {} }
+  local plan = { chunks = {}, by_id = {}, owner = {}, hunk_index = {} }
   for _, raw in ipairs(guide.chunks) do
     if
       type(raw) ~= "table"
@@ -239,7 +255,7 @@ function M.plan(catalog, guide)
       end
     end
     local notes = type(raw.hunk_notes) == "table" and raw.hunk_notes or {}
-    for _, id in ipairs(raw.hunks) do
+    for index, id in ipairs(raw.hunks) do
       if type(id) ~= "string" or not catalog.by_id[id] then
         return nil, "Unknown hunk ID: " .. tostring(id)
       end
@@ -247,8 +263,8 @@ function M.plan(catalog, guide)
         return nil, "Hunk assigned more than once: " .. id
       end
       plan.owner[id] = chunk.id
+      plan.hunk_index[id] = index
       local hunk = catalog.by_id[id]
-      plan.hunk_group[id] = "file:" .. chunk.id .. "\0" .. hunk.path
       table.insert(chunk.hunks, hunk)
       local note = notes[id]
       if type(note) == "table" then
@@ -270,7 +286,6 @@ function M.plan(catalog, guide)
           return nil, "Related changes must use distinct hunks from their section: " .. chunk.title
         end
         grouped[id], members[id] = true, true
-        plan.hunk_group[id] = "related:" .. group.hunks[1]
       end
       local story = explanation(catalog, group, function(item)
         return members[item.hunk] and item.hunk or nil

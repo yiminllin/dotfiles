@@ -42,10 +42,9 @@ function M.visible(ctx, chunk)
   if not scope or not scope.enabled then
     return chunk.hunks
   end
-  local codeowners = require("utils.codeowners")
   for _, hunk in ipairs(chunk.hunks) do
     if paths[hunk.path] == nil then
-      paths[hunk.path] = codeowners.owned_by(scope.rules, hunk.path, "@ZiplineTeam/phoenix-reviewers")
+      paths[hunk.path] = scope_view.includes(scope, hunk.path)
     end
     if paths[hunk.path] then
       table.insert(result, hunk)
@@ -194,8 +193,8 @@ function M.apply(ctx)
     vim.api.nvim_win_call(win, function()
       local position = vim.fn.winsaveview()
       vim.wo.foldmethod, vim.wo.foldenable, vim.wo.foldlevel = "manual", true, 0
-      vim.wo.foldcolumn, vim.wo.foldminlines = "1", 0
-      vim.wo.foldtext = "printf('… %d lines outside active section …', v:foldend-v:foldstart+1)"
+      vim.wo.foldcolumn, vim.wo.foldminlines = "0", 0
+      vim.wo.foldtext = "' '"
       vim.cmd("normal! zE")
       for _, range in ipairs(hidden) do
         vim.cmd(range[1] .. "," .. range[2] .. "fold")
@@ -394,7 +393,7 @@ function M.activate(ctx, id, hunk_id, state, source, keep_focus, on_open)
         require("utils.diffview_review_tui").after_only(left, right, true)
       end
       if on_open then
-        on_open()
+        on_open(win)
       end
     end,
   }, target)

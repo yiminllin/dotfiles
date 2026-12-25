@@ -115,8 +115,10 @@ def nvim():
         blue/-/underline DiagnosticUnderlineInfo
         teal/-/underline DiagnosticUnderlineHint
         green/-/underline DiagnosticUnderlineOk
-        -/green_wash DiffAdd DiffviewDiffAdd
-        -/red_wash DiffDelete DiffviewDiffDelete DiffviewDiffAddAsDelete
+        -/green_wash DiffAdd
+        -/review_added DiffviewDiffAdd
+        -/red_wash DiffDelete DiffviewDiffDelete DiffviewReviewBeforeLine
+        -/review_removed DiffviewReviewRemovedLine
         -/amber_wash DiffChange DiffviewDiffChange
         -/blue_wash DiffviewReviewSourceRange
         -/paper SnacksDiffContext
@@ -125,18 +127,35 @@ def nvim():
         red/red_wash SnacksDiffDeleteLineNr
         ink_strong/surface/bold SnacksDiffHeader
         amber/amber_wash/bold DiffText
-        ink_strong/green_highlight/bold DiffTextAdd DiffviewDiffText DiffviewRightDiffText
-        ink_strong/red_highlight/bold DiffviewLeftDiffText
+        ink_strong/green_highlight/bold DiffTextAdd DiffviewDiffText
+        ink_strong/review_added_word/bold DiffviewRightDiffText
+        secondary/review_removed_word DiffviewLeftDiffText
+        ink_strong/red_highlight/bold DiffviewReviewBeforeWord
+        secondary/paper DiffviewReviewContext
+        muted/paper DiffviewReviewGutter
+        green/review_added DiffviewReviewAdded
+        copper/review_removed DiffviewReviewRemoved
+        ink/-/bold DiffviewReviewCurrentNumber DiffviewReviewAttention
+        -/cursor_line DiffviewReviewCursor
+        -/review_preview DiffviewReviewPreview
+        -/blue_wash DiffviewReviewPreviewPeer
+        disabled/- DiffviewReviewPreviewMuted
+        muted/paper DiffviewReviewFold
+        ink/surface/bold DiffviewReviewFocusedWinbar
+        blue/blue_wash/bold,underline DiffviewReviewPaneActive
+        blue/-/bold DiffviewReviewFocusBorder
+        muted/surface DiffviewReviewPaneIdle
+        teal/-/bold DiffviewReviewUnreadCount
+        blue/-/bold DiffviewReviewOpenCount
+        green/-/bold DiffviewReviewDoneCount
         green/-/bold DiffviewFilePanelInsertions
         red/-/bold DiffviewFilePanelDeletions
         blue/-/bold DiffviewFilePanelTitle
         blue/blue_wash/bold DiffviewReviewGithub
         secondary/surface DiffviewReviewCommentPreview DiffviewReviewWinbarFile
         border_strong/paper DiffviewReviewCommentBorder
-        paper/blue/bold DiffviewReviewExplorerTitle
-        blue/surface/bold DiffviewReviewFileBanner
-        ink_strong/blue_wash/bold,underline DiffviewReviewFileLanding
-        blue/blue_wash DiffviewReviewFileDivider
+        paper/blue/bold DiffviewReviewExplorerTitle DiffviewReviewDiffMode
+        paper/teal/bold DiffviewReviewScrollMode
         blue/blue_wash/bold DiffviewReviewExplorerActive DiffviewReviewEditorTitle
         blue/-/bold DiffviewReviewExplorerFolder
         blue/paper DiffviewReviewEditorBorder
@@ -152,8 +171,8 @@ def nvim():
         ink DiffviewReviewCodeText
         amber/-/bold DiffviewReviewPanelUnviewed
         secondary/-/bold DiffviewReviewStatusFile
-        amber/amber_wash/bold DiffviewReviewWinbarUnviewed
-        green/green_wash/bold DiffviewReviewWinbarViewed
+        muted/surface DiffviewReviewWinbarUnviewed
+        green/surface DiffviewReviewWinbarViewed
     """
     links = """
         FloatBorder SnacksPickerBorder WhichKeyBorder
@@ -285,8 +304,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="report stale or missing outputs")
     args = parser.parse_args()
-    if len(C) != 31 or len(set(C.values())) != len(C) or not all(re.fullmatch("#[0-9a-f]{6}", value) for value in C.values()):
-        parser.error("expected 31 distinct RGB colors")
+    if len(C) != 36 or len(set(C.values())) != len(C) or not all(re.fullmatch("#[0-9a-f]{6}", value) for value in C.values()):
+        parser.error("expected 36 distinct RGB colors")
     if len(ANSI) != 16:
         parser.error("expected 16 ANSI slots")
     try:

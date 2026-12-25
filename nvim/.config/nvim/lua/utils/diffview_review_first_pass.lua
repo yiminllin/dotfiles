@@ -5,13 +5,9 @@ local format = require("utils.diffview_review_format")
 local threads = require("utils.diffview_review_threads")
 local ns = vim.api.nvim_create_namespace("DiffviewReviewFirstPass")
 local signs = vim.api.nvim_create_namespace("DiffviewReviewFirstPassComments")
-local hunk_signs = vim.api.nvim_create_namespace("DiffviewReviewFirstPassHunks")
 local syntax = vim.api.nvim_create_namespace("DiffviewReviewFirstPassSyntax")
-local landing = vim.api.nvim_create_namespace("DiffviewReviewFileLanding")
-local after_labels = vim.api.nvim_create_namespace("DiffviewReviewAfterLabels")
-local status_highlight = {
-  A = "DiagnosticOk", D = "DiagnosticError", M = "DiagnosticWarn", R = "DiagnosticInfo", C = "DiagnosticInfo",
-}
+local banners = vim.api.nvim_create_namespace("DiffviewReviewFileBanners")
+M.rows = {}
 
 local function git(root, ...)
   local result = vim.system({ "git", "-C", root, ... }):wait()
@@ -164,7 +160,41 @@ local function symbol_ranges(root, rev, path)
   return ok and ranges or {}
 end
 
-local function highlight(buf, patch, side, prefix)
+-- Scrollview pairs source rows itself, so native 'diffopt' cannot color their words.
+local function highlight_words(wins, patch)
+  local function tokens(text)
+    local parts, offsets = {}, {}
+    for i, word in ipairs(vim.fn.matchstrlist({ text:sub(2) }, [[\k\+\|\s\+\|.]])) do
+      parts[i], offsets[i] = word.text, word.byteidx
+    end
+    offsets[#parts + 1] = #text - 1
+    return #parts == 0 and "" or table.concat(parts, "\n") .. "\n", offsets
+  end
+  local function mark(buf, row, offsets, start, count, group)
+    if count > 0 then
+      vim.api.nvim_buf_set_extmark(buf, ns, row - 1, offsets[start], {
+        end_col = offsets[start + count], hl_group = group, priority = 120,
+      })
+    end
+  end
+  local before = vim.api.nvim_win_get_buf(wins.LEFT)
+  local after = vim.api.nvim_win_get_buf(wins.RIGHT)
+  local diff = (vim.text and vim.text.diff) or vim.diff
+  for row, left in ipairs(patch.sides.LEFT) do
+    local right = patch.sides.RIGHT[row]
+    -- Skip expensive token diffs on very long generated lines.
+    if left.kind == "-" and right.kind == "+" and #left.text + #right.text <= 4096 then
+      local a, old = tokens(left.text)
+      local b, new = tokens(right.text)
+      for _, change in ipairs(diff(a, b, { result_type = "indices" })) do
+        mark(before, row, old, change[1], change[2], "DiffviewLeftDiffText")
+        mark(after, row, new, change[3], change[4], "DiffviewRightDiffText")
+      end
+    end
+  end
+end
+
+local function highlight(buf, patch, side)
   local files = {}
   for i, item in ipairs(patch.sides[side]) do
     if item.path then
@@ -198,8 +228,8 @@ local function highlight(buf, patch, side, prefix)
                 local first = row == range[1] and range[2] or 0
                 local last = row == range[4] and math.min(range[5], item.bytes) or item.bytes
                 if last > first then
-                  vim.api.nvim_buf_set_extmark(buf, syntax, item.display, prefix + first, {
-                    end_col = prefix + last,
+                  vim.api.nvim_buf_set_extmark(buf, syntax, item.display, first, {
+                    end_col = last,
                     hl_group = "@" .. name .. "." .. lang,
                     priority = tonumber(metadata[id] and metadata[id].priority or metadata.priority) or 100,
                     hl_mode = "combine",
@@ -282,19 +312,23 @@ function M.build(ctx, commit)
     sides = { LEFT = {}, RIGHT = {} },
     files = {},
     hunk_rows = {},
+    positions = {},
+    total = 0,
     hunk_landing = {},
+    hunk_end = {},
     tree = tree,
     by_path = by_path,
   }
-  local total_files = vim.tbl_count(by_path)
   local function row(label, left, right, kind)
+    if left or right or (kind == "header" and label ~= "") then patch.total = patch.total + 1 end
+    patch.positions[#patch.positions + 1] = math.max(1, patch.total)
     for side, item in pairs({ LEFT = left or false, RIGHT = right or false }) do
       local opposite = side == "LEFT" and right or left
       patch.sides[side][#patch.sides[side] + 1] = item
         or { text = label or "", kind = kind, hunk = opposite and opposite.hunk }
     end
   end
-  local file, ranges, symbols
+  local file, ranges, symbols, next_line
   for _, hunk in ipairs(ordered) do
     if not file or file.path ~= hunk.path then
       file = by_path[hunk.path]
@@ -303,29 +337,30 @@ function M.build(ctx, commit)
       file.added, file.removed, file.symbols, file.hunks = 0, 0, {}, {}
       patch.files[#patch.files + 1] = file
       if #patch.files > 1 then
-        row("", nil, nil, "file_divider")
+        row("")
+        row("")
       end
       file.row, file.index = #patch.sides.LEFT + 1, #patch.files
-      local directory = vim.fs.dirname(file.path)
-      local title = hunk.oldpath and (file.name .. " ← " .. hunk.oldpath) or file.name
-      if directory and directory ~= "." then
-        title = title .. "  ·  " .. directory .. "/"
-      end
-      local prefix = (" ▰ %d/%d  "):format(file.index, total_files)
-      row(nil, {
-        text = prefix .. file.status .. "  │  " .. title .. " ",
-        kind = "file",
-        status_col = #prefix,
-        status = file.status,
-      }, nil, "file")
-      ranges, symbols = {}, {}
+      row("", nil, nil, "file")
+      for _, rows in pairs(patch.sides) do rows[file.row].file = file end
+      row("")
+      ranges, symbols, next_line = {}, {}, 1
+    else
+      row("")
     end
     table.insert(file.hunks, hunk.id)
-    row(hunk.header, nil, nil, "header")
+    local skipped = 0
+    if hunk.kind == "hunk" then
+      skipped = hunk.right_start - next_line
+      next_line = hunk.right_start + hunk.right_count
+    end
+    row(hunk.kind == "file" and hunk.header or "", nil, nil, "header")
     local header = #patch.sides.LEFT
     for _, rows in pairs(patch.sides) do
       rows[header].hunk = hunk.id
+      if skipped > 0 then rows[header].skipped = skipped end
     end
+    if skipped > 0 then row("") end
     patch.hunk_landing[hunk.id] = header
     if hunk.kind == "hunk" then
       local first_change
@@ -334,8 +369,9 @@ function M.build(ctx, commit)
       local pending = { LEFT = {}, RIGHT = {} }
       local function flush()
         local count = math.max(#pending.LEFT, #pending.RIGHT)
-        if count > 0 and not first_change then
-          first_change = #patch.sides.LEFT + 1
+        if count > 0 then
+          first_change = first_change or #patch.sides.LEFT + 1
+          patch.hunk_end[hunk.id] = #patch.sides.LEFT + count
         end
         for i = 1, count do
           row(nil, pending.LEFT[i], pending.RIGHT[i])
@@ -401,7 +437,7 @@ function M.build(ctx, commit)
   return patch
 end
 
-function M.locate(patch, target)
+function M.locate(patch, target, nearest)
   if target.file_level then
     local file = patch.by_path[target.file] or vim.iter(patch.files):find(function(item)
       return item.oldpath == target.file
@@ -411,25 +447,17 @@ function M.locate(patch, target)
   local side = target.side or "RIGHT"
   local file = patch.by_path[target.file]
   local path = side == "LEFT" and file and file.oldpath or target.file
+  local closest, distance
   for row, item in ipairs(patch.sides[side] or {}) do
-    if item.path == path and item.line == target.line then
-      return row
+    if item.path == path and item.line then
+      if item.line == target.line then return row end
+      if nearest then
+        local gap = math.abs(item.line - target.line)
+        if not distance or gap < distance then closest, distance = row, gap end
+      end
     end
   end
-end
-
-local function update_hunk_group(workspace, row)
-  local patch = workspace.patch
-  local hunk = patch.sides.LEFT[row].hunk or patch.sides.RIGHT[row].hunk
-  local group = workspace.hunk_groups and workspace.hunk_groups[hunk] or hunk
-  if workspace.active_group == group then return end
-  for side, win in pairs(workspace.wins) do
-    if workspace.rails[side] and vim.api.nvim_win_is_valid(win) then
-      local buf = vim.api.nvim_win_get_buf(win)
-      format.color_hunk_group(buf, hunk_signs, workspace.rails[side], workspace.active_group, group)
-    end
-  end
-  workspace.active_group = group
+  return nil, closest
 end
 
 function M.mark(workspace, comments, read_hunks)
@@ -444,20 +472,12 @@ function M.mark(workspace, comments, read_hunks)
     return comment.commit == commit.id and comment.parent == commit.base
       and (comment.comparison == true) == (commit.key == "range")
   end, comments)
-  local semantic = workspace.view.review_chunks
-  local plan = commit.key == "range" and semantic and semantic.plan
-  local groups = plan and plan.hunk_group
   local last = workspace.last_marks
-  if last and groups == workspace.hunk_groups
-    and vim.deep_equal(last.comments, matching)
-    and vim.deep_equal(last.read_hunks, read_hunks)
-  then
+  if last and vim.deep_equal(last.comments, matching) and vim.deep_equal(last.read_hunks, read_hunks) then
     return
   end
   workspace.last_marks = vim.deepcopy({ comments = matching, read_hunks = read_hunks })
   workspace.notes_by_id, workspace.note_anchors, workspace.file_notes = {}, {}, {}
-  workspace.hunk_groups = groups
-  workspace.rails, workspace.active_group = {}, nil
   for _, comment in ipairs(matching) do
     if comment.file_level then
       local file = workspace.patch.by_path[comment.file] or vim.iter(workspace.patch.files):find(function(item)
@@ -470,22 +490,7 @@ function M.mark(workspace, comments, read_hunks)
     if vim.api.nvim_win_is_valid(win) then
       local buf = vim.api.nvim_win_get_buf(win)
       vim.api.nvim_buf_clear_namespace(buf, signs, 0, -1)
-      vim.api.nvim_buf_clear_namespace(buf, hunk_signs, 0, -1)
-      local rails, hunk_rows = {}, {}
-      workspace.rails[side] = rails
-      for row, item in ipairs(workspace.patch.sides[side]) do
-        if item.kind == "+" or item.kind == "-" then
-          local viewed = commit.key == "range" and read_hunks and read_hunks[item.hunk]
-          local text, hl = format.hunk_sign(viewed)
-          local opts = { sign_text = text, sign_hl_group = hl, priority = 60 }
-          opts.id = vim.api.nvim_buf_set_extmark(buf, hunk_signs, row - 1, 0, opts)
-          hunk_rows[#hunk_rows + 1] = row
-          local group = workspace.hunk_groups and workspace.hunk_groups[item.hunk] or item.hunk
-          rails[group] = rails[group] or {}
-          table.insert(rails[group], { row = row - 1, opts = opts })
-        end
-      end
-      local note_rows, previews, anchors, signed = vim.empty_dict(), {}, {}, {}
+      local note_rows, previews, anchors, signed, markers = vim.empty_dict(), {}, {}, {}, {}
       for _, comment in ipairs(matching) do
         if comment.file_level or (comment.side or "RIGHT") == side then
           local row = M.locate(workspace.patch, comment)
@@ -496,7 +501,11 @@ function M.mark(workspace, comments, read_hunks)
             local id = threads.identity(comment)
             workspace.notes_by_id[id] = comment
             anchors[#anchors + 1] = { row = row, last = last, side = side, id = id, file_level = comment.file_level }
-            local show_sign = format.thread_state(comment) ~= "Done"
+            local status = format.thread_state(comment)
+            local show_sign = status ~= "Done"
+            if not comment.file_level or side == "RIGHT" then
+              format.add_indicator(markers, row, last, comment)
+            end
             for i = row, last do
               local key = tostring(i)
               if not previews[key] then note_rows[key], previews[key] = id, preview end
@@ -512,11 +521,7 @@ function M.mark(workspace, comments, read_hunks)
           end
         end
       end
-      for _, row in ipairs(hunk_rows) do
-        if not signed[tostring(row)] then
-          format.pad_comment_lane(buf, hunk_signs, row - 1)
-        end
-      end
+      vim.b[buf].review_indicators = markers
       vim.b[buf].review_note_rows = note_rows
       vim.b[buf].diffview_review_previews = next(previews) and previews or nil
       for _, anchor in ipairs(anchors) do
@@ -531,10 +536,6 @@ function M.mark(workspace, comments, read_hunks)
   end)
   if commit.key == "range" and workspace.active_file then
     sync_file(workspace, workspace.active_file.row, true)
-  end
-  local win = workspace.wins[workspace.side or "RIGHT"]
-  if vim.api.nvim_win_is_valid(win) then
-    update_hunk_group(workspace, vim.api.nvim_win_get_cursor(win)[1])
   end
 end
 
@@ -577,24 +578,17 @@ local function active_file(workspace, row)
   end
 end
 
+M.active_file = active_file
 
-local function code_winbar(win, side, file, total)
-  local text
-  if side == "LEFT" then
-    local name = file and ("  " .. file.name:gsub("%%", "%%%%")) or ""
-    text = "%#DiffviewReviewExplorerActive# ‹ Before" .. name .. " %*"
+local function code_winbar(win, side, file, total, read_hunks)
+  local text = side == "LEFT" and " Before" or " After"
+  if file and side == "LEFT" then
+    text = text .. "   %<" .. file.name:gsub("%%", "%%%%")
   elseif file then
-    local cells = 24
-    local filled = math.max(1, math.floor(cells * file.index / total))
-    text = "%#DiffviewReviewExplorerActive# › After %*  %<%#DiffviewReviewPatchProgress#"
-      .. string.rep("█", filled)
-      .. "%#DiffviewReviewStatusMuted#"
-      .. string.rep("░", cells - filled)
-      .. ("  %d/%d "):format(file.index, total)
-  else
-    text = "%#DiffviewReviewExplorerActive# › After %*"
+    local viewed = read_hunks and vim.iter(file.hunks):all(function(id) return read_hunks[id] end)
+    text = text .. ("%s   %d/%d"):format(viewed and "  " or "", file.index, total)
   end
-  format.set_code_winbar(win, side, text)
+  format.set_code_winbar(win, side, "%#DiffviewReviewWinbarFile#" .. text .. " ", file and file.path)
 end
 
 sync_file = function(workspace, row, force)
@@ -603,7 +597,7 @@ sync_file = function(workspace, row, force)
     workspace.active_file = file
     for side, win in pairs(workspace.wins) do
       if vim.api.nvim_win_is_valid(win) then
-        code_winbar(win, side, file, #workspace.patch.files)
+        code_winbar(win, side, file, #workspace.patch.files, workspace.read_hunks)
       end
     end
   end
@@ -640,9 +634,28 @@ local function focus(workspace, side, row, keep_focus)
   end
   vim.api.nvim_win_call(workspace.wins[side], vim.cmd.syncbind)
   sync_file(workspace, row)
-  update_hunk_group(workspace, row)
 end
 
+-- Keep navigation labels available when Scrollview is used without a dock.
+function M.gutter()
+  local item = (M.rows[vim.api.nvim_get_current_buf()] or {})[vim.v.lnum]
+  if not item or not item.line then return "" end
+  return ("%d %s  "):format(item.line, item.kind)
+end
+
+function M.labels(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  vim.api.nvim_buf_clear_namespace(buf, banners, 0, -1)
+  if vim.w[win].review_indicators then return end
+  local bar = vim.w[win].diffview_review_code_bar
+  local show_files = (bar and bar.side == "LEFT") or vim.w[win].review_after_only
+  for i, item in ipairs(M.rows[buf] or {}) do
+    local label = show_files and item.file and item.file.label or item.deletion and "− Removed lines · show Before to inspect"
+    if label then
+      vim.api.nvim_buf_set_extmark(buf, banners, i - 1, 0, { virt_text = { { label, "DiffviewReviewStatusMuted" } } })
+    end
+  end
+end
 
 local function balance_code_panes(workspace)
   local left, right = workspace.wins.LEFT, workspace.wins.RIGHT
@@ -655,30 +668,13 @@ local function balance_code_panes(workspace)
     end
     if workspace.after_labels ~= enabled then
       workspace.after_labels = enabled
-      local buf = vim.api.nvim_win_get_buf(right)
-      vim.api.nvim_buf_clear_namespace(buf, after_labels, 0, -1)
-      if enabled then
-        local function label(row, text)
-          vim.api.nvim_buf_set_extmark(buf, after_labels, row - 1, 0, {
-            virt_text = { { text, "DiffviewReviewStatusMuted" } },
-          })
-        end
-        for _, file in ipairs(workspace.patch.files) do
-          label(file.row, file.label)
-        end
-        local sides = workspace.patch.sides
-        local additions = {}
-        for _, item in ipairs(sides.RIGHT) do
-          if item.kind == "+" then
-            additions[item.hunk] = true
-          end
-        end
-        for _, row in ipairs(workspace.patch.hunk_rows) do
-          if sides.LEFT[row].kind == "-" and not additions[sides.LEFT[row].hunk] then
-            label(row, "− Removed lines · show Before to inspect")
-          end
-        end
+      vim.w[right].review_after_only = enabled
+      local sides = workspace.patch.sides
+      for _, row in ipairs(workspace.patch.hunk_rows) do
+        local left, after = sides.LEFT[row], sides.RIGHT[row]
+        after.deletion = enabled and left.kind == "-" and not after.line or nil
       end
+      for _, win in pairs(workspace.wins) do M.labels(win) end
     end
     tui.balance_horizontal(left, right)
     sync_file(workspace, vim.api.nvim_win_get_cursor(right)[1], true)
@@ -698,7 +694,7 @@ local function map_sections(workspace, buf)
       else
         vim.notify("No review sections in this diff")
       end
-    end, { buffer = buf, desc = "Cycle Overview and review sections" })
+    end, { buffer = buf, desc = "Cycle review sections" })
   end
 end
 
@@ -732,65 +728,43 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
       tab = tab, owner = owner, view = view, wins = wins, patch = patch,
       add_comment = add_comment,
     }
-    local max_line = 1
-    for _, rows in pairs(patch.sides) do
-      for _, item in ipairs(rows) do
-        max_line = math.max(max_line, item.line or 1)
-      end
-    end
-    local width = #tostring(max_line)
     for _, half in ipairs({ "LEFT", "RIGHT" }) do
       local win = wins[half]
       local buf = vim.api.nvim_create_buf(false, true)
       local rows = patch.sides[half]
-      vim.api.nvim_buf_set_lines(
-        buf,
-        0,
-        -1,
-        false,
-        vim.tbl_map(function(item)
-          return item.line and (string.format("%" .. width .. "d  ", item.line) .. item.text) or item.text
-        end, rows)
-      )
+      M.rows[buf] = rows
+      vim.api.nvim_create_autocmd("BufWipeout", {
+        buffer = buf, once = true, callback = function() M.rows[buf] = nil end,
+      })
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
+        return item.line and item.text:sub(2) or ""
+      end, rows))
       vim.api.nvim_win_set_buf(win, buf)
       vim.bo[buf].bufhidden = "wipe"
       vim.bo[buf].modifiable = false
       vim.wo[win].wrap = false
       vim.wo[win].diff = false
       vim.wo[win].foldenable = false
+      vim.api.nvim_win_call(win, function() vim.opt_local.fillchars:append({ eob = " " }) end)
+      vim.wo[win].statuscolumn = "%s%{%v:lua.require('utils.diffview_review_first_pass').gutter()%}"
       vim.wo[win].number = false
       vim.wo[win].relativenumber = false
       vim.wo[win].scrollbind = true
       vim.wo[win].cursorbind = true
-      vim.wo[win].signcolumn = "yes:2"
+      vim.wo[win].signcolumn = "yes:1"
+      vim.wo[win].cursorline = false
+      vim.wo[win].winhighlight = half == "LEFT"
+        and "Normal:DiffviewReviewContext,NormalNC:DiffviewReviewContext" or ""
       code_winbar(win, half)
-      local groups = {
-        ["-"] = "DiffDelete",
-        ["+"] = "DiffAdd",
-        file = "DiffviewReviewFileBanner",
-        file_divider = "DiffviewReviewFileDivider",
-        header = "Comment",
-      }
-      local divider = string.rep("━", vim.o.columns)
+      local groups = { ["-"] = "DiffviewReviewRemovedLine", ["+"] = "DiffviewDiffAdd" }
       for i, item in ipairs(rows) do
-        local hl = groups[item.kind]
-        if hl then
-          local opts = { line_hl_group = hl }
-          if item.kind == "file_divider" then
-            opts.virt_text = { { divider, hl } }
-            opts.virt_text_pos = "overlay"
-          end
-          vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, opts)
-          if item.status_col and status_highlight[item.status] then
-            vim.api.nvim_buf_set_extmark(buf, ns, i - 1, item.status_col, {
-              end_col = item.status_col + 1,
-              hl_group = status_highlight[item.status],
-              priority = 130,
-            })
-          end
+        if groups[item.kind] then
+          vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, {
+            hl_group = groups[item.kind], end_row = i, end_col = 0, hl_eol = true, priority = 10,
+          })
         end
       end
-      highlight(buf, patch, half, width + 3)
+      highlight(buf, patch, half)
       vim.api.nvim_create_autocmd({ "CursorMoved", "WinEnter" }, {
         buffer = buf,
         callback = function()
@@ -798,27 +772,14 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
             workspace.side = half
             local row = vim.api.nvim_win_get_cursor(win)[1]
             sync_file(workspace, row)
-            if workspace.rails then update_hunk_group(workspace, row) end
-            vim.api.nvim_buf_clear_namespace(buf, landing, 0, -1)
-            if rows[row].kind == "file" then
-              vim.api.nvim_buf_set_extmark(buf, landing, row - 1, 0, {
-                line_hl_group = "DiffviewReviewFileLanding",
-                priority = 120,
-              })
-              vim.api.nvim_buf_set_extmark(buf, landing, row - 1, 0, {
-                sign_text = "→",
-                sign_hl_group = "DiffviewReviewPatchProgress",
-                priority = 20,
-              })
-            end
           end
         end,
       })
-      vim.api.nvim_create_autocmd("WinLeave", {
-        buffer = buf,
-        callback = function() vim.api.nvim_buf_clear_namespace(buf, landing, 0, -1) end,
-      })
       map_sections(workspace, buf)
+      -- Keep the paired buffers and middle gutter in sync without animated intermediate frames.
+      for _, key in ipairs({ "<C-d>", "<C-u>" }) do
+        vim.keymap.set("n", key, key, { buffer = buf })
+      end
       for _, direction in ipairs({ 1, -1 }) do
         local prefix = direction > 0 and "]" or "["
         local tab_key = direction > 0 and "<Tab>" or "<S-Tab>"
@@ -830,30 +791,45 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
         for _, key in ipairs({ tab_key, prefix .. "c" }) do
           vim.keymap.set("n", key, jump_hunk, { buffer = buf, desc = "Cycle hunks across all files" })
         end
-        vim.keymap.set("n", prefix .. "t", function()
-          local current = vim.api.nvim_win_get_cursor(win)[1]
-          local anchors = vim.tbl_filter(function(item)
-            return not item.file_level or item.side == "RIGHT"
-          end, workspace.note_anchors)
-          local index
-          for i, item in ipairs(anchors) do
-            if item.row == current and item.side == half and item.id == workspace.selected_note then
-              index = i
-              break
+        for key, kind in pairs({ t = "open", T = "all", u = "unread" }) do
+          vim.keymap.set("n", prefix .. key, function()
+            local current = vim.api.nvim_win_get_cursor(win)[1]
+            local anchors = vim.tbl_filter(function(item)
+              return (not item.file_level or item.side == "RIGHT")
+                and format.thread_matches(workspace.notes_by_id[item.id], key)
+            end, workspace.note_anchors)
+            local index
+            for i, item in ipairs(anchors) do
+              if item.row == current and item.side == half and item.id == workspace.selected_note then
+                index = i
+                break
+              end
             end
-          end
-          local target = index and anchors[(index - 1 + direction * vim.v.count1) % #anchors + 1]
-            or next_item(anchors, direction, function(item)
-            local side = item.side == half and 0 or (item.side < half and -1 or 1)
-            return 2 * (item.row - current) + side
-          end)
-          if target then
-            focus(workspace, target.side, target.row)
-            workspace.selected_note = target.id
-            require("utils.diffview_review").open_review_tui("threads", target.id, true)
-          end
-        end, { buffer = buf, desc = "Cycle review comments on either side" })
+            local target = index and anchors[(index - 1 + direction * vim.v.count1) % #anchors + 1]
+              or next_item(anchors, direction, function(item)
+                local side = item.side == half and 0 or (item.side < half and -1 or 1)
+                return 2 * (item.row - current) + side
+              end)
+            if target then
+              focus(workspace, target.side, target.row)
+              workspace.selected_note = target.id
+              require("utils.diffview_review").open_review_tui("threads", target.id, true)
+            end
+          end, { buffer = buf, desc = "Cycle " .. kind .. " patch threads" })
+        end
       end
+      if patch.commit.key == "range" then
+        vim.keymap.set("n", "<leader><Tab>", function()
+          workspace.review_action("toggle_view")
+        end, { buffer = buf, desc = "Switch Diffview and Scrollview" })
+      end
+      vim.keymap.set({ "n", "x" }, "<leader>gdx", function()
+        -- Close the owner first so TabEnter cannot start a refresh during teardown.
+        workspace.view:close()
+        require("diffview.lib").dispose_view(workspace.view)
+        if #vim.api.nvim_list_tabpages() == 1 then vim.cmd.tabnew() end
+        M.close(workspace)
+      end, { buffer = buf, desc = "Close review" })
       for key, action in pairs({ gdf = "scope", gdv = "viewed", gdo = "after_only" }) do
         vim.keymap.set("n", "<leader>" .. key, function()
           workspace.review_action(action)
@@ -870,7 +846,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
           revision = half == "LEFT" and patch.commit.base or patch.commit.id,
           path = item.path,
           line = item.line,
-          col = math.max(0, col - width - 3),
+          col = col,
           text = item.text:sub(2),
         }
       end)
@@ -880,6 +856,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
       end, { buffer = buf, desc = "Advance review to the local head" })
       vim.keymap.set("n", "<leader>gde", "<Nop>", { buffer = buf })
       vim.keymap.set("n", "C", function()
+        if require("utils.diffview_review_tui").close_inline() then return end
         local row = vim.api.nvim_win_get_cursor(win)[1]
         local comments = vim
           .iter(workspace.note_anchors)
@@ -894,7 +871,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
           return format.change_to_line_end()
         end
         local function open(comment)
-          require("utils.diffview_review").open_review_tui("read_thread", threads.identity(comment))
+          require("utils.diffview_review").open_review_tui("read_thread", threads.identity(comment), true)
         end
         if #comments == 1 then return open(comments[1]) end
         threads.pick(comments, open, nil, function()
@@ -909,9 +886,13 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
           add_comment(workspace, half, { path = comment.file, line = comment.line }, comment.end_line, comment)
         end)
       end, { buffer = buf, desc = "Focus review conversation or change to end of line" })
-      vim.keymap.set({ "n", "x" }, "q", function()
-        quit(workspace)
-      end, { buffer = buf, desc = "Return to native Diffview" })
+      if patch.commit.key == "range" then
+        vim.keymap.set({ "n", "x" }, "q", "<Nop>", { buffer = buf })
+      else
+        vim.keymap.set({ "n", "x" }, "q", function()
+          quit(workspace)
+        end, { buffer = buf, desc = "Return to native Diffview" })
+      end
       local function selection()
         local current = vim.api.nvim_win_get_cursor(win)[1]
         local other = vim.fn.mode() == "V" or vim.fn.mode() == "v" or vim.fn.mode() == "\22"
@@ -946,12 +927,13 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
         add_comment(workspace, half, item, rows[last].line)
       end, { buffer = buf, desc = "Add a private file or line note" })
     end
+    highlight_words(wins, patch)
     M.mark(workspace, load_marks())
     local resize = vim.api.nvim_create_autocmd("VimResized", {
       callback = function()
-        if vim.api.nvim_get_current_tabpage() == tab then
+        -- The dock already balances both panes on resize.
+        if vim.api.nvim_get_current_tabpage() == tab and not vim.w[wins.RIGHT].review_indicators then
           balance_code_panes(workspace)
-          if workspace.active_file then sync_file(workspace, workspace.active_file.row, true) end
         end
       end,
     })

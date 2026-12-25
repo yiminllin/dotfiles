@@ -129,20 +129,32 @@ vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach", "LspRequest" }, {
   end,
 })
 
-lualine.setup({
-  sections = {
-    lualine_a = {
-      "mode",
-      venn_mode,
-    },
-    lualine_c = {
-      { "filename", path = 1 },
-    },
-    lualine_x = { lsp_servers, require("utils.rust_hover").status, "filetype" },
-    lualine_y = { "progress" },
-    lualine_z = {},
+local config = lualine.get_config()
+config.sections = vim.tbl_extend("force", config.sections, {
+  lualine_a = {
+    "mode",
+    venn_mode,
   },
+  lualine_c = {
+    { "filename", path = 1 },
+  },
+  lualine_x = { lsp_servers, require("utils.rust_hover").status, "filetype" },
+  lualine_y = { "progress" },
+  lualine_z = {},
 })
+local function outside_review()
+  return not (vim.w.review_indicators or vim.w.review_dock)
+end
+for _, sections in ipairs({ config.sections, config.inactive_sections }) do
+  for _, components in pairs(sections) do
+    for i, component in ipairs(components) do
+      local item = type(component) == "table" and component or { component }
+      item.cond = outside_review
+      components[i] = item
+    end
+  end
+end
+lualine.setup(config)
 
 require("neoscroll").setup({})
 

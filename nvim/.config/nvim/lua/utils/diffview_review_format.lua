@@ -7,11 +7,9 @@ function M.focus_label(win, label)
 end
 
 function M.focused(win, label)
-	if tonumber(vim.g.actual_curwin) ~= win then return "" end
+	if tonumber(vim.g.actual_curwin) ~= win then return string.rep(" ", #label + (label == "" and 3 or 4)) end
 	return label == "" and " ◆ " or (" ◆ " .. label .. " ")
 end
-
-local focus_separator
 
 local function code_bar(win)
 	if not vim.api.nvim_win_is_valid(win) then return end
@@ -19,42 +17,75 @@ local function code_bar(win)
 	return bar and bar.buf == vim.api.nvim_win_get_buf(win) and bar or nil
 end
 
-function M.update_focus_separator()
+-- Keep deletions quiet until the reviewer enters Before.
+local focused_before
+local border = "WinSeparator:DiffviewReviewFocusBorder"
+
+function M.update_before_focus()
 	local win = vim.api.nvim_get_current_win()
 	local bar = code_bar(win)
-	-- Neovim takes a vertical separator's highlight from the split on its left.
-	local left = bar and bar.side == "RIGHT" and vim.fn.win_getid(vim.fn.winnr("h"))
-	local owner = bar and (bar.side == "LEFT" and win or (left and left > 0 and left ~= win and left)) or nil
-	if owner and not (code_bar(owner) or vim.w[owner].diffview_review_dock) then owner = nil end
-	if focus_separator and focus_separator.win == owner then return end
-	if focus_separator and vim.api.nvim_win_is_valid(focus_separator.win) then
-		local opts = vim.wo[focus_separator.win]
-		if opts.winhighlight == focus_separator.focused then opts.winhighlight = focus_separator.original end
+	local before = bar and bar.side == "LEFT" and win or nil
+	if focused_before and focused_before.win == before then return end
+	if focused_before and vim.api.nvim_win_is_valid(focused_before.win) then
+		local opts = vim.wo[focused_before.win]
+		if opts.winhighlight == focused_before.active then opts.winhighlight = focused_before.original end
 	end
-	focus_separator = nil
-	if owner then
-		local original = vim.wo[owner].winhighlight
-		local groups = vim.split(original, ",", { plain = true, trimempty = true })
-		groups = vim.tbl_filter(function(group) return not vim.startswith(group, "WinSeparator:") end, groups)
-		groups[#groups + 1] = "WinSeparator:DiagnosticHint"
-		local focused = table.concat(groups, ",")
-		vim.wo[owner].winhighlight = focused
-		focus_separator = { win = owner, original = original, focused = focused }
-	end
+	focused_before = nil
+	if not before then return end
+	local original = vim.wo[win].winhighlight:gsub(",?" .. border, "")
+	local active = original:gsub(":DiffviewReviewRemovedLine", ":DiffviewReviewBeforeLine")
+		:gsub(":DiffviewLeftDiffText", ":DiffviewReviewBeforeWord")
+		:gsub(":DiffviewReviewContext", ":Normal")
+	local extra = "DiffviewReviewRemovedLine:DiffviewReviewBeforeLine,DiffviewLeftDiffText:DiffviewReviewBeforeWord"
+	active = active == "" and extra or active .. "," .. extra
+	vim.wo[win].winhighlight = active
+	focused_before = { win = win, active = active, original = original }
 end
 
-function M.set_code_winbar(win, side, text)
-	vim.w[win].diffview_review_code_bar = { buf = vim.api.nvim_win_get_buf(win), side = side, text = text }
-	vim.wo[win].winbar = ("%%{%%v:lua.require('utils.diffview_review_format').code_winbar(%d)%%}"):format(win)
-	M.update_focus_separator()
+-- The separator belongs to the window on its left. Keep the Before contrast
+-- override reversible when the middle pane shares that same separator.
+function M.focus_border(win, active)
+	local opts = vim.wo[win]
+	local current = opts.winhighlight
+	local style = current:gsub(",?" .. border, "")
+	if active then style = style == "" and border or style .. "," .. border end
+	if current == style then return end
+	if focused_before and focused_before.win == win and focused_before.active == current then
+		focused_before.active = style
+	end
+	opts.winhighlight = style
+end
+
+function M.set_code_winbar(win, side, text, file, stats)
+	vim.w[win].diffview_review_code_bar = { buf = vim.api.nvim_win_get_buf(win), side = side, text = text, file = file, stats = stats }
+	local bar = ("%%{%%v:lua.require('utils.diffview_review_format').code_winbar(%d)%%}"):format(win)
+	if vim.wo[win].winbar ~= bar then vim.wo[win].winbar = bar end
+	M.update_before_focus()
 end
 
 function M.code_winbar(win)
 	local bar = code_bar(win)
 	if not bar then return "" end
-	if tonumber(vim.g.actual_curwin) ~= win then return bar.text end
-	local text = bar.text:gsub("%%%%", "\1"):gsub("%%#[^#]+#", ""):gsub("%%%*", ""):gsub("\1", "%%%%")
-	return "%#DiffviewReviewFocusedWinbar# ◆ " .. text .. "%="
+	if vim.w[win].review_indicators then
+		local active = tonumber(vim.g.actual_curwin) == win
+		local name = bar.side == "LEFT" and "Before" or "After"
+		local group = active and "DiffviewReviewPaneActive" or "DiffviewReviewPaneIdle"
+		return "%#" .. group .. "#%=" .. (active and name:upper() or name) .. "%="
+	end
+	local label = bar.text
+	if tonumber(vim.g.actual_curwin) ~= win then return label end
+	local text = label:gsub("%%%%", "\1"):gsub("%%#[^#]+#", ""):gsub("%%%*", ""):gsub("\1", "%%%%")
+	return "%#DiffviewReviewFocusedWinbar#" .. text .. (text:find("%=", 1, true) and "" or "%=")
+end
+
+function M.add_indicator(markers, line, last, comment)
+	local status = M.thread_state(comment)
+	table.insert(markers, {
+		line = line, last = last, count = 1 + #(comment.replies or {}),
+		unread = M.unread_count(comment), done = status == "Done",
+		busy = status == "Queued" or status == "Replying",
+		attention = status == "Needs input",
+	})
 end
 
 function M.comment_sign(row, first, last, icon)
@@ -65,25 +96,19 @@ function M.comment_sign(row, first, last, icon)
 	return row == last and "╰" or "│"
 end
 
-function M.pad_comment_lane(buf, namespace, row)
-	-- Neovim packs signs left on each row, even with a fixed two-slot gutter.
-	vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { sign_text = "  ", priority = 100 })
-end
-
-function M.hunk_sign(viewed)
-	return viewed and "║" or "┃", "DiagnosticOk"
-end
-
-function M.color_hunk_group(buf, namespace, rails, previous, group)
-	if previous == group then return end
-	local function paint(key, highlight)
-		for _, rail in ipairs(rails[key] or {}) do
-			rail.opts.sign_hl_group = highlight
-			vim.api.nvim_buf_set_extmark(buf, namespace, rail.row, 0, rail.opts)
-		end
+-- Use the native diff for the number column, even without a Guide catalog.
+function M.gutter(side)
+	if vim.v.virtnum ~= 0 then return "" end
+	if vim.fn.foldclosed(vim.v.lnum) >= 0 then return "%#DiffviewReviewFold#%= ⋯   " end
+	local changed = vim.fn.diff_hlID(vim.v.lnum, 1) ~= 0
+	local before = side == "LEFT"
+	local group = "DiffviewReviewGutter"
+	if vim.v.relnum == 0 and tonumber(vim.g.actual_curwin) == vim.api.nvim_get_current_win() then
+		group = "DiffviewReviewCurrentNumber"
+	elseif changed then
+		group = before and "DiffviewReviewRemoved" or "DiffviewReviewAdded"
 	end
-	if previous then paint(previous, "DiagnosticOk") end
-	if group then paint(group, "DiffviewReviewActiveGroup") end
+	return "%#" .. group .. "#%= %l " .. (changed and (before and "−" or "+") or " ") .. "  "
 end
 
 function M.normalize_comment_text(value)
@@ -345,16 +370,60 @@ function M.change_to_line_end()
 	vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. "C", "ni", false)
 end
 
-function M.thread_unread(comment)
-	if comment.agent_unread then return true end
-	if comment.review_status then return comment.review_status == "Unread" end
-	return not (comment.resolved or comment.local_resolved)
+-- Old reviews only recorded thread state. An agent notification identifies the latest reply.
+local function read_through(comment)
+	if comment.read_through ~= nil then return comment.read_through end
+	local total = 1 + #(comment.replies or {})
+	if comment.agent_unread then return total - 1 end
+	if comment.review_status then return comment.review_status == "Unread" and 0 or total end
+	return (comment.resolved or comment.local_resolved) and total or 0
 end
 
-function M.mark_thread_read(comment)
+function M.message_unread(comment, index)
+	return index > read_through(comment) and not (comment.read_ahead or {})[tostring(index)]
+end
+
+function M.unread_count(comment)
+	return math.max(0, 1 + #(comment.replies or {}) - read_through(comment) - vim.tbl_count(comment.read_ahead or {}))
+end
+
+function M.thread_unread(comment)
+	return M.unread_count(comment) > 0
+end
+
+function M.set_thread_state(comment, state)
+	comment.review_status, comment.agent_unread = state, nil
+	comment.read_through = state == "Unread" and 0 or 1 + #(comment.replies or {})
+	comment.read_ahead = nil
+end
+
+function M.mark_thread_read(comment, visible)
 	if not M.thread_unread(comment) then return false end
-	comment.review_status, comment.agent_unread = "Pending", nil
+	if not visible then
+		M.set_thread_state(comment, "Pending")
+		return true
+	end
+	local through, ahead = read_through(comment), comment.read_ahead or {}
+	local changed = false
+	for _, index in ipairs(visible) do
+		if index <= 1 + #(comment.replies or {}) and M.message_unread(comment, index) then
+			ahead[tostring(index)] = true
+			changed = true
+		end
+	end
+	if not changed then return false end
+	while ahead[tostring(through + 1)] do
+		through = through + 1
+		ahead[tostring(through)] = nil
+	end
+	comment.read_through, comment.read_ahead = through, next(ahead) and ahead or nil
+	if not M.thread_unread(comment) then M.set_thread_state(comment, "Pending") end
 	return true
+end
+
+function M.thread_matches(comment, key)
+	if key == "u" then return M.thread_unread(comment) end
+	return key == "T" or M.thread_state(comment) ~= "Done"
 end
 
 function M.thread_state(comment)

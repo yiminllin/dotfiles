@@ -1,5 +1,6 @@
 local M = {}
 local running = {}
+local indicators = require("utils.diffview_review_indicators")
 
 function M.listen(handler)
   -- Socket names have a short platform limit, independent of the repository path.
@@ -85,7 +86,7 @@ function M.listen(handler)
 end
 
 local function dock_width()
-  return math.max(24, math.min(58, math.floor(vim.o.columns * 0.36)))
+  return math.max(25, math.min(61, math.floor(vim.o.columns * 0.378)))
 end
 
 local function split_anchor(server, tab)
@@ -185,6 +186,15 @@ local function resize_dock(server)
   end
 end
 
+-- Reuse the TUI's focus-report handler to request a fresh snapshot between polls.
+local function sync_cursor(server)
+  local win = server and server.win
+  if win and server.job and vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage() then
+    pcall(vim.api.nvim_chan_send, server.job, "\27[I")
+  end
+end
+
 local function move_dock(owner, target, scroll_before)
   local server = running[owner]
   if not server then return false end
@@ -194,6 +204,25 @@ local function move_dock(owner, target, scroll_before)
   local anchor, side = split_anchor(server, target)
   vim.api.nvim_win_set_config(win, { split = side, win = anchor, width = dock_width() })
   resize_dock(server)
+  server.resize_generation = server.resize_generation + 1
+  server.refresh_indicators(true)
+  return true
+end
+
+local inline = require("utils.diffview_review_inline")
+
+local function current_server()
+  return running[vim.t.review_first_pass_owner or vim.api.nvim_get_current_tabpage()]
+end
+
+function M.close_inline()
+  return inline.close(current_server())
+end
+
+function M.pick_inline(items, open, new, edit)
+  local server = current_server()
+  if not server or not vim.w.review_indicators then return false end
+  inline.pick(server, items, open, new, edit)
   return true
 end
 
@@ -202,8 +231,15 @@ local function dock(server, tab, route)
     return false, "The pinned review is closed"
   end
   vim.api.nvim_set_current_tabpage(tab)
-  if route.mode == "read_thread" or route.mode == "done_thread" then
-    local state, err = server.handle({ op = route.mode == "read_thread" and "read" or "done", id = route.id })
+  if route.mode == "read_thread" or route.mode == "reply" then
+    route.stay_in_code = true
+    local state, err = server.handle({ op = "snapshot" })
+    if not state then return nil, err end
+    local thread = inline.find(state, route.id)
+    if not thread then return nil, "This thread is no longer available" end
+    inline.open(server, thread, route.mode == "reply")
+  elseif route.mode == "done_thread" then
+    local state, err = server.handle({ op = "done", id = route.id })
     if not state then return nil, err end
   end
   if route.mode or not server.route then
@@ -240,7 +276,9 @@ local function dock(server, tab, route)
   if server.balance then server.balance() end
   vim.wo[win].number, vim.wo[win].relativenumber = false, false
   vim.w[win].diffview_review_dock = true
-  vim.wo[win].winbar = require("utils.diffview_review_format").focus_label(win, "") .. " Review "
+  vim.wo[win].winhl = "WinBarNC:WinBar"
+  vim.wo[win].winbar = " Review "
+  server.refresh_indicators()
   vim.bo[buf].bufhidden = "wipe"
   local job = vim.api.nvim_win_call(win, function()
     return vim.fn.jobstart({ server.exe, server.path }, {
@@ -258,6 +296,7 @@ local function dock(server, tab, route)
     vim.api.nvim_win_close(win, true)
     return false, "Could not start the docked review"
   end
+  server.job = job
   -- Guide owns its scroll position. Do not keep old terminal frames as history.
   vim.bo[buf].scrollback = 1
   for key, byte in pairs({ ["<C-h>"] = "\8", ["<C-j>"] = "\10", ["<C-k>"] = "\11", ["<C-l>"] = "\12", ["<Esc>"] = "\27" }) do
@@ -267,6 +306,14 @@ local function dock(server, tab, route)
   vim.api.nvim_create_autocmd("BufEnter", {
     buffer = buf,
     callback = function() vim.cmd.startinsert() end,
+  })
+  vim.api.nvim_create_autocmd("WinLeave", {
+    buffer = buf,
+    callback = vim.schedule_wrap(function()
+      if running[server.owner] == server and vim.api.nvim_get_current_win() ~= win then
+        server.handle({ op = "clear_preview" })
+      end
+    end),
   })
   if not route.stay_in_code then vim.cmd.startinsert() end
   return true
@@ -320,12 +367,32 @@ function M.open(tab, handler, dispose, route, balance)
       vim.api.nvim_input(([[<C-\><C-n><Cmd>wincmd %s<CR>]]):format(direction))
       request.op = "snapshot"
     end
+    local return_code = request.op == "return_code" or request.op == "inline" or request.op == "inline_reply"
+    if return_code then
+      local source = server.source
+      if not source or not vim.api.nvim_win_is_valid(source) or not vim.w[source].review_indicators then
+        return nil, "No code pane available"
+      end
+      if server.wide then
+        server.wide = false
+        resize_dock(server)
+      end
+      if request.op == "return_code" then vim.api.nvim_set_current_win(source) end
+    end
     local data, reason = handler(request)
+    if data and (request.op == "inline" or request.op == "inline_reply") then
+      local thread = inline.find(data, request.id)
+      if not thread then return nil, "Thread no longer available" end
+      vim.api.nvim_set_current_win(server.source)
+      inline.open(server, thread, request.op == "inline_reply")
+      server.inline.location = thread.label
+    end
     if data and server.wide and (request.op == "jump" or request.op == "continuous" or request.op == "thread_actions") then
       server.wide = false
       resize_dock(server)
     end
     if type(data) == "table" then
+      data.threads = nil -- Only the inline reader needs full messages.
       data.dock_wide, data.dock_route = server.wide == true, server.route
       data.dock_focused = vim.api.nvim_get_current_win() == server.win
       data.dock_resize_generation = server.resize_generation
@@ -340,10 +407,28 @@ function M.open(tab, handler, dispose, route, balance)
   server.resize_generation = 0
   running[tab] = server
   local group = vim.api.nvim_create_augroup("DiffviewReviewTui" .. tab, { clear = true })
+  indicators.attach(server, group)
+  local pending
+  vim.api.nvim_create_autocmd({ "CursorMoved", "WinEnter" }, {
+    group = group,
+    callback = function(event)
+      if vim.api.nvim_get_current_win() == server.win then
+        if event.event == "WinEnter" then sync_cursor(server) end
+      elseif vim.w.diffview_review_code_bar and (tab == vim.api.nvim_get_current_tabpage() or vim.t.review_first_pass_owner == tab) then
+        -- Coalesce repeated motion before rebuilding the snapshot.
+        local ticket = {}
+        pending = ticket
+        vim.defer_fn(function()
+          if pending == ticket and running[tab] == server and vim.w.diffview_review_code_bar then sync_cursor(server) end
+        end, 40)
+      end
+    end,
+  })
   local function stop()
     if running[tab] ~= server then
       return
     end
+    inline.close(server)
     server.close()
     running[tab] = nil
     vim.api.nvim_del_augroup_by_id(group)
@@ -498,6 +583,47 @@ function M.session(ctx, actions)
     markdown_group(detail, "Walkthrough", lines)
   end
 
+  local function section_key(chunk)
+    local ids = vim.tbl_map(function(hunk) return hunk.id end, chunk.hunks)
+    return "section:" .. chunk.id .. ":" .. vim.fn.sha256(vim.json.encode(ids))
+  end
+
+  local function cursor_position(catalog, win, scroll_line)
+    if scroll_line then
+      local patch = workspace.patch
+      local rows = patch.sides.RIGHT
+      local line = scroll_line
+      -- File headers and spacers belong to the next visible hunk.
+      while rows[line] and not rows[line].hunk do line = line + 1 end
+      return patch.positions[scroll_line], patch.total, rows[line] and rows[line].hunk
+    end
+    local entry = ctx.view.cur_entry
+    local file = catalog and catalog.positions and entry and catalog.positions[entry.path]
+    if not file or not win or not vim.api.nvim_win_is_valid(win) then return end
+    local bar = vim.w[win].diffview_review_code_bar
+    if not bar then return end
+    local line = vim.api.nvim_win_get_cursor(win)[1]
+    local positions = file[bar.side]
+    local row = positions[line]
+    if not row then
+      -- Lines outside the patch stay at the preceding diff row.
+      row = file.start
+      for source, position in pairs(positions) do
+        if source < line then row = math.max(row, position) end
+      end
+    end
+    for _, hunk in ipairs(file) do
+      if row <= hunk.last then return row, catalog.rows, hunk.id end
+    end
+  end
+
+  local function activate(progress, section)
+    if not section or not progress.sections[section.number] then return end
+    if progress.active then progress.sections[progress.active].active = false end
+    progress.active, progress.title = section.number, section.title
+    progress.sections[section.number].active = true
+  end
+
   local function snapshot(state, guide)
     local data = {
       label = actions.label,
@@ -539,7 +665,7 @@ function M.session(ctx, actions)
       markdown_group(overview, "Review flow", guide.diagram, true)
     end
     local semantic = ctx.view.review_chunks
-    local active_hunk
+    local active_hunk, scroll_line
     local commit_open = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab and workspace.patch.commit
     if commit_open then
       data.current = commit_open.key == "range" and "All changes"
@@ -548,11 +674,11 @@ function M.session(ctx, actions)
       local win = workspace.wins[side]
       if vim.api.nvim_win_is_valid(win) then
         local line = vim.api.nvim_win_get_cursor(win)[1]
+        scroll_line = line
         local rows = workspace.patch.sides
         local row = rows[side][line]
         if commit_open.key == "range" then
-          local function changed(item) return (item.kind == "+" or item.kind == "-") and item.hunk end
-          active_hunk = changed(row) or changed(rows[side == "LEFT" and "RIGHT" or "LEFT"][line])
+          active_hunk = row.hunk
         end
         if row.path and row.line then
           data.current = data.current .. " › " .. row.path .. ":" .. row.line
@@ -563,17 +689,23 @@ function M.session(ctx, actions)
       data.current = entry and entry.path or nil
       active_hunk = semantic and actions.current_hunk()
     end
-    if commit_open then
-      local win = workspace.wins[workspace.side or "RIGHT"]
-      if vim.api.nvim_win_is_valid(win) then
-        local buf = vim.api.nvim_win_get_buf(win)
-        local row = vim.api.nvim_win_get_cursor(win)[1]
-        local id = (vim.b[buf].review_note_rows or {})[tostring(row)]
-        data.thread_cursor = id and ("thread:" .. id) or nil
+    local range = commit_open and commit_open.key == "range" and workspace.patch
+    local function scroll_hunk(row, id, section)
+      local start = range.hunk_landing[id]
+      if not start then return end
+      local last = range.hunk_end[id] or start
+      row.distance = math.max(start - scroll_line, scroll_line - last, 0)
+      local side = range.sides.RIGHT[start].kind == "+" and "RIGHT" or "LEFT"
+      local lines = range.sides[side]
+      row.side, row.line = side, lines[start].line
+      while last > start and not lines[last].line do last = last - 1 end
+      row.end_line = lines[last].line
+      local target = targets[row.id]
+      target.file_row, target.side = start, side
+      if section and not targets[section.id].file_row then
+        local group = targets[section.id]
+        group.file_row, group.side, group.preview_hunk = start, side, id
       end
-    elseif actions.current_thread then
-      local id = actions.current_thread(state)
-      data.thread_cursor = id and ("thread:" .. id) or nil
     end
     local active_section = semantic
       and semantic.plan
@@ -591,7 +723,9 @@ function M.session(ctx, actions)
         local lines = semantic.catalog.changed_lines[hunk.id]
         if lines then weight = weight + #lines.LEFT + #lines.RIGHT end
       end
-      table.insert(data.section_rail, { done = read, total = total, weight = weight })
+      table.insert(data.section_rail, {
+        done = read, total = total, weight = weight, active = active_section == chunk.id, title = chunk.title,
+      })
       local detail = { "## " .. chunk.title }
       markdown_group(detail, "Review flow", chunk.diagram, true)
       vim.list_extend(detail, { "", chunk.summary })
@@ -605,12 +739,7 @@ function M.session(ctx, actions)
       elseif #hunks ~= total then
         vim.list_extend(detail, { "", "Switch to All scope (`f`) to mark the entire section." })
       end
-      local section_id = "section:"
-        .. chunk.id
-        .. ":"
-        .. vim.fn.sha256(vim.json.encode(vim.tbl_map(function(hunk)
-          return hunk.id
-        end, chunk.hunks)))
+      local section_id = section_key(chunk)
       add(
         "guide",
         section_id,
@@ -655,7 +784,7 @@ function M.session(ctx, actions)
         if summary and (group.related or #group.hunks > 1) then
           local detail = { "## " .. summary }
           explain(detail, group.related)
-          if #detail == 1 then
+          if #detail == 1 and not range then
             vim.list_extend(detail, { "", "Expand this group for individual hunk details." })
           end
           local key = group.related and group.related.hunks[1] or first_hunk.id
@@ -670,9 +799,7 @@ function M.session(ctx, actions)
           local source = chunks.jump_source(hunk, semantic.catalog)
           local location = source.path .. (source.line and (":" .. source.line) or "")
           local viewed_hunk = state.read_hunks[hunk.id] == true
-          local hunk_detail = {
-            ("**Hunk %d of %d · %s**"):format(i, #hunks, viewed_hunk and "Viewed" or "Not viewed"),
-            "",
+          local hunk_detail = range and {} or {
             "`" .. location .. "` · " .. (source.side == "LEFT" and "Before" or "After"),
           }
           local note = chunk.hunk_notes[hunk.id]
@@ -682,12 +809,12 @@ function M.session(ctx, actions)
               or (#group.hunks == 1 and "Code change" or ("Change %d"):format(index))
             title = chunks.hunk_symbol(hunk) or fallback
           end
-          if note and note.title then table.insert(hunk_detail, 1, "## " .. note.title) end
+          if not range and note and note.title then table.insert(hunk_detail, 1, "## " .. note.title) end
           explain(hunk_detail, note)
-          if group.related then
+          if group.related and not range then
             vim.list_extend(hunk_detail, { "", "Shared explanation: " .. group.related.title })
-          elseif not note then
-            vim.list_extend(hunk_detail, { "", "No explanation yet. `r` updates the guide; `Enter` opens the hunk." })
+          elseif not note and not group.related then
+            vim.list_extend(hunk_detail, { "", "No explanation yet." })
           end
           add(
             "guide",
@@ -701,8 +828,15 @@ function M.session(ctx, actions)
           local row = data.guide[#data.guide]
           row.parent, row.current = heading.id, active_hunk == hunk.id
           row.section_pos = chunk.number
+          if range and scroll_line then
+            row.path = source.path
+            scroll_hunk(row, hunk.id, section)
+            if #heading.detail > 1 and heading ~= section then
+              vim.list_extend(hunk_detail, heading.detail, heading.label == title and 2 or 1)
+            end
+          end
           if row.current then
-            section.current = false
+            section.current = commit_open and commit_open.key == "range" or false
             data.guide_cursor = row.id
             if not commit_open then
               data.current = ("Section %d · %s › Hunk %d · %s"):format(
@@ -718,8 +852,26 @@ function M.session(ctx, actions)
     end
     if commit_open then
       data.scrollview = true
-      data.section_cursor, data.guide_cursor = "overview", "overview"
-      for _, row in ipairs(data.guide) do row.current = row.id == "overview" end
+      if range and scroll_line and #data.section_rail == 0 then
+        for _, file in ipairs(range.files) do
+          add("guide", "file-group:" .. file.path, file.path, { file.path }, 0, { file_row = file.row, file = file })
+          for _, id in ipairs(file.hunks) do
+            local hunk = semantic and semantic.catalog and semantic.catalog.by_id[id]
+            local start = range.hunk_landing[id]
+            local change = range.sides.RIGHT[start].line and range.sides.RIGHT[start] or range.sides.LEFT[start]
+            local title = hunk and chunks.hunk_symbol(hunk) or vim.trim(change.line and change.text:sub(2) or change.text or "")
+            if title == "" then title = "File change" end
+            add("guide", "hunk:" .. id, title, {}, 1, { hunk_id = id }, state.read_hunks[id] == true)
+            local row = data.guide[#data.guide]
+            row.path = file.path
+            scroll_hunk(row, id)
+            row.current = active_hunk == id
+            if row.current then data.guide_cursor = row.id end
+          end
+        end
+      end
+      data.section_cursor = data.section_cursor or "overview"
+      data.guide_cursor = data.guide_cursor or "overview"
       local function files(dir, depth)
         for _, item in ipairs(dir.children) do
           if item.children then
@@ -735,16 +887,34 @@ function M.session(ctx, actions)
             local preview = note and format.thread_preview(note)
             add("guide", "file:" .. item.path, item.status .. " " .. (preview and preview.icon .. " " or "") .. item.name,
               { item.path }, depth, { file_row = item.row, file = item }, viewed)
-            data.guide[#data.guide].current = workspace.active_file and workspace.active_file.path == item.path or false
+            local row = data.guide[#data.guide]
+            row.current = workspace.active_file and workspace.active_file.path == item.path or false
+            if row.current then row.distance = 0 end
           end
         end
       end
       files(workspace.patch.tree, 1)
     end
     local all = patch_comments(state)
+    if commit_open then first.mark(workspace, all, state.read_hunks) end
+    local distance = {}
+    local function score(id, line, start, last, same_side)
+      local gap = math.max(start - line, line - (last or start), 0)
+      -- A range on either side beats a nearby range. Prefer the focused side on ties.
+      distance[id] = math.min(distance[id] or math.huge, gap * 2 + (same_side and 0 or 1))
+    end
+    if commit_open then
+      local line = vim.api.nvim_win_get_cursor(workspace.wins[workspace.side])[1]
+      local file = first.active_file(workspace, line)
+      for _, anchor in ipairs(workspace.note_anchors) do
+        local note = workspace.notes_by_id[anchor.id]
+        if file and (note.file == file.path or note.file == file.oldpath) then
+          score("thread:" .. anchor.id, line, anchor.row, anchor.last, anchor.side == workspace.side)
+        end
+      end
+    end
     local thread_order = {}
     for index, comment in ipairs(all) do
-      local badge, _, icon, level = format.thread_badge(comment)
       local status = format.comment_status_text(comment)
       local detail = status ~= "" and { status } or {}
       local target = {
@@ -767,70 +937,50 @@ function M.session(ctx, actions)
         .. (target.path or "Comment")
         .. (target.file_level and " · file note" or (target.line and (":" .. target.line .. " " .. target.side) or ""))
       local id = "thread:" .. tostring(threads.identity(comment))
+      if not commit_open and not target.commit and ctx.view.cur_entry and ctx.view.cur_layout
+        and (target.path == ctx.view.cur_entry.path or target.path == ctx.view.cur_entry.oldpath)
+        and target.anchor_status ~= "stale" and target.anchor_status ~= "ambiguous" then
+        local pane = ctx.view.cur_layout[target.side == "LEFT" and "a" or "b"]
+        if pane and pane.id and vim.api.nvim_win_is_valid(pane.id) then
+          local source = running[tab] and running[tab].source or ctx.view.review_source_win
+          score(id, vim.api.nvim_win_get_cursor(pane.id)[1], target.line or 1, target.end_line, source == pane.id)
+        end
+      end
       add("threads", id, label, detail, 0, target)
       local row = data.threads[#data.threads]
       row.messages = threads.messages(comment)
+      row.unread = format.unread_count(comment)
+      row.message_count = 1 + #(comment.replies or {})
+      for i = 1, row.message_count do
+        row.messages[i].unread = format.message_unread(comment, i)
+      end
       row.preview = format.thread_summary(comment, 120)
       row.kind = format.thread_kind(comment)
-      row.icon, row.severity, row.badge = icon, level, badge
       row.path = comment.file
-      row.line = target.line
+      row.line, row.end_line = target.line, target.end_line
       row.side = target.side
       row.state = format.thread_state(comment)
-      row.attention = row.state == "Unread" or row.state == "Needs input"
       row.replyable = not comment.commit
       conversations[id], thread_order[id] = comment, index
     end
-    local ranks = { Done = 1, Unread = 2, ["Needs input"] = 3, Replying = 4, Queued = 5, Pending = 6 }
     table.sort(data.threads, function(a, b)
-      local left, right = ranks[a.state] or 8, ranks[b.state] or 8
-      if left ~= right then
-        return left < right
-      end
+      if a.path ~= b.path then return a.path < b.path end
+      if a.line ~= b.line then return (a.line or 0) < (b.line or 0) end
       return thread_order[a.id] < thread_order[b.id]
     end)
-    local tree, dirs = {}, {}
-    for _, row in ipairs(data.threads) do
-      local path, parent = "", nil
-      local parts = vim.split(row.path or "Unknown file", "/", { plain = true })
-      for index, name in ipairs(parts) do
-        local folder = index < #parts
-        path = path .. name .. (folder and "/" or "")
-        if not dirs[path] then
-          local item = { id = "thread-tree:" .. path, label = name .. (folder and "/" or ""),
-            detail = {}, jumpable = false, children = {} }
-          dirs[path] = item
-          table.insert(parent and parent.children or tree, item)
-        end
-        parent = dirs[path]
-      end
-      table.insert(parent.children, row)
-    end
     data.thread_tree = {}
-    local function flatten(nodes, depth)
-      table.sort(nodes, function(a, b)
-        if not a.children and not b.children then
-          if (a.line or 0) ~= (b.line or 0) then return (a.line or 0) < (b.line or 0) end
-          return thread_order[a.id] < thread_order[b.id]
-        end
-        local a_dir, b_dir = vim.endswith(a.label, "/"), vim.endswith(b.label, "/")
-        if a_dir ~= b_dir then return a_dir end
-        if a.label:lower() == b.label:lower() then return a.label < b.label end
-        return a.label:lower() < b.label:lower()
-      end)
-      for _, node in ipairs(nodes) do
-        local children = node.children
-        while vim.endswith(node.label, "/") and children and #children == 1
-          and children[1].children and vim.endswith(children[1].label, "/") do
-          node.label = node.label .. children[1].label
-          children = children[1].children
-        end
-        node.children, node.indent = nil, depth
-        table.insert(data.thread_tree, node)
-        if children then flatten(children, depth + 1) end
+    local file
+    for _, row in ipairs(data.threads) do
+      if file ~= row.path then
+        file = row.path
+        table.insert(data.thread_tree, { id = "thread-tree:" .. file, label = file, detail = {}, jumpable = false })
       end
+      table.insert(data.thread_tree, {
+        id = row.id, label = row.label, detail = {}, jumpable = row.jumpable, replyable = row.replyable,
+        line = row.line, end_line = row.end_line, side = row.side, preview = row.preview,
+        message_count = row.message_count, unread = row.unread, state = row.state, distance = distance[row.id],
+      })
     end
-    flatten(tree, 0)
     local function counts(item)
       return string.format("  +%d −%d", item.added, item.removed)
     end
@@ -878,6 +1028,33 @@ function M.session(ctx, actions)
         end
       end
     end
+    local server = running[tab]
+    if server then
+      inline.update(server, data)
+      server.progress = indicators.progress(semantic and semantic.catalog, state, data)
+      local progress = server.progress
+      local function follow_cursor(win, line)
+        local position, total, hunk = cursor_position(semantic and semantic.catalog, win, line)
+        if not position or total == 0 then return end
+        local plan = semantic and semantic.plan
+        local section = plan and plan.by_id[plan.owner[hunk] or semantic.active]
+        if section and (not line or workspace.patch == range_patch) then activate(progress, section) end
+        progress.in_section = not line and section ~= nil
+        if progress.in_section then
+          position, total = plan.hunk_index[hunk], #section.hunks
+        end
+        progress.position = { position, total }
+      end
+      follow_cursor(server.source or ctx.view.review_source_win, scroll_line)
+      data.position = progress.position
+      server.follow_cursor = function(win)
+        local scroll = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
+        follow_cursor(win, scroll and vim.api.nvim_win_get_cursor(win)[1] or nil)
+      end
+      data.thread_counts = server.progress.summary
+      data.percent = server.progress.fraction and math.floor(server.progress.fraction * 100)
+      server.refresh_indicators()
+    end
     data.selection = selection
     return data
   end
@@ -902,18 +1079,28 @@ function M.session(ctx, actions)
     range_views[workspace.range_section or "overview"] = views
   end
 
-  local function open_range(section)
+  local function open_range(section, source)
     if not range_patch then
       local err
       range_patch, err = first.build(ctx, { key = "range", id = ctx.head_oid, base = ctx.base_oid })
       if not range_patch then return nil, err end
     end
     local row = not section and 1 or range_patch.hunk_landing[section.hunks[1].id]
+    local exact
+    if source then
+      local file = range_patch.by_path[source.file]
+      if not file then return nil, "This file is not in the pinned patch" end
+      local nearest
+      exact, nearest = first.locate(range_patch, source, true)
+      row = exact or range_patch.hunk_landing[actions.current_hunk()] or nearest or file.row
+    end
     if not row then return nil, "This section is not in the pinned patch" end
     save_range_view()
     local key = section and section.id or "overview"
-    local saved = range_views[key]
-    workspace = first.open(ctx.view, workspace, range_patch, row, saved and saved.side, note, load_patch_marks, actions.github_review)
+    local saved = not source and range_views[key]
+    local side = source and source.side or saved and saved.side
+    workspace = first.open(ctx.view, workspace, range_patch, row, side, note, load_patch_marks, actions.github_review)
+    if exact then vim.api.nvim_win_set_cursor(0, { row, source.col }) end
     workspace.range_section = key
     if saved then
       for side, win in pairs(workspace.wins) do
@@ -935,8 +1122,71 @@ function M.session(ctx, actions)
         end)
       end
     end
-    move_dock(tab, workspace.tab, workspace.wins.LEFT)
-    first.balance(workspace)
+    if not move_dock(tab, workspace.tab, workspace.wins.LEFT) then first.balance(workspace) end
+    return true
+  end
+
+  local function return_to_native()
+    if vim.api.nvim_get_current_tabpage() ~= tab then
+      save_range_view()
+      vim.api.nvim_set_current_tabpage(tab)
+      move_dock(tab, tab)
+    end
+  end
+
+  local function scroll_source()
+    local side = workspace.side
+    local row, col = unpack(vim.api.nvim_win_get_cursor(workspace.wins[side]))
+    local rows = workspace.patch.sides
+    local item = rows[side][row]
+    local other = side == "LEFT" and "RIGHT" or "LEFT"
+    if not item.line and rows[other][row].line and not ctx.view.review_after_only then
+      side, item, col = other, rows[other][row], 0
+    end
+    local file = first.active_file(workspace, row)
+    local id = item.hunk or rows[other][row].hunk or file.hunks[1]
+    return { path = file.path, side = side, line = item.line, col = col }, id
+  end
+
+  local function toggle_view(state)
+    if vim.api.nvim_get_current_tabpage() == tab then
+      local entry, layout = ctx.view.cur_entry, ctx.view.cur_layout
+      if not entry then return nil, "No file selected" end
+      local line, col = unpack(vim.api.nvim_win_get_cursor(0))
+      local side = vim.api.nvim_get_current_win() == layout.a.id and "LEFT" or "RIGHT"
+      return open_range(nil, { file = entry.path, side = side, line = line, col = col })
+    end
+    local source, id = scroll_source()
+    local semantic = ctx.view.review_chunks
+    local section = semantic and semantic.plan and semantic.plan.owner[id]
+    if not require("utils.diffview_review_scope").includes(ctx.view.review_scope, source.path) then
+      return nil, "File outside review scope. Switch to All first."
+    end
+    local target = source
+    if section then
+      target = { chunk_id = section, hunk_id = id, source = source.line and source or nil }
+    end
+    local view = ctx.view
+    local pane = view.cur_layout[source.side == "LEFT" and "a" or "b"]
+    if pane and pane.id and vim.api.nvim_win_is_valid(pane.id) then
+      vim.api.nvim_tabpage_set_win(tab, pane.id)
+    end
+    -- Diffview refreshes the layout on TabEnter and can reset both cursors.
+    local ticket = {}
+    pending_preview = ticket
+    ctx.view.emitter:once("files_updated", vim.schedule_wrap(function()
+      if pending_preview ~= ticket or vim.api.nvim_get_current_tabpage() ~= tab then return end
+      pending_preview = nil
+      local ok, err = actions.jump(target, state)
+      if not ok and err then vim.notify(err, vim.log.levels.WARN) end
+    end))
+    return_to_native()
+    -- Avoid showing the previous cursor while the file list refreshes.
+    if source.line and view.cur_entry and view.cur_entry.path == source.path
+      and pane and pane.id == vim.api.nvim_get_current_win()
+      and source.line <= vim.api.nvim_buf_line_count(0) then
+      vim.api.nvim_win_set_cursor(0, { source.line, source.col })
+    end
     return true
   end
 
@@ -948,25 +1198,32 @@ function M.session(ctx, actions)
       end
       return ok, err
     end
-    if vim.api.nvim_get_current_tabpage() ~= tab then
-      save_range_view()
-      vim.api.nvim_set_current_tabpage(tab)
-      move_dock(tab, tab)
-    end
+    return_to_native()
     return actions.jump({ chunk_id = section.id }, state, nil, on_open)
   end
 
-  local function step_section(direction, count)
+  local function step_section(direction, count, state)
+    pending_preview = nil
     count = count or vim.v.count1
-    local state = actions.load()
+    state = state or actions.load()
     local semantic = ctx.view.review_chunks
     local plan = semantic and semantic.plan
     if not plan or #plan.chunks == 0 then
       vim.notify("No review sections in this diff")
       return
     end
+    local server = running[tab]
+    local stay = not server or server.win ~= vim.api.nvim_get_current_win()
     local in_scroll = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
-    local current = in_scroll and workspace.range_section or semantic.active
+    local current = semantic.active
+    if in_scroll and workspace.patch ~= range_patch then
+      vim.notify("Switch to All changes to cycle review sections")
+      return
+    end
+    if in_scroll then
+      local _, id = scroll_source()
+      current = plan.owner[id]
+    end
     local sections, index = {}, 0
     for _, section in ipairs(plan.chunks) do
       if #semantic.visible(section) > 0 then
@@ -974,25 +1231,118 @@ function M.session(ctx, actions)
         if section.id == current then index = #sections end
       end
     end
-    if #sections == 0 and in_scroll then
+    if #sections == 0 then
       vim.notify("No sections in the current ownership scope. Switch to All to cycle sections.")
       return
     end
-    local target = (index + direction * count) % (#sections + 1)
-    local function focus_guide()
-      local data = snapshot(actions.load())
-      M.reopen(tab, { mode = "guide", id = target == 0 and "overview" or data.section_cursor })
+    if index == 0 and direction < 0 then index = 1 end
+    local section = sections[(index - 1 + direction * count) % #sections + 1]
+    -- Move the title and progress bar with the code, not on the next terminal poll.
+    local function landed()
+      local progress = server and server.progress
+      if not progress then return end
+      activate(progress, section)
+      server.refresh_indicators()
     end
-    local ok, err
-    if target == 0 then
-      ok, err = open_range()
-      if ok then
-        focus_guide()
-      end
-    else
-      ok, err = open_section(semantic, sections[target], state, focus_guide)
+    if in_scroll then
+      local hunk = semantic.visible(section)[1]
+      first.focus(workspace, workspace.side, range_patch.hunk_landing[hunk.id], not stay)
+      landed()
+      return
     end
+    local ok, err = open_section(semantic, section, state, function()
+      landed()
+      M.reopen(tab, { mode = "guide", id = section_key(section), stay_in_code = stay })
+    end)
     if not ok then vim.notify(err or "Could not open this section", vim.log.levels.WARN) end
+  end
+
+  local origin, remove_preview
+  local function clear_highlight()
+    if remove_preview then
+      remove_preview()
+      remove_preview = nil
+    end
+  end
+
+  local function preview_windows(scroll)
+    if scroll then return workspace.wins end
+    local layout = ctx.view.cur_layout
+    return { LEFT = layout.a.id, RIGHT = layout.b.id }
+  end
+
+  local function save_origin(scroll)
+    local view = ctx.view
+    local wins = preview_windows(scroll)
+    if not origin then
+      local semantic = view.review_chunks
+      local source = running[tab] and running[tab].source or view.review_source_win
+      origin = {
+        scroll = scroll, views = {},
+        side = scroll and workspace.side or (source == wins.LEFT and "LEFT" or "RIGHT"),
+        path = view.cur_entry and view.cur_entry.path,
+        section = semantic and semantic.active, hunk = semantic and semantic.hunk,
+        source = source,
+      }
+      for half, win in pairs(wins) do
+        origin.views[half] = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+      end
+    end
+  end
+
+  local function preview_thread(id, target, scroll, ticket)
+    if target.anchor_status == "stale" or target.anchor_status == "ambiguous" then return end
+    local view, side = ctx.view, target.side
+    local row, last
+    if scroll then
+      local anchor = vim.iter(workspace.note_anchors):find(function(item)
+        return "thread:" .. item.id == id and item.side == side
+      end)
+      if not anchor then return end
+      row, last = anchor.row, math.max(anchor.row, anchor.last)
+    elseif target.commit or not view.cur_entry
+      or not require("utils.diffview_review_scope").includes(view.review_scope, target.path) then
+      return
+    end
+    save_origin(scroll)
+    if scroll then
+      first.focus(workspace, side, math.floor((row + last) / 2), true)
+      remove_preview = indicators.preview(workspace.wins, workspace.side, row, last, true)
+    else
+      actions.jump(target, actions.load(), true, function(win)
+        if pending_preview ~= ticket then return end
+        local panes = preview_windows(false)
+        local half = win == panes.LEFT and "LEFT" or "RIGHT"
+        remove_preview = indicators.preview(panes, half, target.line or 1, target.end_line or target.line or 1)
+      end)
+    end
+  end
+
+  local function finish_preview(restore)
+    clear_highlight()
+    if not origin then return end
+    local saved = origin
+    origin = nil
+    local view = ctx.view
+    view._review_source_jump = (view._review_source_jump or 0) + 1
+    if not restore then return end
+    local function restore_views()
+      local wins = preview_windows(saved.scroll)
+      for half, position in pairs(saved.views) do
+        vim.api.nvim_win_call(wins[half], function() vim.fn.winrestview(position) end)
+      end
+      view.review_source_win = saved.source
+    end
+    if saved.scroll then
+      workspace.side = saved.side
+      restore_views()
+    elseif saved.path then
+      local target = { path = saved.path, side = saved.side, line = saved.views[saved.side].lnum }
+      if saved.section then
+        target = { chunk_id = saved.section, hunk_id = saved.hunk, source = target }
+      end
+      actions.jump(target, actions.load(), true, restore_views)
+    end
   end
 
   handle = function(request)
@@ -1005,8 +1355,15 @@ function M.session(ctx, actions)
       return nil, "This pinned Diffview review is no longer open"
     end
     ctx.view.review_step_section = step_section
+    ctx.view.review_action = review_action
+    if request.op == "clear_preview" then
+      if pending_preview and pending_preview.dock then pending_preview = nil end
+      finish_preview(false)
+      return true
+    end
     if request.op == "preview" then
-      local ticket, caller = {}, vim.api.nvim_get_current_win()
+      clear_highlight()
+      local ticket, caller = { dock = true }, vim.api.nvim_get_current_win()
       pending_preview = ticket
       -- A more recent selection must also cancel jumps whose buffers are still loading.
       ctx.view._review_source_jump = (ctx.view._review_source_jump or 0) + 1
@@ -1015,17 +1372,41 @@ function M.session(ctx, actions)
         local target = targets[request.id]
         if not target then return end
         local current_tab = vim.api.nvim_get_current_tabpage()
-        if target.file_row and workspace and current_tab == workspace.tab then
-          first.focus(workspace, workspace.side or "RIGHT", target.file_row, true)
+        if conversations[request.id] then
+          preview_thread(request.id, target, workspace and current_tab == workspace.tab, ticket)
+        elseif target.file_row and workspace and current_tab == workspace.tab then
+          save_origin(true)
+          local id = target.hunk_id or target.preview_hunk or target.file.hunks[1]
+          local row = workspace.patch.hunk_landing[id] or target.file_row
+          local last = workspace.patch.hunk_end[id] or row
+          local side = workspace.patch.sides.RIGHT[row].kind == "+" and "RIGHT" or "LEFT"
+          first.focus(workspace, side, row, true)
+          remove_preview = indicators.preview(workspace.wins, workspace.side, row, last, true)
+          sync_cursor(running[tab])
         elseif target.chunk_id and current_tab == tab then
-          local state = actions.load()
-          actions.jump(target, state, true)
+          actions.jump(target, actions.load(), true, function(win)
+            if pending_preview ~= ticket then return end
+            local semantic = ctx.view.review_chunks
+            local changed = semantic.catalog.changed_lines[semantic.hunk]
+            local wins = preview_windows(false)
+            local side = win == wins.LEFT and "LEFT" or "RIGHT"
+            local lines = changed and changed[side]
+            if lines and #lines > 0 then
+              remove_preview = indicators.preview(wins, side, lines[1], lines[#lines])
+            end
+            sync_cursor(running[tab])
+          end)
         end
       end, 40)
       return true
     elseif request.op ~= "snapshot" then
       pending_preview = nil
     end
+    if request.op == "return_code" or request.op == "end_preview" or request.op == "inline" or request.op == "inline_reply" then
+      finish_preview(request.op == "return_code")
+      return snapshot(actions.load())
+    end
+    if request.op == "jump" or request.op == "step_section" then finish_preview(false) end
     if request.op == "first_pass" then
       local ok, err = load_commits()
       if not ok then
@@ -1042,9 +1423,10 @@ function M.session(ctx, actions)
       return true
     end
     local state, guide = actions.load()
+    if request.op == "toggle_view" then return toggle_view(state) end
     if request.op == "step_section" then
-      step_section(request.id == "previous" and -1 or 1, 1)
-      return snapshot(actions.load())
+      step_section(request.id == "previous" and -1 or 1, 1, state)
+      return snapshot(state, guide)
     end
     if request.op == "viewed" then
       local side = workspace.side or "RIGHT"
@@ -1086,9 +1468,9 @@ function M.session(ctx, actions)
     if target.folder and request.op == "jump" then
       scroll_folds[target.folder] = not scroll_folds[target.folder] or nil
       return snapshot(state, guide)
-    elseif target.file_row then
+    elseif target.file_row and request.op ~= "set_viewed" then
       if request.op == "jump" then
-        first.focus(workspace, workspace.side or "RIGHT", target.file_row)
+        first.focus(workspace, target.side or workspace.side or "RIGHT", target.file_row)
       elseif request.op == "file_note" then
         vim.schedule(function() note(workspace, "RIGHT", target.file) end)
       end
@@ -1096,13 +1478,10 @@ function M.session(ctx, actions)
     end
     local comment = conversations[request.id]
     local function refresh_marks()
-      if workspace and vim.api.nvim_tabpage_is_valid(workspace.tab) then
-        first.mark(workspace, patch_comments(state), state.read_hunks)
-      end
       if actions.refresh then actions.refresh() end
       return snapshot(state, guide)
     end
-    if comment and request.op == "cycle_thread" then
+    if comment and (request.op == "cycle_thread" or request.op == "toggle_done") then
       if
         comment.agent_status == "running"
         or comment.agent_status == "pending"
@@ -1111,8 +1490,9 @@ function M.session(ctx, actions)
         return nil, "Pi is working on this thread or waiting for input"
       end
       local current = format.thread_state(comment)
-      comment.review_status = ({ Pending = "Done", Unread = "Pending", Done = "Unread" })[current] or "Pending"
-      comment.agent_unread = nil
+      local next_state = ({ Pending = "Done", Unread = "Pending", Done = "Unread" })[current] or "Pending"
+      if request.op == "toggle_done" then next_state = current == "Done" and "Pending" or "Done" end
+      format.set_thread_state(comment, next_state)
       if not actions.save(state) then
         return nil, "Could not save thread state"
       end
@@ -1120,8 +1500,8 @@ function M.session(ctx, actions)
     end
     if comment and (request.op == "read" or request.op == "done") then
       if request.op == "done" then
-        comment.review_status, comment.agent_unread = "Done", nil
-      elseif not format.mark_thread_read(comment) then
+        format.set_thread_state(comment, "Done")
+      elseif not format.mark_thread_read(comment, request.visible) then
         return data
       end
       if not actions.save(state) then return nil, "Could not save thread state" end
@@ -1219,9 +1599,11 @@ function M.session(ctx, actions)
   end
 
   return handle, function()
+    finish_preview(false)
     pending_preview = nil
     if ctx.view.review_step_section == step_section then
       ctx.view.review_step_section = nil
+      ctx.view.review_action = nil
     end
     first.close(workspace)
   end

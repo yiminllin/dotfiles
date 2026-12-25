@@ -249,8 +249,12 @@ for name, maps in pairs(review.diffview_keymaps()) do
       question_modes[map[1]] = true
     end
     assert(not vim.tbl_contains(retired, map[2]), "retired review shortcuts must stay removed: " .. map[2])
-    assert(type(map[3]) == "function" or (name == "view" and map[3] == false
-      and (map[2] == "<tab>" or map[2] == "<s-tab>")))
+    if map[2] == "<C-d>" or map[2] == "<C-u>" then
+      assert(name == "view" and map[1] == "n" and map[3] == map[2], "Use native half-page scrolling in code")
+    else
+      assert(type(map[3]) == "function" or (name == "view" and map[3] == false
+        and (map[2] == "<tab>" or map[2] == "<s-tab>")))
+    end
   end
   assert(refresh)
   if name == "view" then

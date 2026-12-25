@@ -1,6 +1,8 @@
 | Name | Description |
 |---|---|
 | [Pi Agent Board and Agent Board TUI](td/README.md#board-and-table) | Standalone Python grid and Rust session list. TD now shows agent progress on tasks. |
+| [Pierre Diffs](https://diffs.com), [markdown-it](https://github.com/markdown-it/markdown-it) | Rendered diffs and discussions in the retired browser review prototype. |
+| [esbuild](https://esbuild.github.io/), [Playwright](https://playwright.dev/) | Bundled and tested the browser review prototype. |
 | [Neovim Markdown review panels](nvim/.config/nvim/REVIEW.md) | Replaced by the docked Review TUI for Diffview Guide and Threads. |
 | [gruvbox.nvim](https://github.com/ellisonleao/gruvbox.nvim) | Neovim colorscheme; replaced by Paper. |
 | [vim-solarized8](https://github.com/lifepillar/vim-solarized8) | Diffview colorscheme; replaced by Paper. |

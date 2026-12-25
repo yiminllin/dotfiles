@@ -57,6 +57,10 @@ function M.apply_order(view, guide)
   end
 end
 
+function M.includes(scope, path)
+  return not scope or not scope.enabled or codeowners.owned_by(scope.rules, path, PHOENIX)
+end
+
 function M.attach(view, root, head)
   if view.review_scope then
     return view.review_scope
@@ -86,7 +90,7 @@ function M.attach(view, root, head)
         if not err and scope.enabled then
           for _, set in ipairs(files.sets) do
             for index = #set, 1, -1 do
-              if not codeowners.owned_by(scope.rules, set[index].path, PHOENIX) then
+              if not M.includes(scope, set[index].path) then
                 local entry = table.remove(set, index)
                 entry:destroy()
               end

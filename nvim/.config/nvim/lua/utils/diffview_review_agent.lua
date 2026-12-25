@@ -36,6 +36,12 @@ end
 
 local function append_reply(comment, artifact, request_id)
   comment.replies = type(comment.replies) == "table" and comment.replies or {}
+  if comment.review_status == "Done" then
+    comment.read_through, comment.read_ahead = 1 + #comment.replies, nil
+  elseif comment.read_through == nil then
+    comment.read_through = 1 + #comment.replies - require("utils.diffview_review_format").unread_count(comment)
+  end
+  comment.review_status = "Unread"
   table.insert(comment.replies, {
     author = type(artifact.author) == "string" and vim.trim(artifact.author) ~= "" and artifact.author or "pi",
     body = vim.trim(artifact.body),

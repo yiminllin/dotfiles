@@ -302,15 +302,18 @@ require("diffview").setup({
       vim.api.nvim_win_call(winid, function()
         vim.opt_local.wrap = false
         vim.opt_local.list = false
-        vim.opt_local.fillchars:append({ diff = " " })
-        vim.opt_local.number = true
+        vim.opt_local.fillchars:append({ diff = " ", fold = " ", eob = " " })
+        if not vim.w.review_indicators then
+          vim.opt_local.number = true
+          vim.opt_local.signcolumn = "yes:1"
+        end
         vim.opt_local.numberwidth = 5
         vim.opt_local.relativenumber = false
-        vim.opt_local.signcolumn = "no"
         vim.opt_local.foldcolumn = "0"
         vim.opt_local.colorcolumn = ""
-        vim.opt_local.cursorline = false
-        vim.opt_local.foldtext = "v:lua.require('utils.diffview_review').review_foldtext()"
+        vim.opt_local.cursorline = true
+        vim.opt_local.cursorlineopt = "number"
+        vim.opt_local.foldtext = "' '"
       end)
     end,
   },
@@ -327,10 +330,11 @@ local function apply_diff2_winhl()
 
   -- Replacements use the same side colors as added or deleted lines. Filler is neutral.
   view.winopts.diff2.a.winhl = {
-    "DiffAdd:DiffviewDiffAddAsDelete",
+    "DiffAdd:DiffviewReviewRemovedLine",
     "DiffDelete:DiffviewDiffDeleteDim",
-    "DiffChange:DiffviewDiffAddAsDelete",
+    "DiffChange:DiffviewReviewRemovedLine",
     "DiffText:DiffviewLeftDiffText",
+    "DiffTextAdd:DiffviewLeftDiffText",
   }
   view.winopts.diff2.b.winhl = {
     "DiffDelete:DiffviewDiffDeleteDim",
@@ -339,6 +343,14 @@ local function apply_diff2_winhl()
     "DiffText:DiffviewRightDiffText",
     "DiffTextAdd:DiffviewRightDiffText",
   }
+  for _, pane in ipairs({ view.winopts.diff2.a, view.winopts.diff2.b }) do
+    vim.list_extend(pane.winhl, {
+      pane == view.winopts.diff2.a and "Normal:DiffviewReviewContext" or "Normal:Normal",
+      pane == view.winopts.diff2.a and "NormalNC:DiffviewReviewContext" or "NormalNC:Normal",
+      "CursorLine:DiffviewReviewCursor",
+      "Folded:DiffviewReviewFold",
+    })
+  end
 end
 
 vim.api.nvim_create_autocmd("ColorScheme", {
@@ -420,6 +432,9 @@ vim.api.nvim_create_autocmd("User", {
       "linematch:60",
       "algorithm:histogram",
     }
+    pcall(function()
+      vim.opt.diffopt:append("inline:word")
+    end)
     -- Check if this is a FileHistory view (don't close explorer for it)
     local ok, view = pcall(function()
       return require("diffview.lib").get_current_view()

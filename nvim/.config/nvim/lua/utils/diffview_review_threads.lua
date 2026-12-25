@@ -28,11 +28,8 @@ function M.find(state, id)
   end
 end
 
-local function author_name(author, fallback)
-  if type(author) ~= "string" or author == "" then
-    return fallback
-  end
-  return author:lower() == "pi" and "Pi" or author
+local function is_agent(author)
+  return type(author) == "string" and author:lower() == "pi"
 end
 
 function M.pick(comments, open, prompt, new, edit)
@@ -40,7 +37,7 @@ function M.pick(comments, open, prompt, new, edit)
     return open(comments[1])
   end
   local ordered = {}
-  local icons = { Unread = "●", ["Needs input"] = "?", Done = "✓", Replying = "↻", Queued = "…" }
+  local icons = { Unread = "●", ["Needs input"] = "?", Done = "", Replying = "", Queued = "…" }
   local colors = { Unread = "DiagnosticError", ["Needs input"] = "DiagnosticWarn", Done = "DiagnosticOk" }
   for rank = 1, 3 do
     for _, comment in ipairs(comments) do
@@ -49,13 +46,22 @@ function M.pick(comments, open, prompt, new, edit)
       if priority == rank then ordered[#ordered + 1] = comment end
     end
   end
-  if new then ordered[#ordered + 1] = { new_comment = true } end
-  local function label(comment)
+  local function label(comment, compact)
     if comment.new_comment then return "+  New comment here" end
     local range = comment.file_level and "file" or tostring(comment.line or "?")
     if comment.end_line and comment.end_line ~= comment.line then range = range .. "–" .. comment.end_line end
     local state = format.thread_state(comment)
+    if compact then
+      return ("%s %s · %s"):format(icons[state] or "○", range, format.thread_summary(comment, 80))
+    end
     return ("%s  %s · %s · %s"):format(icons[state] or "○", state, range, format.thread_summary(comment, 80))
+  end
+  if new then
+    local items = vim.tbl_map(function(comment)
+      return { comment = comment, label = label(comment, true), editable = edit and edit(comment, true) }
+    end, ordered)
+    if require("utils.diffview_review_tui").pick_inline(items, open, new, edit) then return end
+    ordered[#ordered + 1] = { new_comment = true }
   end
   local function choose(comment)
     if not comment then return end
@@ -85,30 +91,27 @@ function M.pick(comments, open, prompt, new, edit)
   vim.ui.select(ordered, {
     prompt = prompt or "Review threads at cursor",
     snacks = { focus = "list", win = { list = { keys = { ["<esc>"] = "cancel" } } } },
-    format_item = label,
+    format_item = function(comment) return label(comment) end,
   }, choose)
 end
 
 function M.messages(comment)
-  local username = vim.env.USER or vim.env.LOGNAME or "You"
   local guide = format.is_guide_comment(comment)
   local github = format.is_imported_github_comment(comment)
-  local author = author_name(comment.author, guide and "Guide" or github and "GitHub" or username)
   local messages = { {
-    author = author,
+    author = "",
     body = format.comment_body(comment),
-    role = (guide or author == "Pi") and "agent" or github and "github" or "user",
+    role = (guide or is_agent(comment.author)) and "agent" or github and "github" or "user",
   } }
   for _, reply in ipairs(comment.replies or {}) do
-    local name = author_name(reply.author, reply.request_id and "Pi" or username)
     table.insert(messages, {
-      author = name,
+      author = "",
       body = reply.body or "",
-      role = (name == "Pi" or reply.request_id) and "agent" or "user",
+      role = (is_agent(reply.author) or reply.request_id) and "agent" or "user",
     })
   end
   if comment.agent_partial and comment.agent_partial ~= "" then
-    table.insert(messages, { author = "Pi · investigating", body = comment.agent_partial, role = "agent" })
+    table.insert(messages, { author = "investigating", body = comment.agent_partial, role = "agent" })
   end
   if comment.agent_input then
     local input = comment.agent_input
@@ -118,7 +121,7 @@ function M.messages(comment)
     end
     body[#body + 1] = ""
     body[#body + 1] = "Press **a** to answer."
-    table.insert(messages, { author = "Pi · needs input", body = table.concat(body, "\n"), role = "agent" })
+    table.insert(messages, { author = "needs input", body = table.concat(body, "\n"), role = "agent" })
   end
   return messages
 end
