@@ -45,4 +45,4 @@ vim.api.nvim_create_user_command("RustAnalyzerStatus", function()
   end
 end, { desc = "Show Rust Analyzer health and details" })
 
-vim.lsp.enable({ "clangd", "lua_ls", "julials", "rust_analyzer", "pyright", "marksman" })
+vim.lsp.enable(vim.tbl_keys(require("lsp_servers")))

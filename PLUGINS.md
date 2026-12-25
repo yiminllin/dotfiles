@@ -42,41 +42,41 @@
 
 | Tool | Purpose | Install File |
 | ------ | --------- | -------------- |
-| ripgrep | Fast grep replacement | [Cargofile](Cargofile) |
-| fd-find | Fast find replacement | [Cargofile](Cargofile) |
-| bat | Cat with syntax highlighting | [Cargofile](Cargofile) |
-| eza | Modern ls replacement | [Cargofile](Cargofile) |
-| git-delta | Better git diff | [Cargofile](Cargofile) |
-| du-dust | Disk usage analyzer | [Cargofile](Cargofile) |
-| fish-git-history | Save worktree labels for Fish Ctrl+R | [fish-tools](fish-tools), [install.sh](install.sh) |
-| fish-review | Prepare PR worktrees and Rust project targets for Fish and TD | [fish-tools](fish-tools), [install.sh](install.sh) |
-| td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [install.sh](install.sh), [td/README.md](td/README.md) |
-| review-tui | Docked Guide and Threads for Diffview reviews | [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
-| tex2text | LaTeX to plain text with stacked fractions and inline scripts | [install.sh](install.sh) |
+| ripgrep | Fast grep replacement | [cargo](setup.toml) |
+| fd-find | Fast find replacement | [cargo](setup.toml) |
+| bat | Cat with syntax highlighting | [cargo](setup.toml) |
+| eza | Modern ls replacement | [cargo](setup.toml) |
+| git-delta | Better git diff | [cargo](setup.toml) |
+| du-dust | Disk usage analyzer | [cargo](setup.toml) |
+| fish-git-history | Save worktree labels for Fish Ctrl+R | [fish-tools](fish-tools), [cargo_local](setup.toml) |
+| fish-review | Prepare PR worktrees and Rust project targets for Fish and TD | [fish-tools](fish-tools), [cargo_local](setup.toml) |
+| td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [cargo_local](setup.toml), [td/README.md](td/README.md) |
+| review-tui | Docked Guide and Threads for Diffview reviews | [cargo_local](setup.toml), [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
+| tex2text | LaTeX to plain text with stacked fractions and inline scripts | [cargo_local](setup.toml) |
 
 ### Python Tools
 
 | Tool | Purpose | Install File |
 | ------ | --------- | -------------- |
-| visidata | CSV/data visualization & editing | [Uvfile](Uvfile) |
+| visidata | CSV/data visualization & editing | [uv](setup.toml) |
 
 ### System Packages
 
 | Category | Tool | Purpose | Install File |
 | ---------- | ------ | --------- | -------------- |
-| Essential | tmux | Terminal multiplexer | [install.sh](install.sh) (latest upstream), [install_minimal.sh](install_minimal.sh) (system package) |
-| Essential | neovim | Text editor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | fish | Shell | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | curl | HTTP client | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | stow | Symlink manager | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Essential | unzip | Archive extractor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Utilities | btop | System monitor | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Utilities | nvtop | GPU monitor | [Brewfile](Brewfile), [Dnffile](Dnffile) |
-| Utilities | gh | GitHub CLI | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Utilities | jq | Filter Jira results for the Fish picker | [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Clipboard | xsel | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Clipboard | xclip | X11 clipboard (Linux) | [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| Clipboard | wl-clipboard | Wayland clipboard (Fedora) | [Dnffile](Dnffile) |
+| Essential | tmux | Terminal multiplexer | [install.rs](dotfiles-cli/src/install.rs) (latest upstream), [minimal](setup.toml) (system package) |
+| Essential | neovim | Text editor | [brew, apt, dnf](setup.toml) |
+| Essential | fish | Shell | [brew, apt, dnf](setup.toml) |
+| Essential | curl | HTTP client | [brew, apt, dnf](setup.toml) |
+| Essential | stow | Symlink manager | [brew, apt, dnf](setup.toml) |
+| Essential | unzip | Archive extractor | [brew, apt, dnf](setup.toml) |
+| Utilities | btop | System monitor | [brew, apt, dnf](setup.toml) |
+| Utilities | nvtop | GPU monitor | [brew, dnf](setup.toml) |
+| Utilities | gh | GitHub CLI | [brew, apt, dnf](setup.toml) |
+| Utilities | jq | Filter Jira results for the Fish picker | [brew, apt, dnf](setup.toml) |
+| Clipboard | xsel | X11 clipboard (Linux) | [apt, dnf](setup.toml) |
+| Clipboard | xclip | X11 clipboard (Linux) | [apt, dnf](setup.toml) |
+| Clipboard | wl-clipboard | Wayland clipboard (Fedora) | [dnf](setup.toml) |
 
 ---
 
@@ -86,24 +86,23 @@
 
 | Language | Tool | Install Method |
 | ---------- | ------ | ---------------- |
-| Rust | rustup | [install.sh](install.sh) |
-| Julia | juliaup | [install.sh](install.sh) |
-| Node.js | fnm (Fast Node Manager) | [install.sh](install.sh) |
-| Python | uv | [install.sh](install.sh) |
-| Python | python@3.12 | [Brewfile](Brewfile) |
+| Rust | rustup | [bootstrap](bootstrap) |
+| Julia | juliaup | [install.rs](dotfiles-cli/src/install.rs) |
+| Node.js | fnm (Fast Node Manager) | [install.rs](dotfiles-cli/src/install.rs) |
+| Python | uv | [install.rs](dotfiles-cli/src/install.rs) |
+| Python | python@3.12 | [brew](setup.toml) |
 
 ### Language Servers
 
-On a fresh setup, run this in Neovim. Omit tools you already provide on `PATH`:
+The full installer and Neovim share [one server list](nvim/.config/nvim/lua/lsp_servers.lua).
+Mason installs missing servers except Julia. If `clangd` is on `PATH`, the installer skips it.
+An existing Mason copy still takes precedence in Neovim.
+Julia installs `LanguageServer.jl` in `@nvim-lspconfig` unless it is already on the load path.
+
+To install the optional formatters and linters, run this in Neovim:
 
 ```vim
-:MasonInstall clangd lua-language-server rust-analyzer pyright marksman stylua prettier ruff
-```
-
-For Julia, use the upstream `julials` recipe. It loads `LanguageServer.jl` from the `nvim-lspconfig` Julia environment or the regular load path. To install it in that environment, run this in a shell:
-
-```sh
-julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
+:MasonInstall stylua prettier ruff
 ```
 
 | Language | LSP | Purpose |
@@ -120,40 +119,40 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 | Tool | Purpose | Install Method |
 | ------ | --------- | ---------------- |
 | stylua | Lua formatter | Via Mason |
-| clang-format | C/C++ formatter | Via Mason, [Brewfile](Brewfile), [Aptfile](Aptfile), [Dnffile](Dnffile) |
+| clang-format | C/C++ formatter | Via Mason, [brew, apt, dnf](setup.toml) |
 | ruff | Python formatter | Via Mason |
-| rustfmt | Rust formatter | Via rustup ([install.sh](install.sh)) |
+| rustfmt | Rust formatter | Via rustup ([bootstrap](bootstrap)) |
 | prettier | Multi-language formatter | Via Mason |
 
 ### Build Tools & Compilers
 
 | Tool | Purpose | Install Method |
 | ------ | --------- | ---------------- |
-| cmake | Build system generator | [Dnffile](Dnffile) |
-| llvm/clang | C/C++ compiler | [Brewfile](Brewfile), [Dnffile](Dnffile) |
-| gcc/gcc-c++ | C/C++ compiler | [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| make | Build automation | [Aptfile](Aptfile), [Dnffile](Dnffile) |
+| cmake | Build system generator | [dnf](setup.toml) |
+| llvm/clang | C/C++ compiler | [brew, dnf](setup.toml) |
+| gcc/gcc-c++ | C/C++ compiler | [apt, dnf](setup.toml) |
+| make | Build automation | [apt, dnf](setup.toml) |
 
 ### Dependencies
 
 | Tool | Purpose | Install Method |
 |------|---------|----------------|
-| pkg-config/pkgconf-pkg-config | Build dependency metadata lookup | [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| libfontconfig1-dev/fontconfig-devel | Fontconfig development files | [Aptfile](Aptfile), [Dnffile](Dnffile) |
-| uuid-dev/libuuid-devel | UUID development files | [Aptfile](Aptfile), [Dnffile](Dnffile) |
+| pkg-config/pkgconf-pkg-config | Build dependency metadata lookup | [apt, dnf](setup.toml) |
+| libfontconfig1-dev/fontconfig-devel | Fontconfig development files | [apt, dnf](setup.toml) |
+| uuid-dev/libuuid-devel | UUID development files | [apt, dnf](setup.toml) |
 
 ### Optional Document Tools
 
 | Tool | Purpose | Install Method |
 |------|---------|----------------|
-| MacTeX / TeX Live | Full TeX distribution; excluded from the default installation | Run `bash scripts/install_tex.sh` ([script](scripts/install_tex.sh)) |
+| MacTeX / TeX Live | Full TeX distribution; excluded from the default installation | Run `dotfiles install tex` ([optional.tex](setup.toml)) |
 
 ### Fonts
 
 | Font | Purpose | Install Method |
 |------|---------|----------------|
-| CommitMono Nerd Font | Nerd font with icons | [Brewfile](Brewfile), [install.sh](install.sh) (Fedora) |
-| [Ioskeley Mono Term Nerd Font](https://github.com/ahatem/IoskeleyMono) | Kitty font with terminal glyphs and Nerd Font icons | [Brewfile](Brewfile) |
+| CommitMono Nerd Font | Nerd font with icons | [cask](setup.toml), [install.rs](dotfiles-cli/src/install.rs) (Fedora) |
+| [Ioskeley Mono Term Nerd Font](https://github.com/ahatem/IoskeleyMono) | Kitty font with terminal glyphs and Nerd Font icons | [cask](setup.toml) |
 
 ---
 
@@ -170,10 +169,10 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 
 | Tool | Purpose | Install Method |
 | ------ | --------- | ---------------- |
-| kitty | Terminal emulator | [install.sh](install.sh) |
+| kitty | Terminal emulator | [install.rs](dotfiles-cli/src/install.rs) |
 | tmux file hints | `prefix + e`: open visible paths and `file://` hyperlinks in Neovim on the tmux host; requires Python 3 | [tmux_file_hints.py](scripts/tmux_file_hints.py), [.tmux.conf](tmux/.tmux.conf) |
-| fzf | Fuzzy finder | [install.sh](install.sh) |
-| Pi (`@earendil-works/pi-coding-agent`) | AI coding agent; skills, prompts, Neovim/tmux/Fish workflows, and pre-push documentation check | [install.sh](install.sh), [pi/.pi/agent](pi/.pi/agent) |
+| fzf | Fuzzy finder | [install.rs](dotfiles-cli/src/install.rs) |
+| Pi (`@earendil-works/pi-coding-agent`) | AI coding agent; skills, prompts, Neovim/tmux/Fish workflows, and pre-push documentation check | [packages.rs](dotfiles-cli/src/packages.rs), [pi/.pi/agent](pi/.pi/agent) |
 | Pi BTW | Ephemeral side questions without interrupting the main session | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
 | Pi Quiet Tools (`pi-quiet-tools`) | Compact tool output and richer edit/write diffs | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
 | Pi Web Access | Web search, content extraction, GitHub cloning, and video understanding | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
@@ -186,6 +185,6 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 | Pi Progress (local extension) | Persistent session goals and nested tasks shown in TD | [pi/.pi/agent/extensions/progress](pi/.pi/agent/extensions/progress) |
 | Pi Paper Footer (local extension) | Two-row footer with project, branch, model, and color-coded context usage | [extension](pi/.pi/agent/extensions/paper-footer/index.ts) |
 | Pi Compaction Inventory (local extension) | Externalize large file inventories during compaction and apply configured per-model compaction reserves | [pi/.pi/agent/extensions/compaction-inventory](pi/.pi/agent/extensions/compaction-inventory) |
-| keyd | Key remapping (Linux) | [install.sh](install.sh) (Fedora) |
+| keyd | Key remapping (Linux) | [install.rs](dotfiles-cli/src/install.rs) (Fedora) |
 
 ---

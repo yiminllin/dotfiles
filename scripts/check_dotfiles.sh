@@ -27,7 +27,7 @@ run_check() {
 }
 
 check_bash_syntax() {
-  local files=(install.sh install_minimal.sh scripts/*.sh tmux/.tmux/cycle-layouts.sh git/git-tree.sh .githooks/pre-push)
+  local files=(bootstrap scripts/*.sh tmux/.tmux/cycle-layouts.sh git/git-tree.sh .githooks/pre-push)
   local file
   for file in "${files[@]}"; do
     [ -f "$file" ] || continue
@@ -79,17 +79,21 @@ check_stylua() {
 
 check_stow_dry_run() {
   command -v stow >/dev/null 2>&1 || return 77
-  local target
-  target="$(mktemp -d)"
-  stow --no --target "$target" bash bat bazel fish flightsystems git kitty nvim paper pi tmux visidata >/dev/null
-  local status=$?
-  rm -rf "$target"
-  return "$status"
+  python3 -c 'import tomllib' 2>/dev/null || return 77
+  python3 - <<'PY'
+import subprocess, tempfile, tomllib
+
+with open("setup.toml", "rb") as f:
+    packages = tomllib.load(f)["stow"]
+with tempfile.TemporaryDirectory() as target:
+    for directory, setup in [(".", "full"), ("lightweight", "minimal")]:
+        subprocess.run(["stow", "--no", "-d", directory, "-t", target, *packages[setup]], check=True)
+PY
 }
 
 check_pi_install_sources() {
-  grep -q '^npm install -g --ignore-scripts @earendil-works/pi-coding-agent$' install.sh || return 1
-  grep -q '^run_update Pi npm install -g --ignore-scripts @earendil-works/pi-coding-agent$' scripts/system_update.fish || return 1
+  grep -q 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' dotfiles-cli/src/packages.rs &&
+    grep -q 'check(&mut pi()?)' dotfiles-cli/src/install.rs
 }
 
 check_pi_config() {

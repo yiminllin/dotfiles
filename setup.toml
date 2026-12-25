@@ -1,0 +1,196 @@
+[system]
+apt = [
+  # Essential
+  "build-essential",
+  "clang",
+  "libclang-14-dev",
+  "fish",
+  "curl",
+  "stow",
+  "unzip",
+  "git-lfs",
+  "direnv",
+
+  # Tools
+  "xsel",
+  "xclip",
+  "btop",
+  # "nvtop",  # Remove temporarily
+  "gh",
+  "jq",
+
+  # Languages
+  "clangd",
+  "clang-format",
+
+  # Dependencies
+  "pkg-config",
+  # tmux build dependencies
+  "autoconf",
+  "automake",
+  "bison",
+  "libevent-dev",
+  "libncurses-dev",
+  "libpng-dev",
+  "zlib1g-dev",
+  "libfontconfig1-dev",
+  "uuid-dev",
+]
+
+dnf = [
+  # Essential
+  "gcc",
+  "gcc-c++",
+  "clang-devel",
+  "llvm-devel",
+  "make",
+  "cmake",
+  "fontconfig-devel",
+  "pkgconf-pkg-config",
+  "libuuid-devel",
+  "neovim",
+  "fish",
+  "curl",
+  "stow",
+  "unzip",
+  "git-lfs",
+  "direnv",
+
+  # Tools
+  "xsel",
+  "xclip",
+  "wl-clipboard",
+  "btop",
+  "nvtop",
+  "gh",
+  "jq",
+
+  # Languages / tooling
+  "clang",
+  "clang-format",
+  "golang",
+
+  # tmux build dependencies
+  "autoconf",
+  "automake",
+  "bison",
+  "libevent-devel",
+  "ncurses-devel",
+  "libpng-devel",
+  "zlib-devel",
+]
+
+brew = [
+  # Essential
+  "neovim",
+  "fish",
+  "curl",
+  "stow",
+  "unzip",
+  "git-lfs",
+  "direnv",
+
+  # Tools
+  "btop",
+  "nvtop",
+  "gh",
+  "jq",
+
+  # Languages
+  "llvm",  # clangd, clang-format are part of llvm/clang on macOS
+  "clang-format",
+  "python@3.12",
+  "go",
+
+  # tmux build dependencies
+  "autoconf",
+  "automake",
+  "libevent",
+  "libpng",
+  "pkgconf",
+]
+
+cask = [
+  # Font
+  "font-commit-mono-nerd-font",
+  "font-ioskeley-mono-term-nerd-font",
+]
+
+[minimal]
+apt = [
+  "fish", "tmux", "ripgrep", "stow", "git", "curl", "xclip",
+]
+
+optional_apt = [
+  # May be missing on older Debian/Ubuntu releases.
+  "fd-find", "bat", "eza", "git-delta",
+]
+
+dnf = [
+  "fish", "neovim", "tmux", "ripgrep", "stow", "git", "curl", "xclip", "fd-find", "bat", "eza", "delta",
+]
+
+brew = [
+  # macOS has pbcopy/pbpaste; no xclip needed.
+  "fish", "neovim", "tmux", "ripgrep", "stow", "git", "curl", "fd", "bat", "eza", "git-delta",
+]
+
+[tools]
+cargo = [
+  # CLI improvement
+  "ripgrep",  # grep
+  "fd-find",  # find
+  "bat",  # cat
+  "eza@0.23.4",  # ls; v0.23.5 currently fails to compile on this toolchain
+  "git-delta",  # git diff
+  "du-dust",  # du
+
+  # Tool
+  "tree-sitter-cli",
+]
+
+uv = [
+  # CLI improvement
+
+  # Tools
+  "visidata",  # Visualizing & Editing CSVs
+]
+
+go = [
+  # v0.31.x contains a replace directive that Go rejects for versioned installs.
+  # Keep this pinned until upstream publishes a fixed release.
+  "go.abhg.dev/gs@v0.30.1",
+  "github.com/ankitpokhrel/jira-cli/cmd/jira@latest",
+]
+
+cargo_local = [
+  "fish-tools",
+  "td",
+  "review-tui",
+  "tex2text",
+]
+
+# Install separately with `dotfiles install tex`.
+[optional.tex]
+apt = ["texlive-full"]
+dnf = ["texlive-scheme-full"]
+cask = ["mactex"]
+
+[stow]
+full = [
+  "bash", "bat", "bazel", "fish", "flightsystems", "git", "kitty", "nvim", "paper", "pi", "tmux", "visidata",
+]
+
+minimal = [
+  # Paper comes from the repo root, not lightweight/.
+  "fish", "nvim", "tmux",
+]
+
+[doctor]
+common = [
+  "git", "stow", "fish", "tmux", "nvim", "fzf", "rg",
+]
+
+full = [
+  "kitty", "pi", "node", "cargo", "python3", "julia", "td", "fish-git-history", "fish-review", "review-tui", "tex2text",
+]

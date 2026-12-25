@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -eo pipefail
+cd "$(dirname "$0")"
+
+# Both setups need a linker and Cargo before the Rust installer can run.
+if ! command -v cc >/dev/null || ! command -v curl >/dev/null; then
+    if command -v apt-get >/dev/null; then
+        sudo apt-get update
+        sudo apt-get install -y build-essential curl
+    elif command -v dnf >/dev/null; then
+        sudo dnf install -y gcc curl
+    else
+        echo "Install a C compiler and curl first (macOS: xcode-select --install)." >&2
+        exit 1
+    fi
+fi
+
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustup >/dev/null; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+fi
+
+cargo install --locked --path dotfiles-cli --root "$HOME/.local"
+exec "$HOME/.local/bin/dotfiles" install "$@"

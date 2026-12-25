@@ -8,21 +8,45 @@ Third-party material retains its own license and notices.
 
 ## Install
 
-Add your SSH key to GitHub, then:
+Add your SSH key to GitHub. On macOS, install the Xcode Command Line Tools first.
 
 ```bash
-cd ~ && git clone git@github.com:yiminllin/dotfiles.git && cd dotfiles && bash ./install.sh
+git clone git@github.com:yiminllin/dotfiles.git ~/dotfiles
+cd ~/dotfiles
+./bootstrap  # or ./bootstrap --minimal
+```
+
+```text
+./bootstrap
+    │
+    ├── Install Rust if missing
+    ├── Build ~/.local/bin/dotfiles
+    │
+    └── dotfiles install
+            ├── Detect platform
+            ├── Read setup.toml
+            ├── Install system packages
+            │
+            ├── Full (default)
+            │   ├── Install desktop tools and runtimes
+            │   ├── Build local Rust tools
+            │   ├── Install Pi and stow configs
+            │   └── Set up language servers and tmux plugins
+            │
+            └── Minimal (--minimal)
+                ├── Install fzf
+                └── Stow lightweight Fish, Neovim and tmux configs
 ```
 
 | Setup                                         | Command                               |
 | --------------------------------------------- | ------------------------------------- |
-| Lightweight Fish, Neovim, tmux, and CLI tools | `./install_minimal.sh`                |
-| Optional full TeX distribution                | `bash scripts/install_tex.sh`         |
+| Optional full TeX distribution                | `dotfiles install tex`                |
 | Local validation                              | `scripts/check_dotfiles.sh`           |
 | GitHub authentication                         | `gh auth login`                       |
 | Git pre-push hook                             | `git config core.hooksPath .githooks` |
 
-The installer backs up conflicting files to `~/.dotfiles-backups/<timestamp>/` before Stow links them.
+The full setup backs up conflicts under `~/.dotfiles-backups/`. The minimal setup
+backs up conflicting files and directories in place with a `.bak.<pid>` suffix.
 On macOS, use `chsh -s /bin/bash` for the login shell; Bash starts Fish.
 Kitty opens scrollback with Ctrl+Shift+H using Neovim 0.12 or newer. It does not load plugins.
 Both Neovim profiles require Neovim 0.12 or newer. Open `nvim` once to install
@@ -30,8 +54,8 @@ pinned plugins. The full profile builds Tree-sitter
 parsers and needs `tree-sitter` CLI 0.26.1+ and a C compiler. Run `:checkhealth`
 to check your setup.
 
-For Julia, run `juliaup add <julia_version>` and
-`julia -e 'using Pkg; Pkg.add("LanguageServer")'`.
+The full setup installs [Neovim language servers](PLUGINS.md#language-servers), including Julia.
+To retry just this step, run `nvim --headless -u NONE -i NONE -l scripts/install_nvim_lsp.lua`.
 
 For Ubuntu containers, install Git first with `apt update -y && apt upgrade -y && apt install -y git`.
 To test in a container: `docker run -it -v ~/dotfiles:/root/dotfiles ubuntu bash`.
@@ -55,7 +79,7 @@ Start `tmux`. Prefix is Ctrl-Space.
 
 Pi configuration lives in `pi/.pi/agent/`, linked to `~/.pi/agent/`; credentials and sessions stay private.
 For Pi-only setup: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`,
-then `stow pi` and `bash scripts/setup_pi_project_memory.sh`.
+then run `dotfiles restow pi` from `~/dotfiles`.
 The installer links project memory to `~/notes/pi-memory/projects`; missing notes only warns.
 Conflicting stores stop setup. Close all Pi sessions before [manual migration](https://github.com/yiminllin/notes#pi-memory).
 Notes restores saved memory and skills, not conversation history.
@@ -78,17 +102,32 @@ On macOS, use [Karabiner-Elements](https://karabiner-elements.pqrs.org/) with th
 [Caps Lock modification](https://ke-complex-modifications.pqrs.org/?q=caps#tap4caps_hold4ctrl).
 On Fedora, set Resize Window to Cmd + Shift + \.
 
+## Dotfiles CLI
+
+Run these commands from `~/dotfiles`. To rebuild only the CLI, run
+`cargo install --locked --path dotfiles-cli --root "$HOME/.local"`.
+
+| Command | Action |
+| --- | --- |
+| `dotfiles doctor` | Check commands, links and plugins without changes. Print details and totals. |
+| `dotfiles restow` | Reapply the active setup. Use `dotfiles restow pi` for Pi config and memory only. |
+| `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
+| `dotfiles update` | Update OS packages, Rust, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |
+| `dotfiles sync` | Pull and restow the active setup, restore pinned Neovim plugins and reload running tmux. |
+
+The CLI detects the setup from Neovim, Fish or tmux links, in that order.
+
+Edit [setup.toml](setup.toml) to change packages, Stow links or doctor checks.
+`[system]` and `[minimal]` select packages by manager: APT, DNF or Homebrew (formulae and casks).
+`[tools]` lists full setup tools from Cargo, uv, Go and local Rust crates.
+Run `dotfiles install NAME` to install only the packages in `[optional.NAME]`.
+
 ## Updates
 
-| Action                                           | Command                                                                        |
-| ------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Pull dotfiles and update plugins                 | `fish ~/dotfiles/scripts/dotfiles_auto_update.fish`                            |
-| Update OS packages, Cargo/UV tools, Node, and Pi | `fish ~/dotfiles/scripts/system_update.fish`                                   |
-| Poll every 30 minutes in Fish                    | `source ~/dotfiles/scripts/dotfiles_polling.fish; dotfiles_auto_poll & disown` |
-
-Dotfile pulls require a fast-forward; resolve divergence or conflicts manually.
-The auto-updater restores the active Neovim profile's lockfile. To choose new
+Sync requires a fast-forward pull. The full setup also rebuilds the local Rust tools
+in `tools.cargo_local` and installs missing language servers. Every sync checks active Neovim plugins against
+the lockfile and restores only mismatched revisions. To choose new
 plugin revisions, run `:lua vim.pack.update()`, review and write the update
 buffer, then commit that profile's `nvim-pack-lock.json`.
-Selected install/update steps cache manifest checksums in `~/.cache/dotfiles/`.
+Cargo and uv cache their package lists separately in `~/.cache/dotfiles/`.
 Set `DOTFILES_RUN_ONCHANGE_FORCE=1` or remove a matching cache stamp to rerun a skipped step.
