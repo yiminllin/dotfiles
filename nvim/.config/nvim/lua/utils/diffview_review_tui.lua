@@ -1,3 +1,4 @@
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local running = {}
 local indicators = require("utils.diffview_review_indicators")
@@ -688,7 +689,7 @@ function M.session(ctx, actions)
           active_hunk = row.hunk
         end
         if row.path and row.line then
-          data.current = data.current .. " › " .. row.path .. ":" .. row.line
+          data.current = data.current .. " " .. paper_icon("navigation", "breadcrumb") .. " " .. row.path .. ":" .. row.line
         end
       end
     elseif vim.api.nvim_get_current_tabpage() == tab then
@@ -763,7 +764,7 @@ function M.session(ctx, actions)
       if active_section == chunk.id then
         if not commit_open then
           data.current = ("Section %d · %s"):format(chunk.number, chunk.title)
-            .. (data.current and (" › " .. data.current) or "")
+            .. (data.current and (" " .. paper_icon("navigation", "breadcrumb") .. " " .. data.current) or "")
         end
         section.current, data.guide_cursor = true, section_id
         data.section_cursor = section_id
@@ -846,9 +847,10 @@ function M.session(ctx, actions)
             section.current = commit_open and commit_open.key == "range" or false
             data.guide_cursor = row.id
             if not commit_open then
-              data.current = ("Section %d · %s › Hunk %d · %s"):format(
+              data.current = ("Section %d · %s %s Hunk %d · %s"):format(
                 chunk.number,
                 chunk.title,
+                paper_icon("navigation", "breadcrumb"),
                 i,
                 vim.fs.basename(location)
               )
@@ -884,7 +886,7 @@ function M.session(ctx, actions)
         for _, item in ipairs(dir.children) do
           if item.children then
             local closed = scroll_folds[item.path]
-            add("guide", "folder:" .. item.path, (closed and "› " or "⌄ ") .. item.name .. "/",
+            add("guide", "folder:" .. item.path, (closed and paper_icon("navigation", "folded") or paper_icon("navigation", "expanded")) .. " " .. item.name .. "/",
               {}, depth, { folder = item.path })
             if not closed then files(item, depth + 2) end
           else
@@ -991,7 +993,7 @@ function M.session(ctx, actions)
       })
     end
     local function counts(item)
-      return string.format("  +%d −%d", item.added, item.removed)
+      return string.format("  %s%d %s%d", paper_icon("review", "after"), item.added, paper_icon("review", "before"), item.removed)
     end
     for i, commit in ipairs(commits or {}) do
       local range = commit.key == "range"

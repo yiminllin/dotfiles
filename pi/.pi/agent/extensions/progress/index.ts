@@ -4,8 +4,16 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
+import { icon } from "../../lib/paper-icons.js";
+
 const ENTRY = "progress-roadmap-v1";
 const WIDGET = "progress-roadmap";
+const marks = {
+  done: icon("progress", "done"),
+  current: icon("progress", "current"),
+  pending: icon("progress", "pending"),
+  blocked: icon("status", "blocked"),
+};
 
 const Task = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 100 }),
@@ -76,7 +84,7 @@ function recentBookmarks(ctx: ExtensionContext) {
     const text = (typeof content === "string" ? content : content
       .flatMap((block) => block.type === "text" ? [block.text] : []).join("\n")).trim();
     if (!text) continue;
-    bookmarks.push({ role, text: text.length > 1500 ? `${text.slice(0, 1500)}…` : text });
+    bookmarks.push({ role, text: text.length > 1500 ? `${text.slice(0, 1500)}${icon("navigation", "ellipsis")}` : text });
     if (bookmarks.length === 3) break;
   }
   return bookmarks;
@@ -104,7 +112,7 @@ function renderPanel(state: State, width: number, theme: Theme): string[] {
   };
 
   const addItem = (item: ProgressItem, indent = "") => {
-    const glyph = { done: "✓", current: "▶", pending: "○" }[item.status];
+    const glyph = marks[item.status];
     const color = { done: "success", current: "warning", pending: "muted" }[item.status] as "success" | "warning" | "muted";
     const label = indent ? item.label : milestoneLabel(item.label);
     add(`${indent}${theme.bold(glyph)} ${item.status === "current" ? theme.bold(label) : label}`, color);
@@ -113,7 +121,7 @@ function renderPanel(state: State, width: number, theme: Theme): string[] {
   lines.push(truncateToWidth(border("╭─ ") + theme.fg(titleColor, plan.goal), width));
   if (state.collapsed) {
     const current = plan.milestones.find((milestone) => milestone.status === "current");
-    add(plan.blocker ? `! Blocked: ${plan.blocker}` : current ? theme.bold(`▶ ${milestoneLabel(current.label)}`) : finished ? `${theme.bold("✓")} Done` : `${theme.bold("○")} Pending`,
+    add(plan.blocker ? `${marks.blocked} Blocked: ${plan.blocker}` : current ? theme.bold(`${marks.current} ${milestoneLabel(current.label)}`) : finished ? `${theme.bold(marks.done)} Done` : `${theme.bold(marks.pending)} Pending`,
       plan.blocker ? "error" : current ? "warning" : finished ? "success" : "muted");
   } else {
     for (const milestone of plan.milestones) {
@@ -122,7 +130,7 @@ function renderPanel(state: State, width: number, theme: Theme): string[] {
         for (const task of milestone.tasks || []) addItem(task, "  ");
       }
     }
-    if (plan.blocker) add(`! Blocked: ${plan.blocker}`, "error");
+    if (plan.blocker) add(`${marks.blocked} Blocked: ${plan.blocker}`, "error");
   }
   lines.push(truncateToWidth(border(`╰─ Alt+T ${state.collapsed ? "expand" : "collapse"}`), width));
   return lines;
@@ -168,10 +176,10 @@ export default function progressExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "progress",
     label: "Progress",
-    description: "Pin the high-level session roadmap. set supplies goal (a recognizable session title) and outcome-based milestones (done/current/pending), each with optional tasks. Keep pins as short as possible for scanning in TD, not full plans. Use plain English: a 4–7 word title that names the topic and result, and a few short outcome labels. Prefer common words and concrete verbs. Use plain text in labels. The panel supplies ○ / ▶ / ✓ status icons. Omit tasks by default; keep implementation details in hidden now context, not visible nested tasks. Blockers name actual obstacles, not planning-only constraints. Top-level items describe what the user gains, not engineering phases or Git operations. Let milestones evolve with the conversation: rename, merge, split, or reorder them while preserving explicit requirements and meaningful completion state. Reuse and reopen milestones instead of appending repeated execution passes. Pending and current milestones show tasks. now is hidden context; blocker is optional. At most one milestone and one task per milestone may be current. get reads; clear dismisses. Preserve genuine goals across related replies.",
+    description: "Pin the high-level session roadmap. set supplies goal (a recognizable session title) and outcome-based milestones (done/current/pending), each with optional tasks. Keep pins as short as possible for scanning in TD, not full plans. Use plain English: a 4–7 word title that names the topic and result, and a few short outcome labels. Prefer common words and concrete verbs. Use plain text in labels. The panel supplies status icons. Omit tasks by default; keep implementation details in hidden now context, not visible nested tasks. Blockers name actual obstacles, not planning-only constraints. Top-level items describe what the user gains, not engineering phases or Git operations. Let milestones evolve with the conversation: rename, merge, split, or reorder them while preserving explicit requirements and meaningful completion state. Reuse and reopen milestones instead of appending repeated execution passes. Pending and current milestones show tasks. now is hidden context; blocker is optional. At most one milestone and one task per milestone may be current. get reads; clear dismisses. Preserve genuine goals across related replies.",
     promptSnippet: "Pin high-level user outcomes; keep implementation details hidden",
     promptGuidelines: [
-      "Use progress for meaningful multi-step work. Pin a recognizable session title in goal (project/topic plus intended outcome) and genuine high-level outcomes as milestones. Keep pins as short as possible for scanning in TD, not full plans or engineering activity logs. Use a descriptive 4–7 word title: topic plus intended outcome. Write the title, labels, and blocker in plain English. Use common words and concrete verbs. Avoid jargon, for example: 'Test new drafts for all 273 PRs' instead of 'Replay full PR corpus.' Use a few brief labels without repeating the title. Write plain text without emoji or status markers. The panel adds ○ pending, ▶ current, and ✓ done. Describe what the user gains, not how we implement it. Keep distinct requested deliverables identifiable; track procedural requirements in hidden now context rather than adding visible rows. Infer the plan; ask only when its title or scope is unclear.",
+      "Use progress for meaningful multi-step work. Pin a recognizable session title in goal (project/topic plus intended outcome) and genuine high-level outcomes as milestones. Keep pins as short as possible for scanning in TD, not full plans or engineering activity logs. Use a descriptive 4–7 word title: topic plus intended outcome. Write the title, labels, and blocker in plain English. Use common words and concrete verbs. Avoid jargon, for example: 'Test new drafts for all 273 PRs' instead of 'Replay full PR corpus.' Use a few brief labels without repeating the title. Write plain text without emoji or status markers. The panel marks pending, current, and done milestones. Describe what the user gains, not how we implement it. Keep distinct requested deliverables identifiable; track procedural requirements in hidden now context rather than adding visible rows. Infer the plan; ask only when its title or scope is unclear.",
       "Keep the session goal across related replies, but let milestone definitions evolve as the conversation clarifies the work. Rename, merge, split, or reorder milestones when needed to describe the current outcomes; preserve explicit requirements, dependencies, and meaningful completion state, not fixed labels or a row for every past pass. Top-level items are recognizable user outcomes. Do not expose implementation details as milestones or nested tasks; keep them in hidden now context. Planning, implementation, cleanup, formatting, testing, and restacking are not separate outcomes unless the user explicitly asks to track them. Reuse and reopen the relevant milestone for repeated planning, implementation, cleanup, validation, restacking, and submission passes. Add a milestone only when the evolving scope needs a separate outcome. Regroup an overgrown roadmap rather than continually appending rows. A small follow-up does not complete the whole roadmap. Replace the roadmap only when the session purpose genuinely changes; ask if that boundary is unclear.",
       "Omit milestone.tasks by default. When nesting is essential, show one or two short user-relevant sub-outcomes or decisions under the current milestone, without emoji. When the user asks to track a bookmarked plan, keep up to three short, meaningful steps in order under its pending or current milestone. Bookmarking alone does not start work or change statuses. Keep implementation details in hidden now context unless explicitly requested. Completed milestones hide tasks.",
       "Use progress set only for a meaningful outcome/status change, a useful nested-task change, or a real blocker. Do not refresh for every reply, tool call, or wait. now is optional context and is not shown. Keep completed goals visible; remove abandoned goals rather than marking them done. Clear only when dismissed or no longer relevant.",

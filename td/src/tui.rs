@@ -26,6 +26,7 @@ use crate::data::{
     TaskView,
 };
 
+use crate::icons::icon;
 use crate::improve::ImproveCategory;
 use crate::state::TaskState;
 use crate::work::{WorkCategory, WorkDetails};
@@ -268,11 +269,12 @@ impl UiField {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Title | Self::Description => "",
-            Self::Project => "",
-            Self::State => "",
-            Self::Links => "",
-            Self::Agent => "",
+            Self::Title => icon("td_fields", "title"),
+            Self::Description => icon("td_fields", "description"),
+            Self::Project => icon("links", "folder"),
+            Self::State => icon("td_fields", "state"),
+            Self::Links => icon("td_fields", "useful_links"),
+            Self::Agent => icon("td_fields", "agent_settings"),
             Self::Category => " ",
             Self::Cadence => project_entry("recurring"),
         }
@@ -287,8 +289,6 @@ fn enum_style(field: usize, value: &str) -> Style {
     }
 }
 
-const DONE_ICON: &str = "󰄬";
-
 fn state_name(state: TaskState) -> &'static str {
     match state {
         TaskState::None => "Backlog",
@@ -300,23 +300,23 @@ fn state_name(state: TaskState) -> &'static str {
 
 fn state_icon(state: TaskState) -> &'static str {
     match state {
-        TaskState::None => "󰉢",
-        TaskState::Next => "󰓦",
-        TaskState::InProgress => "󰔟",
-        TaskState::Waiting => "󰏤",
+        TaskState::None => icon("td_workflow", "backlog"),
+        TaskState::Next => icon("td_workflow", "next"),
+        TaskState::InProgress => icon("td_workflow", "doing"),
+        TaskState::Waiting => icon("td_workflow", "on_hold"),
     }
 }
 
 fn project_entry(project: &str) -> &str {
     match project {
-        "work" => "󰃖",
-        "improve" => "󰖷",
-        "code" => "󰅴",
-        "note" => "󰎞",
-        "read" => "󰂺",
-        "opensource" => "󰘬",
-        "recurring" => "↻",
-        "" => "–",
+        "work" => icon("td_projects", "work"),
+        "improve" => icon("td_projects", "improve"),
+        "code" => icon("td_projects", "code"),
+        "note" => icon("td_projects", "note"),
+        "read" => icon("td_projects", "read"),
+        "opensource" => icon("td_projects", "open_source"),
+        "recurring" => icon("activity", "recurring"),
+        "" => icon("status", "unlinked"),
         name => name,
     }
 }
@@ -2350,7 +2350,7 @@ fn draw_panel(frame: &mut Frame, title: &str, popup: Rect) -> Rect {
 fn focus_marker(focused: bool) -> Span<'static> {
     if focused {
         Span::styled(
-            "> ",
+            format!("{} ", icon("navigation", "focused_field")),
             Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )
     } else {
@@ -2404,7 +2404,11 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
             let shortcut = project.map_or('a', project_shortcut);
             let icon = project.map_or(UiField::Project.icon(), project_entry);
             let mut spans = vec![
-                Span::raw(if focused { "› " } else { "  " }),
+                Span::raw(if focused {
+                    format!("{} ", crate::icons::icon("navigation", "selected"))
+                } else {
+                    "  ".into()
+                }),
                 Span::raw(format!("{icon} ")),
             ];
             spans.extend(choice_label(
@@ -2413,7 +2417,10 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
                 Style::default(),
             ));
             if project == app.project {
-                spans.push(Span::raw("  ✓"));
+                spans.push(Span::raw(format!(
+                    "  {}",
+                    crate::icons::icon("navigation", "applied")
+                )));
             }
             Line::from(spans)
         })
@@ -2679,7 +2686,7 @@ impl TaskBorders {
                 for x in left..right {
                     let cell = &mut buffer[(x, y)];
                     if (x - left) % 2 == 0 {
-                        cell.set_symbol("󰐃")
+                        cell.set_symbol(icon("actions", "pinned"))
                             .set_style(pin_style.add_modifier(Modifier::BOLD));
                     } else {
                         cell.set_symbol(" ");
@@ -2756,7 +2763,8 @@ fn draw_form_command(frame: &mut Frame, title: &str, command: &str) {
         Constraint::Min(0),
     ])
     .areas(inner);
-    draw_input(frame, "> Command: ", command, command.len(), input);
+    let label = format!("{} Command: ", icon("navigation", "focused_field"));
+    draw_input(frame, &label, command, command.len(), input);
     draw_popup_help(frame, ":wq save · :q! discard · Esc back", help);
 }
 
@@ -2918,7 +2926,11 @@ fn project_choice_name(project: &str) -> &str {
 
 fn form_project_choice(project: &str, selected: bool) -> Line<'static> {
     let icon = project_entry(project);
-    let marker = if selected { "●" } else { " " };
+    let marker = if selected {
+        crate::icons::icon("navigation", "chosen")
+    } else {
+        " "
+    };
     let style = enum_style(PROJECT_FIELD, project);
     let shortcut = project_shortcut(project);
     let mut spans = vec![Span::styled(format!("    {marker} {icon} "), style)];
@@ -2934,7 +2946,11 @@ fn form_state_choice(choice: usize, selected: TaskState) -> Line<'static> {
         TaskState::InProgress => "Working on it",
         TaskState::Waiting => "Waiting on someone or something",
     };
-    let marker = if state == selected { "●" } else { " " };
+    let marker = if state == selected {
+        icon("navigation", "chosen")
+    } else {
+        " "
+    };
     let icon = state_icon(state);
     let label = state_name(state);
     let style = form_option_style(state == selected);
@@ -3021,7 +3037,11 @@ fn form_field_line(
 }
 
 fn form_category_choice(index: usize, category: Category, selected: Category) -> Line<'static> {
-    let marker = if category == selected { "●" } else { " " };
+    let marker = if category == selected {
+        icon("navigation", "chosen")
+    } else {
+        " "
+    };
     let style = form_option_style(category == selected);
     let label = category.label();
     let mut spans = vec![Span::styled(format!("    {marker} "), style)];
@@ -3071,13 +3091,15 @@ fn form_text_lines(
         && !text.ends_with('\n')
         && lines.last().is_some_and(String::is_empty);
     let below = (lines.len() - usize::from(cursor_row)).saturating_sub(scroll + rows);
+    let up = icon("navigation", "up");
+    let down = icon("navigation", "down");
     let (badge, compact) = match (scroll, below) {
         (0, 0) => (String::new(), String::new()),
-        (0, n) => (format!("[↓ {n} more]"), format!("[↓{n}]")),
-        (n, 0) => (format!("[↑ {n} above]"), format!("[↑{n}]")),
+        (0, n) => (format!("[{down} {n} more]"), format!("[{down}{n}]")),
+        (n, 0) => (format!("[{up} {n} above]"), format!("[{up}{n}]")),
         (a, b) => (
-            format!("[↑ {a} above · ↓ {b} below]"),
-            format!("[↑{a} ↓{b}]"),
+            format!("[{up} {a} above · {down} {b} below]"),
+            format!("[{up}{a} {down}{b}]"),
         ),
     };
     let mut lines: Vec<_> = lines.into_iter().skip(scroll).take(rows).collect();
@@ -4004,7 +4026,7 @@ mod tests {
             .collect::<String>();
         assert!(screen.contains("󰃖 [W]ork"));
         assert!(screen.contains(" [A]ll projects"));
-        assert!(screen.contains("› ↻ Rec[u]rring  ✓"));
+        assert!(screen.contains("❯ ↻ Rec[u]rring  ✓"));
         let buffer = terminal.backend().buffer();
         let (x, y) = (0..12)
             .find_map(|y| {
@@ -4026,7 +4048,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("› ↻ Rec[u]rring  ✓"));
+        assert!(screen.contains("❯ ↻ Rec[u]rring  ✓"));
         handle_key(&mut app, KeyCode::Up).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen: String = terminal
@@ -4036,7 +4058,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("› 󰘬 [O]pen source"));
+        assert!(screen.contains("❯ 󰘬 [O]pen source"));
         assert!(screen.contains("  ↻ Rec[u]rring  ✓"));
         assert_eq!(app.project, Some("recurring"));
         handle_key(&mut app, KeyCode::Enter).unwrap();
@@ -4107,7 +4129,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("󰔟 1   󰓦 0   󰏤 0   󰄬 1   (24h)"));
+        assert!(screen.contains("󰔟 1   󰓦 0   󰏤 0    1   (24h)"));
         assert!(header(&wide).contains(" ap"));
         assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
         assert!(app.filter.is_empty());
@@ -4116,7 +4138,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(header.contains("󰔟 1   󰓦 0   󰏤 1   󰄬 1   (24h)"));
+        assert!(header.contains("󰔟 1   󰓦 0   󰏤 1    1   (24h)"));
     }
 
     #[test]
@@ -4758,7 +4780,7 @@ mod tests {
             .unwrap();
         assert!(rows[0][..description_start]
             .iter()
-            .any(|cell| cell.symbol() == "󰄬"));
+            .any(|cell| cell.symbol() == ""));
         for row in &rows {
             assert!(row[..description_start]
                 .iter()
@@ -4782,7 +4804,7 @@ mod tests {
                 .content
                 .iter()
                 .skip(80)
-                .filter(|cell| cell.symbol() == "󰄬")
+                .filter(|cell| cell.symbol() == "")
                 .count(),
             1
         );
@@ -5042,7 +5064,7 @@ mod tests {
         assert!(buffer
             .content
             .iter()
-            .any(|cell| cell.symbol() == "▶" && Some(cell.bg) == project_row_style("improve").bg));
+            .any(|cell| cell.symbol() == "❯" && Some(cell.bg) == project_row_style("improve").bg));
     }
 
     #[test]
@@ -5102,7 +5124,7 @@ mod tests {
                             );
                         }
                     }
-                    let marker_y = (0..30).find(|&y| buffer[(2, y)].symbol() == "▶").unwrap();
+                    let marker_y = (0..30).find(|&y| buffer[(2, y)].symbol() == "❯").unwrap();
                     assert!(top[0] < marker_y && marker_y < bottom[0]);
                     if width >= 80 {
                         for (label, headline) in [("second task", true), ("  with wrapped", false)]
@@ -5209,7 +5231,7 @@ mod tests {
             .content
             .iter()
             .skip(buffer.area.width as usize)
-            .find(|cell| cell.symbol() == "▶")
+            .find(|cell| cell.symbol() == "❯")
             .unwrap();
         assert_eq!(marker.fg, Color::Rgb(0, 51, 153));
         assert!(marker.modifier.contains(Modifier::BOLD));

@@ -108,7 +108,7 @@ test("bookmarks send one message only on explicit request", async () => {
     { label: "Check the update", status: "pending" },
     { label: "Unmark the plan", status: "pending" },
   ] }] });
-  assert.match(f.lines(ctx).join("\n"), /○ Check bookmarks[^\n]*\n│   ✓ Mark the plan[^\n]*\n│   ○ Check the update[^\n]*\n│   ○ Unmark the plan/);
+  assert.match(f.lines(ctx).join("\n"), / Check bookmarks[^\n]*\n│    Mark the plan[^\n]*\n│    Check the update[^\n]*\n│    Unmark the plan/);
 });
 
 test("compact hierarchy preserves goals, colors, and nested tasks through replay", async () => {
@@ -122,8 +122,8 @@ test("compact hierarchy preserves goals, colors, and nested tasks through replay
   await f.call(ctx, snapshot);
   const output = f.lines(ctx).join("\n");
   assert.match(output, /╭─ Make startup reliable/);
-  assert.match(output, /│   ▶ Detail 1/);
-  assert.match(output, /│   ○ Detail 2/);
+  assert.match(output, /│    Detail 1/);
+  assert.match(output, /│    Detail 2/);
   assert.doesNotMatch(output, /Detail 0|Now|Block None|Progress ·/);
   const colors = [];
   const bold = [];
@@ -131,7 +131,7 @@ test("compact hierarchy preserves goals, colors, and nested tasks through replay
     fg(color, text) { colors.push([color, text]); return text; },
     bold(text) { bold.push(text); return text; },
   });
-  for (const text of ["✓", "▶", "○", "Fix readiness handling"]) assert.ok(bold.includes(text));
+  for (const text of ["", "", "", "Fix readiness handling"]) assert.ok(bold.includes(text));
   assert.ok(!bold.includes("Identify the failure"), "Only the current label is bold");
   for (const [color, label] of [["success", "Identify"], ["warning", "Fix readiness"], ["muted", "Verify startup"]]) {
     assert.ok(colors.some(([c, text]) => c === color && text.includes(label)));
@@ -172,18 +172,18 @@ test("related refinements fold into a new milestone without losing their status"
   const restored = await f.call(ctx, { action: "get" });
   assert.deepEqual(JSON.parse(restored.content[0].text).milestones, grouped);
   const output = f.lines(ctx).join("\n");
-  assert.match(output, /│ ▶ Polish review output/);
-  assert.match(output, /│   ✓ Tighten wording/);
-  assert.match(output, /│   ✓ Add review labels/);
-  assert.match(output, /│   ▶ Check consistency/);
-  assert.doesNotMatch(output, /│ [✓▶] (Tighten wording|Add review labels|Check consistency)/);
+  assert.match(output, /│  Polish review output/);
+  assert.match(output, /│    Tighten wording/);
+  assert.match(output, /│    Add review labels/);
+  assert.match(output, /│    Check consistency/);
+  assert.doesNotMatch(output, /│ [] (Tighten wording|Add review labels|Check consistency)/);
 });
 
 test("snapshot replacement retires the old goal; clear survives replay", async () => {
   const f = await fixture();
   const ctx = f.makeContext();
   await f.call(ctx, plan);
-  assert.match(f.lines(ctx).join("\n"), /▶ Fix readiness handling/);
+  assert.match(f.lines(ctx).join("\n"), / Fix readiness handling/);
   await f.call(ctx, { ...plan, goal: "A new goal", milestones: [{ label: "A new outcome", status: "current" }] });
   assert.doesNotMatch(f.lines(ctx).join("\n"), /Fix readiness/);
   await f.call(ctx, { action: "clear" });
@@ -238,7 +238,7 @@ test("rendering fits narrow terminals, Unicode, and long content", async () => {
     now: "检查启动状态 👩‍💻 ".repeat(8),
     blocker: "A long blocker ".repeat(8),
   });
-  assert.match(f.lines(ctx).join("\n"), /▶ Fix readiness handling/);
+  assert.match(f.lines(ctx).join("\n"), / Fix readiness handling/);
   assert.doesNotMatch(f.lines(ctx).join("\n"), /📦/);
   assert.doesNotMatch(f.lines(ctx).join("\n"), /检查启动状态/);
   for (const width of [1, 2, 3, 12, 30, 80, 160]) {
@@ -264,11 +264,11 @@ test("invalid updates preserve the last snapshot; completion and commands work",
   const output = f.lines(ctx).join("\n");
   assert.equal(f.lines(ctx).length, 12, "All ten steps remain visible");
   for (const step of milestones) assert.ok(output.includes(step.label));
-  assert.match(output, /▶ Step 5/);
+  assert.match(output, / Step 5/);
   await f.call(ctx, { ...plan, milestones: plan.milestones.map((m) => ({ ...m, status: "done" })), now: "Targeted checks passed" });
-  assert.match(f.lines(ctx).join("\n"), /✓ Verify startup and cancellation/);
+  assert.match(f.lines(ctx).join("\n"), / Verify startup and cancellation/);
   await f.toggle(ctx);
-  assert.match(f.lines(ctx).join("\n"), /✓ Done/);
+  assert.match(f.lines(ctx).join("\n"), / Done/);
   await f.extension.commands.get("progress").handler("clear", ctx);
   assert.equal(ctx.ui.widget, undefined);
 });

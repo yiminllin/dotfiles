@@ -1,6 +1,8 @@
 pub mod agent;
 pub mod cli;
 pub mod data;
+#[path = "../../paper/icons.rs"]
+mod icons;
 pub mod import;
 pub mod improve;
 mod scratch;

@@ -10,6 +10,10 @@ if [[ "${1:-}" != --render ]]; then
     -c 'nnoremap <buffer> q <Cmd>qa!<CR>'
 fi
 
+icons="${XDG_CONFIG_HOME:-$HOME/.config}/paper/icons.sh"
+if [ ! -r "$icons" ]; then icons="${0%/*}/../../paper/.config/paper/icons.sh"; fi
+if [[ -r $icons ]]; then . "$icons"; fi
+
 divider() {
   printf '\n━━ %s ━━━━━━━━━━━━━━━━━━━━━━\n' "$1"
 }
@@ -59,7 +63,7 @@ format_changes() {
     current=$(git rev-parse --show-prefix)
     changes=$(git --no-optional-locks status --porcelain=v1 --untracked-files=normal)
     status=$?
-    printf '󰉋 \033[1m%s\033[0m    %s\n' "$(short_path "$root")" "$branch"
+    printf '%s \033[1m%s\033[0m   %s %s\n' "${paper_workspace_repository-}" "$(short_path "$root")" "${paper_workspace_branch-}" "$branch"
     if ((status)); then
       printf '  status unavailable\n'
     elif [[ -z "$changes" ]]; then
@@ -69,7 +73,7 @@ format_changes() {
       printf 'Current   %s\n' "$current"
     fi
 
-    divider '󰓩'
+    divider "${paper_workspace_board-}"
     if command -v git-spice >/dev/null 2>&1; then
       git-spice log long --no-prompt || :
     else
@@ -77,11 +81,11 @@ format_changes() {
     fi
 
     if ((status == 0)) && [[ -n "$changes" ]]; then
-      divider '󰏫'
+      divider "${paper_actions_edit-}"
       format_changes "$changes"
     fi
   else
-    printf '󰉋 \033[1m%s\033[0m\n' "$(short_path "$PWD")"
+    printf '%s \033[1m%s\033[0m\n' "${paper_workspace_repository-}" "$(short_path "$PWD")"
     printf '\033[2mNot in a Git worktree.\033[0m\n'
   fi
 } 2>&1

@@ -33,9 +33,15 @@ impl Sessions {
                 if crate::agent::find_live_session(&self.running, &agent.session_id)
                     .is_ok_and(|session| session.is_some()) =>
             {
-                ("●", paper_color("green", Color::Rgb(75, 105, 77)))
+                (
+                    icon("status", "online"),
+                    paper_color("green", Color::Rgb(75, 105, 77)),
+                )
             }
-            Some(_) => ("○", paper_color("amber", Color::Rgb(150, 105, 40))),
+            Some(_) => (
+                icon("status", "offline"),
+                paper_color("amber", Color::Rgb(150, 105, 40)),
+            ),
         };
         Cell::from(label).style(Style::default().fg(color).add_modifier(Modifier::BOLD))
     }
@@ -603,7 +609,7 @@ mod tests {
         }];
         let expected = [
             ("●", Color::Rgb(75, 105, 77)),
-            ("○", Color::Rgb(150, 105, 40)),
+            ("󰖪", Color::Rgb(150, 105, 40)),
         ];
         for project in [
             None,

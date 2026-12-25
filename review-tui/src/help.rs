@@ -107,26 +107,63 @@ pub fn shortcuts(
         ],
     );
     if guide {
+        let viewed = crate::icon("progress", "viewed");
+        let view_states = format!("{viewed} / {}", crate::icon("progress", "unviewed"));
         group(
             "Guide icons",
             &[
                 if scrollview {
-                    ("", "Viewed")
+                    (viewed, "Viewed")
                 } else {
-                    (" / ○", "Viewed / not viewed")
+                    (&view_states, "Viewed / not viewed")
                 },
-                ("●", "Current unviewed location"),
-                ("› / ⌄", "Folded / open"),
+                (
+                    crate::icon("progress", "current"),
+                    "Current unviewed location",
+                ),
+                (
+                    &format!(
+                        "{} / {}",
+                        crate::icon("navigation", "folded"),
+                        crate::icon("navigation", "expanded")
+                    ),
+                    "Folded / open",
+                ),
             ],
         );
     } else {
         group(
             "Thread icons",
             &[
-                ("● / ", "Unread / Done"),
-                (" / … / ?", "Replying / queued / needs input"),
-                ("−L / +L", "Before / After source line or range"),
-                ("", "Messages in a conversation"),
+                (
+                    &format!(
+                        "{} / {}",
+                        crate::icon("progress", "unread"),
+                        crate::icon("progress", "done")
+                    ),
+                    "Unread / Done",
+                ),
+                (
+                    &format!(
+                        "{} / {} / {}",
+                        crate::icon("activity", "running"),
+                        crate::icon("activity", "queued"),
+                        crate::icon("status", "needs_input")
+                    ),
+                    "Replying / queued / needs input",
+                ),
+                (
+                    &format!(
+                        "{}L / {}L",
+                        crate::icon("review", "before"),
+                        crate::icon("review", "after")
+                    ),
+                    "Before / After source line or range",
+                ),
+                (
+                    crate::icon("links", "conversation"),
+                    "Messages in a conversation",
+                ),
             ],
         );
     }

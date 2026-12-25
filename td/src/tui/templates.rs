@@ -54,7 +54,7 @@ impl Template {
                 project_entry(self.project())
             }
             Self::Feature => references::Kind::Jira.icon(),
-            Self::DocumentReview => "",
+            Self::DocumentReview => icon("links", "document"),
         }
     }
 
@@ -743,7 +743,11 @@ fn cadence_shortcut(cadence: Cadence) -> char {
 }
 
 fn cadence_choice(cadence: Cadence, selected: Cadence) -> Line<'static> {
-    let marker = if cadence == selected { "●" } else { " " };
+    let marker = if cadence == selected {
+        icon("navigation", "chosen")
+    } else {
+        " "
+    };
     let style = form_option_style(cadence == selected);
     let mut spans = vec![Span::styled(format!("    {marker} "), style)];
     spans.extend(choice_label(

@@ -138,7 +138,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.fail(f"Not rendered: {text!r}; terminal tail: {b''.join(chunks)[-400:]!r}")
 
             def wait_for_agent(active):
-                color, icon = (b"75;105;77", "●") if active else (b"150;105;40", "○")
+                color, icon = (b"75;105;77", "●") if active else (b"150;105;40", "󰖪")
                 # tmux can move the cursor after setting the cell color.
                 wait_for(re.compile(rb"\x1b\[38;2;" + color + rb"m(?:\x1b\[[0-9;]*[mCH])*" + icon.encode() + rb"(?= |\x1b)"))
 

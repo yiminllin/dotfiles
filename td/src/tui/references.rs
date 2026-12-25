@@ -12,9 +12,9 @@ impl Kind {
 
     pub(super) fn icon(self) -> &'static str {
         match self {
-            Self::Pr => "",
-            Self::Jira => "",
-            Self::Document => "",
+            Self::Pr => icon("links", "pull_request"),
+            Self::Jira => icon("links", "jira"),
+            Self::Document => icon("links", "document"),
         }
     }
 
@@ -99,12 +99,12 @@ fn note_icon(path: &str) -> &'static str {
         .split('/')
         .any(|part| matches!(part, "pr-reviews" | "branch-reviews"))
     {
-        return "";
+        return icon("links", "review_note");
     }
     match note_extension(path) {
-        Some("csv" | "tsv") => "",
-        Some("svg" | "png" | "jpg" | "jpeg") => "",
-        _ => "",
+        Some("csv" | "tsv") => icon("links", "spreadsheet"),
+        Some("svg" | "png" | "jpg" | "jpeg") => icon("links", "image"),
+        _ => icon("links", "document"),
     }
 }
 
@@ -226,7 +226,8 @@ pub(super) fn display_links(
                     );
                 }
             }
-            let icon = if index == 0 { entry.icon() } else { " ↳" };
+            let child = format!(" {}", icon("navigation", "child"));
+            let icon = if index == 0 { entry.icon() } else { &child };
             links.push((icon.into(), entry.kind, Some(reference), entry.tag.take()));
         }
     }
@@ -574,7 +575,7 @@ impl ReferenceEditor {
                             .into_iter()
                             .map(|link| link.label)
                             .collect::<Vec<_>>()
-                            .join(" → ")
+                            .join(&format!(" {} ", icon("navigation", "next")))
                     };
                     let label = match &entry.tag {
                         Some(tag) => format!("[{tag}] {label}"),

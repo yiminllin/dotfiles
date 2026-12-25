@@ -1,4 +1,5 @@
 -- Cover the idle terminal without changing its size, selection or scroll position.
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local api = vim.api
 local ns = api.nvim_create_namespace("DiffviewReviewIndicators")
@@ -111,7 +112,7 @@ local function collect(pane, side, top, height, rows, active)
       local item = patch and patch[line]
       local count = finish >= 0 and finish - line + 1 or item and item.skipped
       if count then
-        row[side] = { label = "⋮", group = strong }
+        row[side] = { label = paper_icon("review", "omitted_lines"), group = strong }
         row.divider = true
         if cursor == line then
           local kind = (patch or vim.wo.foldmethod == "diff") and "unchanged" or "folded"
@@ -120,14 +121,14 @@ local function collect(pane, side, top, height, rows, active)
       elseif item and item.file then
         row.file = item.file
       elseif item and item.deletion then
-        row.label = "− Removed lines"
+        row.label = paper_icon("review", "before") .. " Removed lines"
       elseif item and item.kind == "header" and item.text ~= "" then
         row.label = item.text
       elseif not patch or (item and item.line) then
         local changed = patch and (item.kind == "+" or item.kind == "-") or not patch and vim.fn.diff_hlID(line, 1) ~= 0
         local number = tostring(patch and item.line or line)
         row[side] = {
-          label = changed and (side == "LEFT" and number .. " −" or "+ " .. number) or number,
+          label = changed and (side == "LEFT" and (number .. " " .. paper_icon("review", "before")) or (paper_icon("review", "after") .. " " .. number)) or number,
           group = changed and (side == "LEFT" and "Removed" or "Added") or cursor == line and muted or "NonText",
         }
       end
@@ -137,7 +138,7 @@ local function collect(pane, side, top, height, rows, active)
   for _, source_line in ipairs(vim.w[pane].review_deletions or {}) do
     local row = screen(source_line)
     if row then
-      row.label = "− Removed lines"
+      row.label = paper_icon("review", "before") .. " Removed lines"
     end
   end
   for _, marker in ipairs(vim.b[buf].review_indicators or {}) do
@@ -153,13 +154,15 @@ local function collect(pane, side, top, height, rows, active)
       end
       line = math.max(line, vim.fn.foldclosedend(line)) + 1
     end
-    local count = marker.done and "" or " " .. marker.count
+    local count = marker.done and paper_icon("progress", "done")
+      or paper_icon("links", "conversation") .. " " .. marker.count
     local unread = (marker.unread or 0) > 0
     if marker.busy then
-      count = " " .. count
+      count = paper_icon("activity", "running") .. " " .. count
     end
     if unread then
-      count = (marker.count > 1 and "●" .. marker.unread or "●") .. " " .. count
+      local unread = paper_icon("progress", "unread")
+      count = (marker.count > 1 and unread .. marker.unread or unread) .. " " .. count
     end
     local group = marker.done and "NonText" or (unread or marker.attention) and strong or muted
     local left = side == "LEFT"
@@ -185,7 +188,7 @@ local function fit(text, width, ellipsis)
   while vim.fn.strdisplaywidth(part) > limit do
     part = vim.fn.strcharpart(part, 0, vim.fn.strchars(part) - 1)
   end
-  return ellipsis and part .. "…" or part
+  return ellipsis and part .. paper_icon("navigation", "ellipsis") or part
 end
 
 -- Prefer a directory boundary, but split a long component by display width.
@@ -267,9 +270,9 @@ local function conversation(inline, put, top, height, left, right)
   end
   local border = "DiffviewReviewCommentBorder"
   local roles = {
-    agent = { "󰚩", "DiffviewReviewExplorerNote" },
-    github = { "", "DiffviewReviewPanelUnviewed" },
-    user = { "󰀄", "DiffviewFilePanelTitle" },
+    agent = { paper_icon("roles", "agent"), "DiffviewReviewExplorerNote" },
+    github = { paper_icon("roles", "github"), "DiffviewReviewPanelUnviewed" },
+    user = { paper_icon("roles", "user"), "DiffviewFilePanelTitle" },
   }
   local lines = {}
   local function append(text, group)
@@ -297,7 +300,7 @@ local function conversation(inline, put, top, height, left, right)
         if inline.messages[i].unread then unread = unread + 1 end
       end
       if unread > 0 then label = label .. (" · %d unread"):format(unread) end
-      append(fit("⋯ " .. label, limit, true), muted)
+      append(fit(paper_icon("review", "folded_content") .. " " .. label, limit, true), muted)
       append("", muted)
     end
     if index == inline.divider and index > 1 then
@@ -409,11 +412,11 @@ local function draw_summary(put, row, width, space, summary)
     end
   end
   if summary.activity then
-    add("󰚩 " .. summary.activity, "DiffviewReviewPatchProgress")
+    add(paper_icon("roles", "agent") .. " " .. summary.activity, "DiffviewReviewPatchProgress")
   end
-  if summary.unread > 0 then add("● " .. summary.unread, "DiffviewReviewUnreadCount") end
-  if summary.open > 0 then add(" " .. summary.open, "DiffviewReviewOpenCount") end
-  if summary.done > 0 then add(" " .. summary.done, "DiffviewReviewDoneCount") end
+  if summary.unread > 0 then add(paper_icon("progress", "unread") .. " " .. summary.unread, "DiffviewReviewUnreadCount") end
+  if summary.open > 0 then add(paper_icon("links", "conversation") .. " " .. summary.open, "DiffviewReviewOpenCount") end
+  if summary.done > 0 then add(paper_icon("progress", "done") .. " " .. summary.done, "DiffviewReviewDoneCount") end
   local col = math.floor((width - length) / 2)
   for _, part in ipairs(parts) do
     put(row, col + part.offset, part.text, part.group)
@@ -449,7 +452,7 @@ local function draw_progress(put, row, width, space, progress)
     total = total + math.max(1, section.weight)
   end
   if leading then
-    emit("…", muted)
+    emit(paper_icon("navigation", "ellipsis"), muted)
   end
   local extra = cells - (2 * #sections - 1) - (leading and 1 or 0) - (trailing and 1 or 0)
   for i, section in ipairs(sections) do
@@ -468,13 +471,13 @@ local function draw_progress(put, row, width, space, progress)
     emit(string.rep("─", size - filled), active or muted)
   end
   if trailing then
-    emit("…", muted)
+    emit(paper_icon("navigation", "ellipsis"), muted)
   end
   if progress.position then
     local current, count = unpack(progress.position)
     local dot = span_start + math.floor((current - 1) * (span_size - 1) / math.max(1, count - 1) + 0.5)
     put(track_row, start, string.rep("─", dot - start), "DiffviewReviewCommentBorder")
-    put(track_row, dot, "●", "DiffviewReviewOpenCount")
+    put(track_row, dot, paper_icon("progress", "current"), "DiffviewReviewOpenCount")
     put(track_row, dot + 1, string.rep("─", start + cells - dot - 1), "DiffviewReviewCommentBorder")
   end
 end
@@ -529,7 +532,7 @@ local function draw(put, dock, panes, progress, stats, path, inline)
           local limit = width / 2 - (i < pinned and 4 or 3)
           if distance + length > limit then
             if distance < limit then
-              put(i, left and distance or width - distance - 1, "…", muted)
+              put(i, left and distance or width - distance - 1, paper_icon("navigation", "ellipsis"), muted)
               size = distance
             end
             break
@@ -559,7 +562,7 @@ local function draw(put, dock, panes, progress, stats, path, inline)
       if i > 0 or row.file.oldpath then
         path = row.file.label
       end
-      stats = ("+%d  −%d"):format(row.file.added, row.file.removed)
+      stats = ("%s%d  %s%d"):format(paper_icon("review", "after"), row.file.added, paper_icon("review", "before"), row.file.removed)
     end
     if i < pinned then
       if label and label ~= deferred[#deferred] then table.insert(deferred, label) end
@@ -585,7 +588,7 @@ local function draw(put, dock, panes, progress, stats, path, inline)
         while vim.fn.strdisplaywidth(label) >= space do
           label = vim.fn.strcharpart(label, 1)
         end
-        label = "…" .. label
+        label = paper_icon("navigation", "ellipsis") .. label
       end
       put(
         i,
@@ -812,7 +815,7 @@ function M.attach(server, group)
     local counts = stats
       and stats.additions
       and stats.deletions
-      and ("+%d  −%d"):format(stats.additions, stats.deletions)
+      and ("%s%d  %s%d"):format(paper_icon("review", "after"), stats.additions, paper_icon("review", "before"), stats.deletions)
     -- Keep unchanged cells in place across cursor events and background snapshots.
     local buf = api.nvim_win_get_buf(cover)
     if api.nvim_buf_line_count(buf) ~= height then

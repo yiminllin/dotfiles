@@ -423,12 +423,12 @@ do
     return rows, colors, marks
   end
   local header, colors, marks = overlay_text()
-  assert(header.Behavior == 0 and header["●"] == 1 and header[" 1"] == 3 and not header["50%"])
+  assert(header.Behavior == 0 and header[""] == 1 and header[" 1"] == 3 and not header["50%"])
   local deletions = vim.w[after].review_deletions
   vim.w[after].review_deletions = { 1, 2 }
   host.refresh_indicators(true)
   local pinned = overlay_text()
-  assert(pinned.Behavior == 0 and pinned["●"] == 1 and pinned[" 1"] == 3)
+  assert(pinned.Behavior == 0 and pinned[""] == 1 and pinned[" 1"] == 3)
   assert(pinned["− Removed lines"] >= 4, "Deletion labels must not displace the header")
   vim.w[after].review_deletions = deletions
   host.refresh_indicators(true)
@@ -436,14 +436,14 @@ do
     local first, last = math.huge, 0
     for _, mark in ipairs(marks) do
       local text = mark[4].virt_text[1][1]
-      if mark[2] == row and (text == "●" or text:find("─") or text:find("━")) then
+      if mark[2] == row and (text == "" or text:find("─") or text:find("━")) then
         local col = mark[4].virt_text_win_col
         first, last = math.min(first, col), math.max(last, col + vim.fn.strdisplaywidth(text))
       end
     end
     return { first, last }
   end
-  assert(vim.deep_equal(bounds(header["●"]), bounds(header["●"] + 1)), "Both tracks share their endpoints")
+  assert(vim.deep_equal(bounds(header[""]), bounds(header[""] + 1)), "Both tracks share their endpoints")
   assert(colors["● 1"] == "DiffviewReviewUnreadCount" and colors[" 1"] == "DiffviewReviewOpenCount")
   assert(colors[" 1"] == "DiffviewReviewDoneCount")
   assert(vim.iter(marks):any(function(mark)
@@ -472,7 +472,7 @@ do
   })
   assert(vim.wait(1000, function()
     local _, styles = overlay_text()
-    return not styles["+ 2"] and not styles["●"]
+    return not styles["+ 2"] and not styles[""]
       and styles["╭ "] and styles["├ "] and styles.Reply and styles["󰀄"] and styles["󰚩"] and styles["󰀄"] ~= styles["󰚩"]
   end), "The inline conversation includes replies")
   local messages = require("utils.diffview_review_threads").messages({

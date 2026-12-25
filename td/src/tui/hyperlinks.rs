@@ -1,3 +1,4 @@
+use crate::icons::icon;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
@@ -257,36 +258,44 @@ pub(super) fn web_link_kind(url: &str) -> (&'static str, &'static str) {
     let rest = rest.split(['?', '#']).next().unwrap_or("");
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     match host.to_ascii_lowercase().as_str() {
-        "docs.google.com" if path.starts_with("spreadsheets/") => ("Google Sheet", ""),
-        "docs.google.com" if path.starts_with("presentation/") => ("Google Slides", ""),
-        "docs.google.com" if path.starts_with("forms/") => ("Google Form", ""),
-        "forms.gle" => ("Google Form", ""),
-        "docs.google.com" => ("Google Doc", ""),
-        "drive.google.com" if path.starts_with("drive/folders/") => ("Google Drive folder", ""),
-        "drive.google.com" => ("Google Drive", ""),
+        "docs.google.com" if path.starts_with("spreadsheets/") => {
+            ("Google Sheet", icon("links", "spreadsheet"))
+        }
+        "docs.google.com" if path.starts_with("presentation/") => {
+            ("Google Slides", icon("links", "slides"))
+        }
+        "docs.google.com" if path.starts_with("forms/") => ("Google Form", icon("links", "form")),
+        "forms.gle" => ("Google Form", icon("links", "form")),
+        "docs.google.com" => ("Google Doc", icon("links", "document")),
+        "drive.google.com" if path.starts_with("drive/folders/") => {
+            ("Google Drive folder", icon("links", "folder"))
+        }
+        "drive.google.com" => ("Google Drive", icon("links", "document")),
         "youtube.com" | "www.youtube.com" | "m.youtube.com" | "youtu.be" | "loom.com"
-        | "www.loom.com" => ("Video", ""),
-        host if is_reddit_host(host) || host == "redd.it" => ("Reddit", ""),
-        "app.slack.com" | "teams.microsoft.com" => ("Thread", ""),
-        host if host.ends_with(".slack.com") => ("Thread", ""),
-        "buildkite.com" | "www.buildkite.com" => ("Buildkite", ""),
-        "baraza.platform.flyzipline.com" | "baraza2.platform.flyzipline.com" => ("Baraza", ""),
-        "notion.so" | "www.notion.so" => ("Notion", ""),
-        host if host.ends_with(".notion.site") => ("Notion", ""),
+        | "www.loom.com" => ("Video", icon("links", "video")),
+        host if is_reddit_host(host) || host == "redd.it" => ("Reddit", icon("links", "reddit")),
+        "app.slack.com" | "teams.microsoft.com" => ("Thread", icon("links", "conversation")),
+        host if host.ends_with(".slack.com") => ("Thread", icon("links", "conversation")),
+        "buildkite.com" | "www.buildkite.com" => ("Buildkite", icon("links", "buildkite")),
+        "baraza.platform.flyzipline.com" | "baraza2.platform.flyzipline.com" => {
+            ("Baraza", icon("links", "web"))
+        }
+        "notion.so" | "www.notion.so" => ("Notion", icon("links", "document")),
+        host if host.ends_with(".notion.site") => ("Notion", icon("links", "document")),
         host if host.ends_with(".atlassian.net") && path.starts_with("wiki/") => {
-            ("Confluence", "")
+            ("Confluence", icon("links", "wiki"))
         }
         "github.com" => {
             let parts: Vec<_> = path.trim_end_matches('/').split('/').collect();
             match parts.as_slice() {
-                [_, _, "issues", _, ..] => ("GitHub issue", ""),
-                [_, _, "wiki", ..] => ("GitHub wiki", ""),
-                [_, _, "releases", ..] => ("GitHub release", ""),
-                [_, repo] if !repo.is_empty() => ("GitHub repo", ""),
-                _ => ("Doc", ""),
+                [_, _, "issues", _, ..] => ("GitHub issue", icon("links", "github_issue")),
+                [_, _, "wiki", ..] => ("GitHub wiki", icon("links", "wiki")),
+                [_, _, "releases", ..] => ("GitHub release", icon("links", "github_release")),
+                [_, repo] if !repo.is_empty() => ("GitHub repo", icon("links", "github_repo")),
+                _ => ("Doc", icon("links", "web")),
             }
         }
-        _ => ("Doc", ""),
+        _ => ("Doc", icon("links", "web")),
     }
 }
 

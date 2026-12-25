@@ -262,9 +262,19 @@ vim.api.nvim_create_user_command("DiffviewToggleInlineDiff", toggle_inline_diff,
   desc = "Toggle word-level highlighting in Diffview",
 })
 
+local paper_icon = require("utils.paper_icons")
+
 require("diffview").setup({
   enhanced_diff_hl = true,
-  signs = { fold_closed = "›", fold_open = "⌄" },
+  icons = {
+    folder_closed = paper_icon("review", "folder_closed"),
+    folder_open = paper_icon("review", "folder_open"),
+  },
+  signs = {
+    fold_closed = paper_icon("navigation", "folded"),
+    fold_open = paper_icon("navigation", "expanded"),
+    done = paper_icon("progress", "done"),
+  },
   view = {
     default = {
       layout = "diff2_horizontal",

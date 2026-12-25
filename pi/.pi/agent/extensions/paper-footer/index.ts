@@ -20,6 +20,8 @@ function tokens(count: number): string {
   return String(count);
 }
 
+import { icon } from "../../lib/paper-icons.js";
+
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
@@ -67,7 +69,7 @@ export default function (pi: ExtensionAPI) {
           const contextColor = percent == null ? "muted" : percent > 90 ? "error" : percent > 70 ? "warning" : "accent";
           const context = theme.fg("muted", "context ")
             + theme.fg(contextColor, percent == null ? "?" : `${Math.round(percent)}%`);
-          const usage = [context, theme.fg("dim", "·"), theme.fg("text", `↑${tokens(input)}  ↓${tokens(output)}`)];
+          const usage = [context, theme.fg("dim", "·"), theme.fg("text", `${icon("navigation", "up")}${tokens(input)}  ${icon("navigation", "down")}${tokens(output)}`)];
           if (cacheHit !== undefined) usage.push(theme.fg("muted", "cache ") + theme.fg("mdQuote", `${Math.round(cacheHit)}%`));
           if (cost) usage.push(theme.fg("muted", `$${cost.toFixed(3)}`));
           const usageLine = truncateToWidth(usage.join("  "), width, "…");

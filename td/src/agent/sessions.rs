@@ -152,13 +152,38 @@ pub(crate) fn select() -> Result<Option<AgentSession>> {
         .map(|(_, agent)| agent))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ProgressState {
+    Done,
+    Current,
+    Pending,
+    Blocked,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct ProgressLine {
+    pub text: String,
+    pub state: Option<ProgressState>,
+    pub nested: bool,
+}
+
+impl From<&str> for ProgressLine {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            state: None,
+            nested: false,
+        }
+    }
+}
+
 #[derive(PartialEq)]
 pub(crate) struct Snapshot {
     pub id: String,
     pub pane: String,
     pub state: &'static str,
     pub dimmed: bool,
-    pub pin: Vec<String>,
+    pub pin: Vec<ProgressLine>,
 }
 
 pub(crate) fn snapshots() -> Result<Vec<Snapshot>> {
@@ -237,16 +262,16 @@ fn state(
     result
 }
 
-fn marker(item: &Value) -> Option<char> {
+fn progress_state(item: &Value) -> Option<ProgressState> {
     match item["status"].as_str()? {
-        "done" => Some('✓'),
-        "current" => Some('▶'),
-        "pending" => Some('○'),
+        "done" => Some(ProgressState::Done),
+        "current" => Some(ProgressState::Current),
+        "pending" => Some(ProgressState::Pending),
         _ => None,
     }
 }
 
-fn pin(raw: &str) -> Option<Vec<String>> {
+fn pin(raw: &str) -> Option<Vec<ProgressLine>> {
     let snapshot: Value = serde_json::from_str(raw).ok()?;
     if !alive(&snapshot.get("pid")?.to_string()) {
         return None;
@@ -255,7 +280,7 @@ fn pin(raw: &str) -> Option<Vec<String>> {
     if plan.is_null() {
         return Some(vec!["No pinned progress".into()]);
     }
-    let mut lines = vec![clean(plan["goal"].as_str()?)];
+    let mut lines = vec![ProgressLine::from(clean(plan["goal"].as_str()?).as_str())];
     for item in plan["milestones"].as_array()? {
         let label = clean(item["label"].as_str()?);
         let label = match label.split_once(' ') {
@@ -269,20 +294,28 @@ fn pin(raw: &str) -> Option<Vec<String>> {
             }
             _ => &label,
         };
-        let glyph = marker(item)?;
-        lines.push(format!("{glyph} {label}"));
-        if glyph != '✓' {
+        let state = progress_state(item)?;
+        lines.push(ProgressLine {
+            text: label.into(),
+            state: Some(state),
+            nested: false,
+        });
+        if state != ProgressState::Done {
             for task in item["tasks"].as_array().into_iter().flatten() {
-                lines.push(format!(
-                    "  {} {}",
-                    marker(task)?,
-                    clean(task["label"].as_str()?)
-                ));
+                lines.push(ProgressLine {
+                    text: clean(task["label"].as_str()?),
+                    state: Some(progress_state(task)?),
+                    nested: true,
+                });
             }
         }
     }
     if let Some(blocker) = plan["blocker"].as_str().filter(|s| !s.is_empty()) {
-        lines.push(format!("! Blocked: {}", clean(blocker)));
+        lines.push(ProgressLine {
+            text: format!("Blocked: {}", clean(blocker)),
+            state: Some(ProgressState::Blocked),
+            nested: false,
+        });
     }
     Some(lines)
 }

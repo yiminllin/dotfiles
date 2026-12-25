@@ -248,9 +248,13 @@ impl Notes<'_> {
                 self.push(text.into_string(), Style::default())
             }
             Event::Code(text) => self.push(text.into_string(), self.styles.code),
-            Event::TaskListMarker(checked) => {
-                self.push(if checked { " " } else { "○ " }, self.styles.accent)
-            }
+            Event::TaskListMarker(checked) => self.push(
+                format!(
+                    "{} ",
+                    crate::icon("progress", if checked { "checked" } else { "unchecked" })
+                ),
+                self.styles.accent,
+            ),
             Event::Rule => {
                 self.gap();
                 self.push("────────", self.styles.muted);

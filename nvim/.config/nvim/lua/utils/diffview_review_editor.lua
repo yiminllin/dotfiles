@@ -1,3 +1,4 @@
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local format = require("utils.diffview_review_format")
 
@@ -57,7 +58,8 @@ function M.open(title, initial, on_save, close_after_save)
       start_vcol = view.skipcol,
     }).all
     local above, below = total - remaining, math.max(0, remaining - vim.api.nvim_win_get_height(winid))
-    local badge = (above > 0 and (" ↑ %d"):format(above) or "") .. (below > 0 and (" ↓ %d"):format(below) or "")
+    local badge = (above > 0 and (" %s %d"):format(paper_icon("navigation", "up"), above) or "")
+      .. (below > 0 and (" %s %d"):format(paper_icon("navigation", "down"), below) or "")
     if badge ~= overflow then
       overflow = badge
       vim.api.nvim_win_set_config(winid, {

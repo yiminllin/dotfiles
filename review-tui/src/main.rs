@@ -27,7 +27,11 @@ use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthStr;
 
 mod help;
+#[path = "../../paper/icons.rs"]
+mod icons;
 mod notes;
+
+use icons::icon;
 
 const TABS: [&str; 2] = [" Guide ", " Threads "];
 const REFRESH: Duration = Duration::from_millis(800);
@@ -115,7 +119,7 @@ fn section_rail(
             let anchor = sections.iter().position(|s| s.active).unwrap_or_default();
             let start = anchor.saturating_sub(count / 2).min(sections.len() - count);
             if start > 0 {
-                line.push_span(Span::styled("…", muted));
+                line.push_span(Span::styled(icon("navigation", "ellipsis"), muted));
             }
             trailing = start + count < sections.len();
             &sections[start..start + count]
@@ -150,7 +154,7 @@ fn section_rail(
             ));
         }
         if trailing {
-            line.push_span(Span::styled("…", muted));
+            line.push_span(Span::styled(icon("navigation", "ellipsis"), muted));
         }
     }
     (line.centered(), active_span)
@@ -208,9 +212,9 @@ impl Row {
             return "file".into();
         };
         let side = if self.side.as_deref() == Some("LEFT") {
-            '−'
+            icon("review", "before")
         } else {
-            '+'
+            icon("review", "after")
         };
         match self.end_line {
             Some(end) if start != end => format!("{side}L{start}–{end}"),
@@ -244,7 +248,11 @@ fn summary_lines(text: &str, first: usize, second: usize) -> (String, String) {
     }
     let (title, rest) = split(text, first);
     let continuation = if rest.width() > second {
-        format!("{}…", split(rest, second.saturating_sub(1)).0)
+        format!(
+            "{}{}",
+            split(rest, second.saturating_sub(1)).0,
+            icon("navigation", "ellipsis")
+        )
     } else {
         rest.to_owned()
     };
@@ -820,7 +828,7 @@ impl App {
                     progress.push(
                         Line::from(vec![
                             Span::styled("─".repeat(dot), track),
-                            Span::styled("●", blue),
+                            Span::styled(icon("progress", "current"), blue),
                             Span::styled("─".repeat(rail.width().saturating_sub(dot + 1)), track),
                         ])
                         .centered(),
@@ -830,9 +838,9 @@ impl App {
             }
         } else {
             for (icon, count, tone) in [
-                ("●", counts.unread, accent),
-                ("", counts.open, blue),
-                ("", counts.done, green.patch(dim)),
+                (icon("progress", "unread"), counts.unread, accent),
+                (icon("links", "conversation"), counts.open, blue),
+                (icon("progress", "done"), counts.done, green.patch(dim)),
             ] {
                 if count > 0 {
                     summary.push_span(Span::styled(format!("{icon} {count}   "), tone));
@@ -914,21 +922,34 @@ impl App {
             })
             .collect::<Vec<_>>();
         if counts.unread > 0 && self.tab == 0 {
-            bar.push(Span::styled(format!("● {}", counts.unread), accent));
+            bar.push(Span::styled(
+                format!("{} {}", icon("progress", "unread"), counts.unread),
+                accent,
+            ));
         }
         if let Some(status) = self.snapshot.guide_status.as_deref().filter(|s| {
             matches!(*s, "queued" | "running" | "failed") || (self.tab == 0 && *s != "idle")
         }) {
-            let (label, style) = match status {
-                "queued" => ("… Queued", accent),
-                "running" => ("↻ Updating", accent),
-                "failed" => ("! Failed", Style::new().fg(self.color("error"))),
-                "cancelled" => ("⊘ Cancelled", muted),
-                "completed" => (" Updated", Style::new().fg(self.color("viewed"))),
-                "missing" => ("○ No guide", muted),
-                _ => ("", muted),
+            let (glyph, label, style) = match status {
+                "queued" => (icon("activity", "queued"), "Queued", accent),
+                "running" => (icon("activity", "running"), "Updating", accent),
+                "failed" => (
+                    icon("status", "failed"),
+                    "Failed",
+                    Style::new().fg(self.color("error")),
+                ),
+                "cancelled" => (icon("status", "cancelled"), "Cancelled", muted),
+                "completed" => (
+                    icon("progress", "done"),
+                    "Updated",
+                    Style::new().fg(self.color("viewed")),
+                ),
+                "missing" => (icon("status", "no_guide"), "No guide", muted),
+                _ => ("", "", muted),
             };
-            bar.push(Span::styled(format!(" {label} "), style));
+            if !label.is_empty() {
+                bar.push(Span::styled(format!(" {glyph} {label} "), style));
+            }
         }
         frame.render_widget(Paragraph::new(progress).style(base), progress_area);
         if self.snapshot.scope.as_deref() == Some("Phoenix") {
@@ -1038,13 +1059,13 @@ impl App {
                         return ListItem::new(vec![Line::default(), file]);
                     }
                     let (icon, tone) = match row.state.as_deref() {
-                        Some("Needs input") => ("?", amber.patch(bold)),
-                        Some("Replying") => ("", blue),
-                        Some("Queued") => ("…", amber),
-                        Some("Unread") => ("●", accent),
-                        _ if row.unread > 0 => ("●", accent),
-                        _ if row.done() => ("", check(i)),
-                        _ if row.current => ("●", blue),
+                        Some("Needs input") => (icon("status", "needs_input"), amber.patch(bold)),
+                        Some("Replying") => (icon("activity", "running"), blue),
+                        Some("Queued") => (icon("activity", "queued"), amber),
+                        Some("Unread") => (icon("progress", "unread"), accent),
+                        _ if row.unread > 0 => (icon("progress", "unread"), accent),
+                        _ if row.done() => (icon("progress", "done"), check(i)),
+                        _ if row.current => (icon("progress", "current"), blue),
                         _ => (" ", dim),
                     };
                     let preview = if self.tab == 1 {
@@ -1065,7 +1086,11 @@ impl App {
                     }
                     let indent = line.width();
                     let available = width.saturating_sub(indent);
-                    let count = format!("   {}", row.message_count);
+                    let count = format!(
+                        "  {} {}",
+                        crate::icon("links", "conversation"),
+                        row.message_count
+                    );
                     let count = if row.message_count > 1 && available >= count.width() + 3 {
                         count
                     } else {
@@ -1116,20 +1141,22 @@ impl App {
                     let section = row.id.starts_with("section:");
                     let active = section && self.snapshot.section_cursor.as_ref() == Some(&row.id);
                     let icon = if active {
-                        Span::styled("● ", amber)
+                        Span::styled(format!("{} ", icon("progress", "current")), amber)
                     } else if row.viewed == Some(true) {
-                        Span::styled(" ", check(index))
+                        Span::styled(format!("{} ", icon("progress", "viewed")), check(index))
                     } else if here {
-                        Span::styled("● ", blue)
+                        Span::styled(format!("{} ", icon("progress", "current")), blue)
                     } else if section || row.viewed.is_some() && row.fold_key.is_none() {
-                        Span::styled("○ ", dim)
+                        Span::styled(format!("{} ", icon("progress", "unviewed")), dim)
                     } else if row.fold_key.is_some() {
                         Span::styled(
                             if self.is_open(row, &revealed) {
-                                "⌄ "
+                                icon("navigation", "expanded")
                             } else {
-                                "› "
-                            },
+                                icon("navigation", "folded")
+                            }
+                            .to_owned()
+                                + " ",
                             muted,
                         )
                     } else {
@@ -1310,7 +1337,12 @@ impl App {
                     pos = format!(" {}–{}/{total} ", first + 1, (first + height).min(total));
                 }
                 if horizontal_limit > 0 {
-                    pos += &format!(" ↔ {}/{} ", self.horizontal, horizontal_limit);
+                    pos += &format!(
+                        " {} {}/{} ",
+                        icon("navigation", "horizontal"),
+                        self.horizontal,
+                        horizontal_limit
+                    );
                 }
                 block = block.title(Line::styled(pos, muted).right_aligned());
             }
@@ -1319,7 +1351,10 @@ impl App {
         let footer_line = if !self.status.is_empty() {
             Line::styled(self.status.as_str(), Style::new().fg(self.color("error")))
         } else if self.search_before.is_some() {
-            Line::styled(format!("/{}▏", self.query), accent)
+            Line::styled(
+                format!("/{}{}", self.query, icon("navigation", "text_cursor")),
+                accent,
+            )
         } else {
             guide_filter
         };
@@ -1801,9 +1836,9 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 30)).unwrap();
         let frame = terminal.draw(|f| app.draw(f)).unwrap();
-        assert_eq!(frame.buffer[(1, 3)].symbol(), "○");
-        assert_eq!(frame.buffer[(1, 4)].symbol(), "●");
-        assert_eq!(frame.buffer[(1, 5)].symbol(), "●");
+        assert_eq!(frame.buffer[(1, 3)].symbol(), "");
+        assert_eq!(frame.buffer[(1, 4)].symbol(), "");
+        assert_eq!(frame.buffer[(1, 5)].symbol(), "");
         // TEST: Explicitly fold the second section.
         app.move_by(-1);
         app.toggle_fold(2);

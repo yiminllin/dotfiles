@@ -5,7 +5,9 @@ import { Input, SelectList, Text, matchesKey, replaceControlCharacters, stripTer
 // Use component identity for scroll targets: text can repeat, and live components can lack an ID.
 const MARK_ENTRY = "transcript-reply-mark";
 const ZONE_START = "\x1b]133;A\x07";
-const BOOKMARK = "󰃀";
+import { icon } from "../../lib/paper-icons.js";
+
+const BOOKMARK = icon("actions", "bookmark");
 const MAX_PREVIEW_ROWS = 4;
 
 type RenderedComponent = {
@@ -246,7 +248,7 @@ export default function (pi: ExtensionAPI) {
             }
           }
           const oneLine = (text: string) => replaceControlCharacters(text).replace(/\s+/g, " ").trim();
-          const clipLabel = (text: string, width: number) => stripTerminalSequences(truncateToWidth(text, width, "…"));
+          const clipLabel = (text: string, width: number) => stripTerminalSequences(truncateToWidth(text, width, icon("navigation", "ellipsis")));
           const items = messages.map(({ text, id }, i) => {
             const plain = stripTerminalSequences(text).trim();
             const firstLine = plain.split(/\r\n|\r|\n/, 1)[0];
@@ -295,8 +297,9 @@ export default function (pi: ExtensionAPI) {
               truncatePrimary: ({ item, text, isSelected, maxWidth }) => {
                 const { id, isReply } = messages[Number(item.value)];
                 const mark = id && marked.has(id) ? BOOKMARK : " ";
-                const icon = isReply ? "  " + theme.fg("success", "󰚩") : theme.fg("accent", "󰀄");
-                const prefix = `${mark} ${icon}`;
+                const role = isReply ? "  " + theme.fg("success", icon("roles", "agent"))
+                  : theme.fg("accent", icon("roles", "user"));
+                const prefix = `${mark} ${role}`;
                 const label = clipLabel(`: ${text}`, maxWidth - visibleWidth(prefix));
                 return prefix + theme.fg(isReply && !isSelected ? "muted" : "text", label);
               },
@@ -365,7 +368,7 @@ export default function (pi: ExtensionAPI) {
                 lines = wrapTextWithAnsi(clean, previewWidth);
                 if (lines.length > previewHeight) {
                   lines.length = previewHeight;
-                  lines[previewHeight - 1] = truncateToWidth(lines[previewHeight - 1], previewWidth - 1, "") + "…";
+                  lines[previewHeight - 1] = truncateToWidth(lines[previewHeight - 1], previewWidth - 1, "") + icon("navigation", "ellipsis");
                 }
               }
               const bottomBorder = border("╰" + rule + "╯");

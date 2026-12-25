@@ -25,9 +25,12 @@ while IFS=$'\t' read -r session_id session_name session_path tagged_path; do
     fi
 done < <(tmux list-sessions -F $'#{session_id}\t#{session_name}\t#{session_path}\t#{@workspace_path}' 2>/dev/null || true)
 
-shell_window=" shell"
-agent_window="󰚩 agent"
-code_window=" code"
+icons="${XDG_CONFIG_HOME:-$HOME/.config}/paper/icons.sh"
+if [ ! -r "$icons" ]; then icons="${0%/*}/../../paper/.config/paper/icons.sh"; fi
+if [[ -r $icons ]]; then . "$icons"; fi
+shell_window="${paper_workspace_shell:+$paper_workspace_shell }shell"
+agent_window="${paper_roles_agent:+$paper_roles_agent }agent"
+code_window="${paper_workspace_code:+$paper_workspace_code }code"
 
 if [[ -z $workspace_id ]]; then
     base_name=$workspace_name

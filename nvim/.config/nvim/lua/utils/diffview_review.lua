@@ -1,3 +1,4 @@
+local paper_icon = require("utils.paper_icons")
 local M = {}
 
 local review_format = require("utils.diffview_review_format")
@@ -1433,7 +1434,7 @@ local function refresh_buffer(bufnr, file, state, winid, side, include_file_leve
 			local line = thread.file_level and file_level_display_line(bufnr, winid, count) or thread.start_line
 			local preview = review_format.thread_preview(comment)
 			local last = thread.file_level and line or thread.end_line
-			local icon = thread.file_level and "▤" or preview.icon
+			local icon = thread.file_level and paper_icon("review", "file_thread") or preview.icon
 			preview.id = review_threads.identity(comment)
 			local status = review_format.thread_state(comment)
 			local show_sign = status ~= "Done"
@@ -1499,14 +1500,15 @@ end
 local function refresh_winbar(winid, file, viewed, side, stats)
 	local width = vim.api.nvim_win_get_width(winid)
 	vim.w[winid].diffview_review_width = width
-	local status_text = viewed and " ● " or " ○ "
+	local status_text = " " .. (viewed and paper_icon("progress", "viewed") or paper_icon("progress", "unviewed")) .. " "
 	local status_hl = viewed and "DiffviewReviewWinbarViewed" or "DiffviewReviewWinbarUnviewed"
 
 	local separator = " "
 	local label = side and (side == "LEFT" and " Before" or " After") or ""
 	local counts, count_width = "", 0
 	if side == "RIGHT" and stats and stats.additions and stats.deletions and width >= 38 then
-		local added, removed = (" +%d "):format(stats.additions), (" −%d "):format(stats.deletions)
+		local added = (" %s%d "):format(paper_icon("review", "after"), stats.additions)
+		local removed = (" %s%d "):format(paper_icon("review", "before"), stats.deletions)
 		count_width = vim.fn.strdisplaywidth(added .. removed)
 		counts = "%=%#DiffviewReviewAdded#" .. added .. "%#DiffviewReviewRemoved#" .. removed
 	end
@@ -3030,7 +3032,7 @@ local function balance_diff_panes()
 				table.insert(deletions, row)
 				if not vim.w[right].review_indicators then
 					vim.api.nvim_buf_set_extmark(buf, AFTER_LABELS, row - 1, 0, {
-						virt_text = { { "− Removed lines · show Before to inspect", "DiffviewReviewStatusMuted" } },
+						virt_text = { { paper_icon("review", "before") .. " Removed lines · show Before to inspect", "DiffviewReviewStatusMuted" } },
 					})
 				end
 			end
@@ -3398,8 +3400,8 @@ function M.setup()
 	vim.api.nvim_create_user_command("DiffviewReviewAllChanges", function()
 		M.chunk_action("all")
 	end, { force = true })
-	vim.fn.sign_define("DiffviewReviewFileReviewed", { text = "", texthl = "DiffviewReviewPanelViewed" })
-	vim.fn.sign_define("DiffviewReviewFileUnreviewed", { text = "○", texthl = "DiffviewReviewPanelUnviewed" })
+	vim.fn.sign_define("DiffviewReviewFileReviewed", { text = paper_icon("progress", "viewed"), texthl = "DiffviewReviewPanelViewed" })
+	vim.fn.sign_define("DiffviewReviewFileUnreviewed", { text = paper_icon("progress", "unviewed"), texthl = "DiffviewReviewPanelUnviewed" })
 
 	local group = vim.api.nvim_create_augroup("DiffviewReview", { clear = true })
 	vim.api.nvim_create_autocmd("User", {

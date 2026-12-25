@@ -1,5 +1,8 @@
 use super::*;
-use crate::{agent::sessions::Snapshot as Session, data::Task};
+use crate::{
+    agent::sessions::{ProgressLine, ProgressState, Snapshot as Session},
+    data::Task,
+};
 use ratatui::style::Stylize;
 use std::{
     thread::JoinHandle,
@@ -348,14 +351,14 @@ enum Agent<'a> {
 impl Agent<'_> {
     fn compact_marker(self) -> Option<&'static str> {
         match self {
-            Self::Unlinked => Some("–"),
-            Self::Offline => Some("◇"),
-            Self::Live(session) if session.dimmed => Some("󰒲"),
+            Self::Unlinked => Some(icon("status", "unlinked")),
+            Self::Offline => Some(icon("status", "offline")),
+            Self::Live(session) if session.dimmed => Some(icon("actions", "dimmed")),
             _ => None,
         }
     }
 
-    fn status(self) -> (&'static str, Color, Style) {
+    fn status(self) -> (String, Color, Style) {
         let solid = |label, color| {
             let bg = if matches!(self, Self::Live(s) if s.dimmed) {
                 paper_color("muted", Color::DarkGray)
@@ -374,25 +377,33 @@ impl Agent<'_> {
         match self {
             Self::Unlinked | Self::Offline => {
                 let label = if matches!(self, Self::Offline) {
-                    "◇ OFFLINE"
+                    format!("{} OFFLINE", icon("status", "offline"))
                 } else {
-                    "– NONE"
+                    format!("{} NONE", icon("status", "unlinked"))
                 };
                 let color = paper_color("disabled", Color::DarkGray);
                 (label, color, Style::default().fg(color))
             }
-            Self::Conflict => solid("! CONFLICT", paper_color("red", Color::Red)),
-            Self::Live(s) if s.state == "RUN" => {
-                solid("⟳ RUNNING", paper_color("green", Color::Green))
-            }
-            Self::Live(s) if s.state == "BLOCKED" => {
-                solid("! INPUT", paper_color("orange", Color::Yellow))
-            }
-            Self::Live(s) if s.state == "ERR" => solid("× ERROR", paper_color("red", Color::Red)),
+            Self::Conflict => solid(
+                format!("{} CONFLICT", icon("status", "conflict")),
+                paper_color("red", Color::Red),
+            ),
+            Self::Live(s) if s.state == "RUN" => solid(
+                format!("{} RUNNING", icon("activity", "running")),
+                paper_color("green", Color::Green),
+            ),
+            Self::Live(s) if s.state == "BLOCKED" => solid(
+                format!("{} INPUT", icon("status", "needs_input")),
+                paper_color("orange", Color::Yellow),
+            ),
+            Self::Live(s) if s.state == "ERR" => solid(
+                format!("{} ERROR", icon("status", "failed")),
+                paper_color("red", Color::Red),
+            ),
             Self::Live(s) if s.state == "WAIT" => {
                 let color = paper_color("secondary", Color::Black);
                 (
-                    "● IDLE",
+                    format!("{} IDLE", icon("activity", "idle")),
                     color,
                     Style::default()
                         .bold()
@@ -403,7 +414,7 @@ impl Agent<'_> {
             _ => {
                 let color = paper_color("muted", Color::Black);
                 (
-                    "? UNKNOWN",
+                    format!("{} UNKNOWN", icon("status", "unknown")),
                     color,
                     Style::default()
                         .bold()
@@ -449,7 +460,7 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
     let (label, _, style) = agent.status();
     let mut meta = Line::from(Span::styled(format!("{label:<10}"), style));
     if dim {
-        meta.push_span(" 󰒲 DIM".bold());
+        meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
     }
     let category = match project {
         "work"
@@ -505,7 +516,7 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
     for (i, line) in text.iter_mut().enumerate() {
         if pinned {
             let prefix = if i == 0 {
-                "󰐃 ".fg(paper_color("copper", Color::Yellow))
+                format!("{} ", icon("actions", "pinned")).fg(paper_color("copper", Color::Yellow))
             } else {
                 Span::raw("  ")
             };
@@ -537,13 +548,6 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
 
 // Keep the bullet outside the text when wrapping or truncating.
 fn detail_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>> {
-    let render = |text: &str, width| {
-        if expanded {
-            wrap_description(text, width).lines
-        } else {
-            vec![work_view::compact_line(text, width)]
-        }
-    };
     let trimmed = label.trim_start();
     let indent = label.len() - trimmed.len();
     let Some((marker, text)) = trimmed.split_once(' ').filter(|(marker, _)| {
@@ -552,12 +556,26 @@ fn detail_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>>
                 .strip_suffix('.')
                 .is_some_and(|n| n.parse::<usize>().is_ok())
     }) else {
-        return render(label, width);
+        return prefixed_lines(String::new(), label, width, expanded);
     };
     let prefix = format!("{}{marker} ", " ".repeat(indent));
+    prefixed_lines(prefix, text, width, expanded)
+}
+
+fn prefixed_lines(prefix: String, text: &str, width: usize, expanded: bool) -> Vec<Line<'static>> {
+    let render = |text: &str, width| {
+        if expanded {
+            wrap_description(text, width).lines
+        } else {
+            vec![work_view::compact_line(text, width)]
+        }
+    };
     let margin = Line::from(prefix.as_str()).width();
+    if margin == 0 {
+        return render(text, width);
+    }
     if margin >= width {
-        return render(label, width);
+        return render(&format!("{prefix}{text}"), width);
     }
     let mut lines = render(text, width - margin);
     for (i, line) in lines.iter_mut().enumerate() {
@@ -573,7 +591,7 @@ fn detail_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>>
 
 fn append_progress(
     lines: &mut Vec<Line<'static>>,
-    pin: &[String],
+    pin: &[ProgressLine],
     task: &Task,
     width: usize,
     expanded: bool,
@@ -581,28 +599,36 @@ fn append_progress(
     let Some((goal, steps)) = pin.split_first() else {
         return;
     };
-    if goal == "No pinned progress" {
+    if goal.text == "No pinned progress" {
         return;
     }
-    let find = |prefix: &str| {
+    use ProgressState::*;
+    let find = |state| {
         steps
             .iter()
-            .find(|line| line.starts_with(prefix))
-            .map(String::as_str)
+            .find(|line| !line.nested && line.state == Some(state))
     };
-    let blocker = find("! ");
-    let show_goal = task.title.as_ref() != Some(goal);
+    let blocker = find(Blocked);
+    let show_goal = task.title.as_ref() != Some(&goal.text);
     if !expanded {
-        let done = steps.iter().filter(|line| line.starts_with("✓ ")).count();
-        let total = steps
+        let milestones = steps
             .iter()
-            .filter(|line| line.starts_with(['✓', '▶', '○']))
+            .filter(|line| !line.nested && matches!(line.state, Some(Done | Current | Pending)));
+        let done = milestones
+            .clone()
+            .filter(|line| line.state == Some(Done))
             .count();
+        let total = milestones.count();
+        let finished = ProgressLine {
+            text: "Done".into(),
+            state: Some(Done),
+            nested: false,
+        };
         let label = blocker
-            .or_else(|| find("▶ "))
-            .or_else(|| find("○ "))
-            .or((total > 0).then_some("✓ Done"))
-            .or(show_goal.then_some(goal.as_str()));
+            .or_else(|| find(Current))
+            .or_else(|| find(Pending))
+            .or((total > 0).then_some(&finished))
+            .or(show_goal.then_some(goal));
         if let Some(label) = label {
             let count = format!("{done}/{total}");
             let show_count = total > 0 && width >= count.len() + 12;
@@ -629,36 +655,38 @@ fn append_progress(
     lines.push(Line::default());
     if show_goal {
         lines.extend(
-            wrap_description(goal, width)
+            wrap_description(&goal.text, width)
                 .lines
                 .into_iter()
                 .map(Line::bold),
         );
     }
-    for label in blocker.into_iter().chain(
-        steps
-            .iter()
-            .map(String::as_str)
-            .filter(|line| !line.starts_with("! ")),
-    ) {
+    for label in blocker
+        .into_iter()
+        .chain(steps.iter().filter(|line| line.state != Some(Blocked)))
+    {
         lines.extend(progress_lines(label, width, true));
     }
 }
 
-fn progress_lines(label: &str, width: usize, expanded: bool) -> Vec<Line<'static>> {
-    let mut rows = detail_lines(label, width, expanded);
-    let marker = label.trim_start().split(' ').next().unwrap_or_default();
+fn progress_lines(label: &ProgressLine, width: usize, expanded: bool) -> Vec<Line<'static>> {
+    use ProgressState::*;
     let muted = paper_color("muted", Color::DarkGray);
-    let color = match marker {
-        "✓" => paper_color("green", Color::Green),
-        "▶" => paper_color("amber", Color::Yellow),
-        "○" => muted,
-        "!" => paper_color("red", Color::Red),
-        _ => return rows,
+    let (glyph, color) = match label.state {
+        Some(Done) => (icon("progress", "done"), paper_color("green", Color::Green)),
+        Some(Current) => (
+            icon("progress", "current"),
+            paper_color("amber", Color::Yellow),
+        ),
+        Some(Pending) => (icon("progress", "pending"), muted),
+        Some(Blocked) => (icon("status", "blocked"), paper_color("red", Color::Red)),
+        None => return detail_lines(&label.text, width, expanded),
     };
-    let style = match marker {
-        "▶" => Style::default().bold(),
-        "!" => Style::default().fg(color).bold(),
+    let indent = if label.nested { "  " } else { "" };
+    let mut rows = prefixed_lines(format!("{indent}{glyph} "), &label.text, width, expanded);
+    let style = match label.state {
+        Some(Current) => Style::default().bold(),
+        Some(Blocked) => Style::default().fg(color).bold(),
         _ => Style::default().fg(muted),
     };
     for row in &mut rows {
@@ -701,12 +729,12 @@ pub(super) fn draw(
     let muted = paper_color("muted", Color::DarkGray);
     let separator = paper_color("border_strong", Color::Gray);
     let mut heading = Line::from(vec![
-        " 󰓩 Board  ".fg(muted),
+        format!(" {} Board  ", icon("workspace", "board")).fg(muted),
         "│  ".fg(separator),
         project.fg(ink).bold(),
     ]);
     if let Some(category) = category {
-        heading.push_span("  ›  ".fg(separator));
+        heading.push_span(format!("  {}  ", icon("navigation", "breadcrumb")).fg(separator));
         heading.push_span(category.fg(paper_color("teal", Color::Cyan)));
     }
     let reserve = if matches!(app.mode, Mode::Search) || !app.filter.is_empty() {
@@ -874,10 +902,10 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
             }
         }
         let indicator = match (*offset > 0, length > *offset + page + 1) {
-            (true, true) => " ↕",
-            (true, false) => " ↑",
-            (false, true) => " ↓",
-            _ => "",
+            (true, true) => format!(" {}", icon("navigation", "vertical")),
+            (true, false) => format!(" {}", icon("navigation", "up")),
+            (false, true) => format!(" {}", icon("navigation", "down")),
+            _ => String::new(),
         };
         let title = format!(
             " {} {}  {}{}",
@@ -917,7 +945,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 );
                 if arrow == Some(*offset + y) {
                     frame.render_widget(
-                        "❯".fg(paper_color("copper", Color::Yellow)),
+                        icon("navigation", "selected").fg(paper_color("copper", Color::Yellow)),
                         Rect::new(row.x, row.y, 1, 1),
                     );
                 }

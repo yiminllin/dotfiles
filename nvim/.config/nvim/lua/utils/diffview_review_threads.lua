@@ -1,4 +1,5 @@
 -- Render saved conversations and route replies/input without changing source identities.
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local format = require("utils.diffview_review_format")
 
@@ -21,9 +22,11 @@ function M.find(state, id)
   if id == nil then
     return
   end
-  for _, comment in ipairs(state.comments or {}) do
-    if M.identity(comment) == id then
-      return comment
+  for _, comments in ipairs({ state.comments or {}, state.guide_notes or {} }) do
+    for _, comment in ipairs(comments) do
+      if M.identity(comment) == id then
+        return comment
+      end
     end
   end
 end
@@ -37,7 +40,13 @@ function M.pick(comments, open, prompt, new, edit)
     return open(comments[1])
   end
   local ordered = {}
-  local icons = { Unread = "●", ["Needs input"] = "?", Done = "", Replying = "", Queued = "…" }
+  local icons = {
+    Unread = paper_icon("progress", "unread"),
+    ["Needs input"] = paper_icon("status", "needs_input"),
+    Done = paper_icon("progress", "done"),
+    Replying = paper_icon("activity", "running"),
+    Queued = paper_icon("activity", "queued"),
+  }
   local colors = { Unread = "DiagnosticError", ["Needs input"] = "DiagnosticWarn", Done = "DiagnosticOk" }
   for rank = 1, 3 do
     for _, comment in ipairs(comments) do
@@ -52,9 +61,9 @@ function M.pick(comments, open, prompt, new, edit)
     if comment.end_line and comment.end_line ~= comment.line then range = range .. "–" .. comment.end_line end
     local state = format.thread_state(comment)
     if compact then
-      return ("%s %s · %s"):format(icons[state] or "○", range, format.thread_summary(comment, 80))
+      return ("%s %s · %s"):format(icons[state] or paper_icon("progress", "pending"), range, format.thread_summary(comment, 80))
     end
-    return ("%s  %s · %s · %s"):format(icons[state] or "○", state, range, format.thread_summary(comment, 80))
+    return ("%s  %s · %s · %s"):format(icons[state] or paper_icon("progress", "pending"), state, range, format.thread_summary(comment, 80))
   end
   if new then
     local items = vim.tbl_map(function(comment)

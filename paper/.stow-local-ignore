@@ -1,4 +1,5 @@
 ^/README\.md$
 ^/build\.py$
 ^/palette\.toml$
+^/icons\.rs$
 ^/__pycache__$

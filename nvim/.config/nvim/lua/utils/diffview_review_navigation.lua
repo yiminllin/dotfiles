@@ -1,4 +1,5 @@
 -- Open exact pinned targets, using read-only snapshots outside the native diff.
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local NS = vim.api.nvim_create_namespace("diffview_review_target")
 
@@ -11,7 +12,7 @@ local function highlight_snapshot(buffer, first, last)
     return
   end
   vim.api.nvim_buf_set_extmark(buffer, NS, first - 1, 0, {
-    sign_text = "▎",
+    sign_text = paper_icon("review", "jump_target"),
     sign_hl_group = "Special",
   })
   vim.api.nvim_set_hl(0, "DiffviewReviewSourceRange", { link = "DiffChange", default = true })

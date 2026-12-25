@@ -1,3 +1,4 @@
+local paper_icon = require("utils.paper_icons")
 local M = {}
 local chunks = require("utils.diffview_review_chunks")
 local sync_file
@@ -333,7 +334,7 @@ function M.build(ctx, commit)
     if not file or file.path ~= hunk.path then
       file = by_path[hunk.path]
       file.oldpath = hunk.oldpath
-      file.label = hunk.oldpath and (hunk.oldpath .. " → " .. hunk.path) or hunk.path
+      file.label = hunk.oldpath and (hunk.oldpath .. " " .. paper_icon("navigation", "next") .. " " .. hunk.path) or hunk.path
       file.added, file.removed, file.symbols, file.hunks = 0, 0, {}, {}
       patch.files[#patch.files + 1] = file
       if #patch.files > 1 then
@@ -497,7 +498,7 @@ function M.mark(workspace, comments, read_hunks)
           if row then
             local last = M.locate(workspace.patch, { side = side, file = comment.file, line = comment.end_line }) or row
             local preview = format.thread_preview(comment)
-            local icon = comment.file_level and "▤" or preview.icon
+            local icon = comment.file_level and paper_icon("review", "file_thread") or preview.icon
             local id = threads.identity(comment)
             workspace.notes_by_id[id] = comment
             anchors[#anchors + 1] = { row = row, last = last, side = side, id = id, file_level = comment.file_level }
@@ -586,7 +587,7 @@ local function code_winbar(win, side, file, total, read_hunks)
     text = text .. "   %<" .. file.name:gsub("%%", "%%%%")
   elseif file then
     local viewed = read_hunks and vim.iter(file.hunks):all(function(id) return read_hunks[id] end)
-    text = text .. ("%s   %d/%d"):format(viewed and "  " or "", file.index, total)
+    text = text .. ("%s   %d/%d"):format(viewed and ("  " .. paper_icon("progress", "viewed")) or "", file.index, total)
   end
   format.set_code_winbar(win, side, "%#DiffviewReviewWinbarFile#" .. text .. " ", file and file.path)
 end
@@ -650,7 +651,7 @@ function M.labels(win)
   local bar = vim.w[win].diffview_review_code_bar
   local show_files = (bar and bar.side == "LEFT") or vim.w[win].review_after_only
   for i, item in ipairs(M.rows[buf] or {}) do
-    local label = show_files and item.file and item.file.label or item.deletion and "− Removed lines · show Before to inspect"
+    local label = show_files and item.file and item.file.label or item.deletion and (paper_icon("review", "before") .. " Removed lines · show Before to inspect")
     if label then
       vim.api.nvim_buf_set_extmark(buf, banners, i - 1, 0, { virt_text = { { label, "DiffviewReviewStatusMuted" } } })
     end

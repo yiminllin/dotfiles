@@ -1,6 +1,7 @@
+local paper_icon = require("utils.paper_icons")
 local M = {}
 
-local github_icon = ""
+local github_icon = paper_icon("roles", "github")
 
 function M.focus_label(win, label)
 	return ("%%#DiffviewReviewPatchProgress#%%{v:lua.require('utils.diffview_review_format').focused(%d,'%s')}%%*"):format(win, label)
@@ -8,7 +9,8 @@ end
 
 function M.focused(win, label)
 	if tonumber(vim.g.actual_curwin) ~= win then return string.rep(" ", #label + (label == "" and 3 or 4)) end
-	return label == "" and " ◆ " or (" ◆ " .. label .. " ")
+	local mark = " " .. paper_icon("review", "focused_pane") .. " "
+	return label == "" and mark or (mark .. label .. " ")
 end
 
 local function code_bar(win)
@@ -99,7 +101,9 @@ end
 -- Use the native diff for the number column, even without a Guide catalog.
 function M.gutter(side)
 	if vim.v.virtnum ~= 0 then return "" end
-	if vim.fn.foldclosed(vim.v.lnum) >= 0 then return "%#DiffviewReviewFold#%= ⋯   " end
+	if vim.fn.foldclosed(vim.v.lnum) >= 0 then
+		return "%#DiffviewReviewFold#%= " .. paper_icon("review", "folded_content") .. "   "
+	end
 	local changed = vim.fn.diff_hlID(vim.v.lnum, 1) ~= 0
 	local before = side == "LEFT"
 	local group = "DiffviewReviewGutter"
@@ -108,7 +112,7 @@ function M.gutter(side)
 	elseif changed then
 		group = before and "DiffviewReviewRemoved" or "DiffviewReviewAdded"
 	end
-	return "%#" .. group .. "#%= %l " .. (changed and (before and "−" or "+") or " ") .. "  "
+	return "%#" .. group .. "#%= %l " .. (changed and paper_icon("review", before and "before" or "after") or " ") .. "  "
 end
 
 function M.normalize_comment_text(value)
@@ -197,7 +201,7 @@ function M.comment_status_text(comment)
 		local original_line = comment.anchor and comment.anchor.original and tonumber(comment.anchor.original.line)
 		local resolved_line = tonumber(comment.line)
 		if original_line and resolved_line then
-			table.insert(labels, ("moved L%d→L%d"):format(original_line, resolved_line))
+			table.insert(labels, ("moved L%d%sL%d"):format(original_line, paper_icon("navigation", "next"), resolved_line))
 		else
 			table.insert(labels, "moved anchor")
 		end
@@ -263,7 +267,7 @@ local function abbreviate(text, width, has_more)
 	while vim.fn.strdisplaywidth(text) >= width do
 		text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
 	end
-	return text .. "…"
+	return text .. paper_icon("navigation", "ellipsis")
 end
 
 function M.comment_preview(comment, width, has_more)
@@ -305,14 +309,14 @@ end
 
 local badges = {
 	remote = github_icon .. " GitHub thread",
-	guide = "i Guide note",
-	ask = "? Ask Pi",
-	note = "󰌾 Private note",
-	finding = "! Finding",
-	verification_gap = "… Needs a check",
-	question = "? Question",
-	curiosity = "? Curiosity",
-	nit = "~ Nit",
+	guide = paper_icon("review", "guide_note") .. " Guide note",
+	ask = paper_icon("review", "question") .. " Ask Pi",
+	note = paper_icon("review", "private_note") .. " Private note",
+	finding = paper_icon("review", "finding") .. " Finding",
+	verification_gap = paper_icon("review", "verification_gap") .. " Needs a check",
+	question = paper_icon("review", "question") .. " Question",
+	curiosity = paper_icon("review", "question") .. " Curiosity",
+	nit = paper_icon("review", "nit") .. " Nit",
 }
 
 function M.thread_badge(comment)

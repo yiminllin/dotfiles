@@ -1,0 +1,135 @@
+{
+  "progress": {
+    "done": "",
+    "viewed": "",
+    "checked": "",
+    "pending": "",
+    "unviewed": "",
+    "unchecked": "",
+    "current": "",
+    "unread": "●"
+  },
+  "activity": {
+    "queued": "",
+    "running": "",
+    "idle": "",
+    "recurring": "↻"
+  },
+  "status": {
+    "needs_input": "",
+    "blocked": "",
+    "conflict": "",
+    "failed": "",
+    "cancelled": "",
+    "online": "●",
+    "offline": "󰖪",
+    "unlinked": "–",
+    "no_guide": "–",
+    "unknown": "?"
+  },
+  "navigation": {
+    "selected": "❯",
+    "chosen": "●",
+    "focused_field": ">",
+    "text_cursor": "▏",
+    "applied": "✓",
+    "folded": "›",
+    "expanded": "⌄",
+    "up": "↑",
+    "down": "↓",
+    "vertical": "↕",
+    "horizontal": "↔",
+    "child": "↳",
+    "next": "→",
+    "breadcrumb": "›",
+    "ellipsis": "…"
+  },
+  "roles": {
+    "agent": "󰚩",
+    "user": "󰀄",
+    "github": ""
+  },
+  "actions": {
+    "pinned": "󰐃",
+    "bookmark": "󰃀",
+    "search": "",
+    "edit": "󰏫",
+    "dimmed": "󰒲"
+  },
+  "links": {
+    "pull_request": "",
+    "jira": "",
+    "document": "",
+    "review_note": "",
+    "web": "",
+    "conversation": "",
+    "video": "",
+    "folder": "",
+    "spreadsheet": "",
+    "slides": "",
+    "form": "",
+    "image": "",
+    "reddit": "",
+    "buildkite": "",
+    "wiki": "",
+    "github_issue": "",
+    "github_repo": "",
+    "github_release": ""
+  },
+  "pull_request_status": {
+    "open": "",
+    "draft": "",
+    "queued": "",
+    "merged": "",
+    "closed": "",
+    "unknown": ""
+  },
+  "td_workflow": {
+    "backlog": "󰉢",
+    "next": "󰓦",
+    "doing": "󰔟",
+    "on_hold": "󰏤"
+  },
+  "td_projects": {
+    "work": "󰃖",
+    "improve": "󰖷",
+    "code": "󰅴",
+    "note": "󰎞",
+    "read": "󰂺",
+    "open_source": "󰘬"
+  },
+  "td_fields": {
+    "title": "",
+    "description": "",
+    "state": "",
+    "agent_settings": "",
+    "useful_links": ""
+  },
+  "review": {
+    "before": "−",
+    "after": "+",
+    "private_note": "󰌾",
+    "file_thread": "▤",
+    "focused_pane": "◆",
+    "jump_target": "▎",
+    "folded_content": "⋯",
+    "omitted_lines": "⋮",
+    "guide_note": "i",
+    "finding": "!",
+    "verification_gap": "…",
+    "question": "?",
+    "nit": "~",
+    "folder_closed": "",
+    "folder_open": ""
+  },
+  "workspace": {
+    "shell": "",
+    "code": "",
+    "branch": "",
+    "repository": "󰉋",
+    "board": "󰓩",
+    "desk": "󰧨",
+    "window_separator": "",
+    "window_cap": ""
+  }
+}

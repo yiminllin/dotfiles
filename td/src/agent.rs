@@ -381,7 +381,7 @@ fn window_name(task: &Task, workspace: &str) -> Result<String> {
     let windows = tmux(&["list-windows", "-t", workspace, "-F", "#{window_name}"])?;
     let mut index = 1;
     loop {
-        let name = format!("󰚩 {role}-{index}");
+        let name = format!("{} {role}-{index}", crate::icons::icon("roles", "agent"));
         if !windows.lines().any(|existing| existing == name) {
             return Ok(name);
         }

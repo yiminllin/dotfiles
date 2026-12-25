@@ -8,9 +8,9 @@ pub(super) fn draw_search(frame: &mut Frame, app: &App, header: Rect, used: usiz
     let query = if editing { &app.input } else { &app.filter };
     let width = usize::from(header.width);
     let available = width.saturating_sub(used).max(12).min(width);
-    let prefix = "  ";
+    let prefix = format!(" {} ", icon("actions", "search"));
     let cells = Line::from(query.as_str()).width();
-    let prompt = Line::from(prefix).width();
+    let prompt = Line::from(prefix.as_str()).width();
     let field = (prompt + cells + 1).max(16).min(available);
     let area = Rect::new(
         header.right() - field as u16,
@@ -150,7 +150,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         return;
     }
     if let Some(category) = category {
-        scope.push_str(" › ");
+        scope.push_str(&format!(" {} ", icon("navigation", "breadcrumb")));
         scope.push_str(category);
     }
     let visible = app.visible_tasks();
@@ -189,7 +189,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
                     Span::raw(" "),
                 ]);
             }
-            heading.push(count(DONE_ICON, done, task_done_style()));
+            heading.push(count(icon("progress", "done"), done, task_done_style()));
             heading.push(Span::styled(
                 " (24h)",
                 Style::default().add_modifier(Modifier::DIM),
@@ -198,7 +198,9 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         DashboardView::State(state) => {
             heading.push(count(state_icon(state), visible.len(), state_style(state)));
         }
-        DashboardView::Done => heading.push(count(DONE_ICON, done, task_done_style())),
+        DashboardView::Done => {
+            heading.push(count(icon("progress", "done"), done, task_done_style()))
+        }
     }
     if searching || !app.filter.is_empty() {
         heading.push(Span::raw("  "));
@@ -401,7 +403,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         }
         let done = task.status == TaskStatus::Completed;
         let state_entry = if done {
-            DONE_ICON
+            icon("progress", "done")
         } else {
             state_icon(task.state)
         };
@@ -552,7 +554,7 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
             .column_spacing(1)
             .block(block)
             .highlight_symbol(Span::styled(
-                "█▶ ",
+                format!("█{} ", icon("navigation", "selected")),
                 Style::default()
                     .fg(paper_color("blue", Color::Rgb(0, 51, 153)))
                     .add_modifier(Modifier::BOLD)
@@ -663,8 +665,8 @@ impl LinkGroup {
             Self::Pr => Kind::Pr.icon(),
             Self::Jira => Kind::Jira.icon(),
             Self::Document => Kind::Document.icon(),
-            Self::Web => "",
-            Self::Video => "",
+            Self::Web => icon("links", "web"),
+            Self::Video => icon("links", "video"),
         }
     }
 
@@ -863,12 +865,30 @@ fn link_detail(
 
 fn pr_link(label: String, status: Option<PrStatus>, width: usize) -> Line<'static> {
     let (icon, color) = match status {
-        Some(PrStatus::Open) => ("", paper_color("green", Color::Rgb(80, 118, 21))),
-        Some(PrStatus::Draft) => ("", paper_color("secondary", Color::Rgb(82, 97, 116))),
-        Some(PrStatus::Queued) => ("", paper_color("amber", Color::Rgb(123, 101, 31))),
-        Some(PrStatus::Merged) => ("", Color::Rgb(112, 69, 158)),
-        Some(PrStatus::Closed) => ("", paper_color("red", Color::Rgb(177, 62, 53))),
-        None => ("", paper_color("disabled", Color::Rgb(140, 149, 159))),
+        Some(PrStatus::Open) => (
+            icon("pull_request_status", "open"),
+            paper_color("green", Color::Rgb(80, 118, 21)),
+        ),
+        Some(PrStatus::Draft) => (
+            icon("pull_request_status", "draft"),
+            paper_color("secondary", Color::Rgb(82, 97, 116)),
+        ),
+        Some(PrStatus::Queued) => (
+            icon("pull_request_status", "queued"),
+            paper_color("amber", Color::Rgb(123, 101, 31)),
+        ),
+        Some(PrStatus::Merged) => (
+            icon("pull_request_status", "merged"),
+            Color::Rgb(112, 69, 158),
+        ),
+        Some(PrStatus::Closed) => (
+            icon("pull_request_status", "closed"),
+            paper_color("red", Color::Rgb(177, 62, 53)),
+        ),
+        None => (
+            icon("pull_request_status", "unknown"),
+            paper_color("disabled", Color::Rgb(140, 149, 159)),
+        ),
     };
     let badge = Span::styled(icon, Style::default().fg(color));
     let heading_width = Line::from(label.as_str()).width() + 1 + badge.width();
@@ -928,7 +948,7 @@ fn task_text(
         } else {
             let first = body.split_once('\n').map_or_else(
                 || body.to_owned(),
-                |(first, _)| format!("{}…", first.trim_end()),
+                |(first, _)| format!("{}{}", first.trim_end(), icon("navigation", "ellipsis")),
             );
             vec![compact_line(&first, body_width)]
         };
@@ -965,7 +985,7 @@ pub(super) fn compact_line(label: &str, width: usize) -> Line<'static> {
         shortened.push_str(grapheme.symbol);
         used += next;
     }
-    shortened.push('…');
+    shortened.push_str(icon("navigation", "ellipsis"));
     Line::from(shortened)
 }
 
@@ -1031,7 +1051,7 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
             )
         })
         .chain(std::iter::once((
-            DONE_ICON,
+            icon("progress", "done"),
             "Done",
             DONE_SHORTCUT,
             task_done_style(),
@@ -1072,7 +1092,10 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
             ];
             spans.extend(choice_label(label, shortcut, style));
             if index == current {
-                spans.push(Span::raw("  ◀"));
+                spans.push(Span::raw(format!(
+                    "  {}",
+                    crate::icons::icon("progress", "current")
+                )));
             }
             Line::from(spans)
         })
@@ -1417,10 +1440,10 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains("Set state"));
-            assert!(text.contains("󰄬 [D]one"));
+            assert!(text.contains(" [D]one"));
             assert!(text.contains("Enter apply"));
             assert!(text.contains("Esc cancel"));
-            assert!(text.contains("◀"));
+            assert!(text.contains(""));
             assert!(buffer
                 .content
                 .iter()
@@ -1478,7 +1501,7 @@ mod tests {
             .buffer()
             .content
             .iter()
-            .find(|cell| cell.symbol() == "▶")
+            .find(|cell| cell.symbol() == "❯")
             .unwrap();
         assert_eq!(marker.fg, Color::Rgb(0, 51, 153));
         assert!(marker.modifier.contains(Modifier::BOLD));
@@ -1489,7 +1512,7 @@ mod tests {
             .buffer()
             .content
             .iter()
-            .any(|cell| cell.symbol() == "󰄬"
+            .any(|cell| cell.symbol() == ""
                 && cell.bg == green
                 && !cell.modifier.contains(Modifier::DIM)));
         for (index, state) in TaskState::ALL.iter().enumerate() {
@@ -1508,7 +1531,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(text.contains("current: Done"));
-        assert!(text.contains("> 󰄬 [D]one  ◀"));
+        assert!(text.contains(">  [D]one  "));
         for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
             assert!(text.contains(label));
         }
@@ -1596,7 +1619,7 @@ mod tests {
                 assert!(icons.contains(icon), "missing {icon} at width {width}");
             }
             let row = lines.iter().find(|line| line.contains("Item")).unwrap();
-            assert!(row.contains("▶"));
+            assert!(row.contains("❯"));
             assert!(!row.contains("󰃖"));
             assert!(lines[0].contains("󰃖 Work"));
             if width < 70 {
@@ -1636,7 +1659,7 @@ mod tests {
                 .map(|label| header.find(label).unwrap())
                 .collect();
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-            let positions: Vec<_> = ["▶", "Item", "PRs"]
+            let positions: Vec<_> = ["❯", "Item", "PRs"]
                 .iter()
                 .map(|value| row.find(value).unwrap())
                 .collect();
@@ -2323,7 +2346,7 @@ mod tests {
                     .count(),
                 16
             );
-            ["P", "󰔟", "󰓦", "󰏤", "󰄬", "0", "1", "2", "3", "4", "5"].map(|symbol| {
+            ["P", "󰔟", "󰓦", "󰏤", "", "0", "1", "2", "3", "4", "5"].map(|symbol| {
                 let row = u16::from(symbol.as_bytes()[0].is_ascii_digit());
                 (0..100)
                     .find(|&x| buffer[(x, row)].symbol() == symbol)
