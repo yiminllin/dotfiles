@@ -24,6 +24,7 @@ cd ~ && git clone git@github.com:yiminllin/dotfiles.git && cd dotfiles && bash .
 
 The installer backs up conflicting files to `~/.dotfiles-backups/<timestamp>/` before Stow links them.
 On macOS, use `chsh -s /bin/bash` for the login shell; Bash starts Fish.
+Kitty opens scrollback with Ctrl+Shift+H using Neovim 0.12 or newer. It does not load plugins.
 In Neovim, run `:checkhealth`. Validation skips unavailable optional tools.
 
 For Julia, run `juliaup add <julia_version>` and
