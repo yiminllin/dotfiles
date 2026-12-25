@@ -470,6 +470,7 @@ pub fn live_sessions() -> Result<Vec<RunningSession>> {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloseTarget {
     Window(String),
+    Review { editor: String, pi: String },
     Pane(String),
 }
 
@@ -477,6 +478,7 @@ impl CloseTarget {
     pub fn label(&self) -> String {
         match self {
             Self::Window(id) => format!("tmux window {id} and all its panes"),
+            Self::Review { editor, pi } => format!("review window {editor} and Pi window {pi}"),
             Self::Pane(id) => format!("Pi pane {id} (keep its existing window)"),
         }
     }
@@ -522,22 +524,41 @@ pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
                 .map(|window| CloseTarget::Window(window.to_owned()))
         }));
     };
-    Ok(Some(
-        if session.window_owner == agent.session_id
-            && !window_has_other_session(&sessions, &session.window, &agent.session_id)
-        {
-            CloseTarget::Window(session.window.clone())
-        } else {
-            CloseTarget::Pane(session.pane.clone())
-        },
-    ))
+    if session.window_owner != agent.session_id
+        || window_has_other_session(&sessions, &session.window, &agent.session_id)
+    {
+        return Ok(Some(CloseTarget::Pane(session.pane.clone())));
+    }
+    if review_pr(task).is_some() {
+        let editor = tmux(&["show-option", "-pqv", "-t", &session.pane, "@review_editor"])?;
+        if !editor.is_empty() {
+            let info = tmux(&[
+                "display-message",
+                "-pt",
+                &editor,
+                "#{window_id} #{@td_agent_session} #{@td_review_task} #{@review_pi}",
+            ])?;
+            if let Some((window, tags)) = info.split_once(' ') {
+                if tags == format!("{} {} {}", agent.session_id, task.id, session.pane)
+                    && window != session.window
+                    && !window_has_other_session(&sessions, window, &agent.session_id)
+                {
+                    return Ok(Some(CloseTarget::Review {
+                        editor: window.to_owned(),
+                        pi: session.window.clone(),
+                    }));
+                }
+            }
+        }
+    }
+    Ok(Some(CloseTarget::Window(session.window.clone())))
 }
 
 fn worktree_in_use(
     path: &Path,
     task: &Task,
     root: &Path,
-    closing_window: Option<&str>,
+    closing: Option<&CloseTarget>,
 ) -> Result<bool> {
     let other_task = load_tasks(path)?.values().any(|other| {
         other.id != task.id
@@ -550,7 +571,7 @@ fn worktree_in_use(
     if other_task
         || live_sessions()?.iter().any(|session| {
             session.worktree == root
-                && !(closing_window.is_some()
+                && !(closing.is_some()
                     && task
                         .agent
                         .as_ref()
@@ -569,7 +590,11 @@ fn worktree_in_use(
     Ok(panes.lines().any(|line| {
         let fields: Vec<_> = line.split('\t').collect();
         fields.len() == 3
-            && Some(fields[0]) != closing_window
+            && !match closing {
+                Some(CloseTarget::Window(id)) => fields[0] == id,
+                Some(CloseTarget::Review { editor, pi }) => fields[0] == editor || fields[0] == pi,
+                _ => false,
+            }
             && Path::new(fields[1]).starts_with(root)
             && !matches!(fields[2], "bash" | "dash" | "fish" | "sh" | "zsh" | "login")
     }))
@@ -591,11 +616,7 @@ pub(crate) fn review_cleanup(
         .as_ref()
         .and_then(|agent| Cleanup::inspect(&agent.worktree));
     if let Some(cleanup) = &cleanup {
-        let window = match target {
-            Some(CloseTarget::Window(window)) => Some(window.as_str()),
-            _ => None,
-        };
-        if worktree_in_use(path, task, &cleanup.root, window)? {
+        if worktree_in_use(path, task, &cleanup.root, target)? {
             return Ok(None);
         }
     }
@@ -621,6 +642,9 @@ fn confirmed_target<'a>(
 fn close(target: &CloseTarget) -> Result<()> {
     match target {
         CloseTarget::Window(id) => tmux(&["kill-window", "-t", id]),
+        CloseTarget::Review { editor, pi } => {
+            tmux(&["kill-window", "-t", pi, ";", "kill-window", "-t", editor])
+        }
         CloseTarget::Pane(id) => tmux(&["kill-pane", "-t", id]),
     }
     .with_context(|| format!("task marked Done, but could not close {}", target.label()))?;
@@ -649,7 +673,7 @@ pub(crate) fn finish_review(path: &Path, encoded: &str) -> Result<()> {
     let tasks = load_tasks(path)?;
     let task = tasks.get(&task).context("review task is missing")?;
     if task.status != TaskStatus::Completed
-        || !matches!(target, CloseTarget::Window(_))
+        || !matches!(target, CloseTarget::Window(_) | CloseTarget::Review { .. })
         || task.agent.as_ref().map(|agent| &agent.worktree) != Some(&cleanup.root)
     {
         bail!("review task changed; its worktree was kept");

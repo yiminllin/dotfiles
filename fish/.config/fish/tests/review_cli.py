@@ -40,15 +40,11 @@ elif name == "git-spice": sys.exit(1)
 elif name == "tmux":
     if args[0] == "list-panes": print(os.environ.get("PANES", ""))
     elif args[0] == "show-option": print(os.environ.get("BOUNDARY", ""))
-    elif args[0] == "split-window": print("%2")
+    elif args[0] == "new-window": print("%2")
     elif args[0] == "display-message":
-        if args[-1] == "#{window_id}":
-            pane = args[args.index("-t") + 1]
-            print("@1" if os.environ.get("SAME_WINDOW") or pane != "%9" else "@2")
-        elif args[-1] == "#{session_id}": print("$0")
-        elif args[-1] == "#{window_zoomed_flag}:#{pane_active}": print(os.environ.get("ZOOM", "0:1"))
-        else: print("%1")
-    elif args[0] == "move-pane" and os.environ.get("MOVE_FAIL"): sys.exit(1)
+        if args[-1] == "#{window_id}": print("@1")
+        elif "window_panes" not in args[-1]: print("%1")
+    elif args[0] == "set-option" and os.environ.get("LINK_FAIL"): sys.exit(1)
 elif name == "pi": sys.exit("Pi must not run synchronously")
 elif name == "rust_analyzer_json":
     if os.environ.get("REVIEW_REAL_GIT"):
@@ -100,7 +96,7 @@ class ReviewCLI(unittest.TestCase):
         match = re.search(r"vim.system\(vim.json.decode\('((?:\\.|[^'])*)'\)", nvim[2])
         args = json.loads(ast.literal_eval("'" + match[1] + "'"))
         subprocess.run(args, env=self.env, check=True, capture_output=True, timeout=10)
-        return next(call[-1] for call in self.recorded() if call[:2] == ["tmux", "split-window"])
+        return next(call[-1] for call in self.recorded() if call[:2] == ["tmux", "new-window"])
 
     def test_local_opens_before_agent_and_pins_boundary(self):
         self.run_fish("review")
@@ -114,7 +110,7 @@ class ReviewCLI(unittest.TestCase):
         self.assertLess(nvim[1].index("open_review_tui('scrollview')"), nvim[1].index("cmd='DiffviewOpen'"))
         self.assertIn("vim.system", nvim[2])
         self.assertIn(str(SOURCE), nvim[2])
-        self.assertFalse(any(call[0] in ("pi", "tmux", "rust_analyzer_json") for call in self.recorded()))
+        self.assertFalse(any(call[0] in ("pi", "rust_analyzer_json") for call in self.recorded()))
         guide_dir = self.directory / "notes/projects/repo/branch-reviews/feature-review"
         bootstrap = (guide_dir / "assistant-bootstrap.md").read_text()
         self.assertIn(BASE + ".." + HEAD, bootstrap)
@@ -417,30 +413,29 @@ class ReviewCLI(unittest.TestCase):
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "camera",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
         calls = self.recorded()
-        launch = next(call[-1] for call in calls if "split-window" in call)
+        launch = next(call[-1] for call in calls if "new-window" in call)
         self.assertIn("--session-id 'td-session'", launch)
-        self.assertIn(["tmux", "resize-pane", "-Z", "-t", "%1"], calls)
+        self.assertIn(["tmux", "set-option", "-pt", "%1", "@review_pi", "%2"], calls)
         self.calls.write_text("")
         self.env.update(PANES=f"%9|camera|{ROOT}|node|pi --session-id td-session|{ROOT}|td-session",
-                        BOUNDARY=BASE + ".." + HEAD, SAME_WINDOW="1", ZOOM="1:1")
+                        BOUNDARY=BASE + ".." + HEAD)
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "camera",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        self.assertFalse(any(call[1] in ("split-window", "resize-pane") for call in self.recorded()))
+        self.assertFalse(any(call[1] in ("new-window", "resize-pane") for call in self.recorded()))
 
     def test_existing_agent_is_reused_and_refresh_is_explicit(self):
         # SETUP: The running agent already owns this pinned comparison.
-        self.env["SAME_WINDOW"] = "1"
         self.env["PANES"] = "%9|review-42|" + str(ROOT) + "|pi|exec pi --name review-42"
         self.env["BOUNDARY"] = BASE + ".." + HEAD
         # TEST: Reconnect without requesting new guidance.
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
         # VERIFY: Reconnect without restarting, moving or prompting Pi.
-        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertFalse(any("new-window" in call for call in self.recorded()))
         self.assertIn(["tmux", "send-keys", "-t", "%9", "-l", "/review-service /fixture"], self.recorded())
         self.assertFalse(any("/skill:pr-human-review-guide" in part for call in self.recorded() for part in call))
         self.assertFalse(any("move-pane" in call or "new-window" in call for call in self.recorded()))
-        self.assertIn(["tmux", "resize-pane", "-Z", "-t", "%1"], self.recorded())
+        self.assertIn(["tmux", "set-option", "-pt", "%9", "@review_editor", "%1"], self.recorded())
         listing = next(call for call in self.recorded() if call[:2] == ["tmux", "list-panes"])
         self.assertEqual(listing[2:6], ["-s", "-t", "%1", "-F"])
         # TEST: Request a refresh and inspect only its calls.
@@ -449,7 +444,7 @@ class ReviewCLI(unittest.TestCase):
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "1")
         # VERIFY: Refresh sends the guide prompt, not just the service command.
         self.assertTrue(any("/skill:pr-human-review-guide" in part for call in self.recorded() for part in call))
-        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertFalse(any("new-window" in call for call in self.recorded()))
 
     def test_resume_saved_review_session(self):
         folder = self.directory / "persisted-review"
@@ -461,7 +456,7 @@ class ReviewCLI(unittest.TestCase):
         (folder / "guide.json").write_text(json.dumps({"context": {"base_oid": BASE, "head_oid": HEAD}}))
         args = (str(ROOT), "review-42", str(folder / "bootstrap.md"), BASE + ".." + HEAD, "0")
         self.run_fish('__review_start_pi $argv[2..-1]', *args)
-        launch = next(call[-1] for call in self.recorded() if "split-window" in call)
+        launch = next(call[-1] for call in self.recorded() if "new-window" in call)
         self.assertIn(f"--session '{session}'", launch)
         self.assertNotIn("/skill:pr-human-review-guide", launch)
 
@@ -469,7 +464,7 @@ class ReviewCLI(unittest.TestCase):
         owner.write_text(json.dumps({"cwd": str(ROOT), "session": str(session), "pid": os.getpid(),
                                      "updated_at": time.time() * 1000}))
         self.run_fish('__review_start_pi $argv[2..-1]; test $status -eq 1', *args)
-        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertFalse(any("new-window" in call for call in self.recorded()))
 
     def test_reuse_from_another_invoking_pane(self):
         self.env["TMUX_PANE"] = "%7"
@@ -477,26 +472,26 @@ class ReviewCLI(unittest.TestCase):
         self.env["BOUNDARY"] = BASE + ".." + HEAD
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        self.assertIn(["tmux", "move-pane", "-d", "-v", "-l", "40%", "-s", "%9", "-t", "%7"], self.recorded())
-        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertIn(["tmux", "set-option", "-pt", "%9", "@review_editor", "%7"], self.recorded())
+        self.assertFalse(any("new-window" in call for call in self.recorded()))
 
-    def test_move_failure_does_not_create_a_duplicate_agent(self):
+    def test_link_failure_does_not_create_a_duplicate_agent(self):
         self.env["PANES"] = "%9|review-42|" + str(ROOT) + "|pi|exec pi --name review-42"
-        self.env["MOVE_FAIL"] = "1"
+        self.env["LINK_FAIL"] = "1"
         self.run_fish('__review_start_pi $argv[2..-1]; test $status -eq 1', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        self.assertFalse(any("split-window" in call or "send-keys" in call for call in self.recorded()))
+        self.assertFalse(any("new-window" in call or "send-keys" in call for call in self.recorded()))
 
     def test_missing_pane_environment_uses_tmux_context(self):
         self.env.pop("TMUX_PANE", None)
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
         self.assertIn(["tmux", "display-message", "-p", "#{pane_id}"], self.recorded())
-        split = next(call for call in self.recorded() if "split-window" in call)
-        self.assertEqual(split[2:8], ["-d", "-v", "-l", "40%", "-t", "%1"])
+        window = next(call for call in self.recorded() if "new-window" in call)
+        self.assertEqual(window[2:6], ["-d", "-a", "-t", "@1"])
 
     @unittest.skipUnless(shutil.which("tmux"), "real tmux is not installed")
-    def test_real_tmux_moves_the_same_process_to_the_invoking_pane(self):
+    def test_real_tmux_links_the_same_process_to_each_review(self):
         actual_tmux = shutil.which("tmux")
         socket = self.directory / "tmux.sock"
         env = dict(self.env)
@@ -516,7 +511,7 @@ class ReviewCLI(unittest.TestCase):
             session = tmux("display-message", "-p", "-t", first, "#{session_id}")
             agent = tmux("new-window", "-t", session + ":", "-d", "-P", "-F", "#{pane_id}",
                          "exec sleep 6 # exec pi")
-            caller = tmux("split-window", "-t", first, "-h", "-d", "-P", "-F", "#{pane_id}", "exec sleep 6")
+            caller = first
             tmux("set-option", "-pt", agent, "@pi_agent_name", "review-42")
             tmux("set-option", "-pt", agent, "@pi_review_repo", str(ROOT))
             tmux("set-option", "-pt", agent, "@pi_review_boundary", BASE + ".." + HEAD)
@@ -527,32 +522,18 @@ class ReviewCLI(unittest.TestCase):
             self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                           "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
             self.assertEqual(tmux("display-message", "-p", "-t", agent, "#{pane_pid}"), pid)
-            def geometry(pane):
-                return tmux("display-message", "-p", "-t", pane,
-                            "#{window_id}|#{pane_left}|#{pane_top}|#{pane_height}").split("|")
-            def assert_beside():
-                agent_position, caller_position = geometry(agent), geometry(caller)
-                self.assertEqual(agent_position[:2], caller_position[:2])
-                self.assertEqual(int(agent_position[2]), int(caller_position[2]) + int(caller_position[3]) + 1)
-            zoom = "#{window_zoomed_flag}:#{pane_active}"
-            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
-            tmux("resize-pane", "-Z", "-t", caller)  # The default prefix + z binding.
-            assert_beside()
-            before = geometry(agent)
-            self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
-                          "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
-            tmux("resize-pane", "-Z", "-t", caller)
-            self.assertEqual(geometry(agent), before, "reuse preserves the split layout")
-            self.assertEqual(tmux("display-message", "-p", "-t", agent, "#{pane_pid}"), pid)
-            # The same session's other windows must also reuse, not duplicate, the agent.
-            caller = tmux("new-window", "-t", "review-fixture", "-d", "-P", "-F", "#{pane_id}", "exec sleep 6")
+            def assert_linked():
+                self.assertEqual(tmux("show-option", "-pqv", "-t", caller, "@review_pi"), agent)
+                self.assertEqual(tmux("show-option", "-pqv", "-t", agent, "@review_editor"), caller)
+                for pane in (agent, caller):
+                    self.assertEqual(tmux("display-message", "-p", "-t", pane,
+                                          "#{window_panes}:#{window_zoomed_flag}"), "1:0")
+            assert_linked()
+            caller = tmux("new-window", "-t", session + ":", "-d", "-P", "-F", "#{pane_id}", "exec sleep 6")
             self.env["TMUX_PANE"] = caller
             self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                           "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-            self.assertEqual(tmux("display-message", "-p", "-t", caller, zoom), "1:1")
-            tmux("resize-pane", "-Z", "-t", caller)
-            assert_beside()
+            assert_linked()
             self.assertEqual(tmux("display-message", "-p", "-t", agent, "#{pane_pid}"), pid)
         finally:
             # Wait for the private fixture to exit naturally before removing its socket directory.
@@ -569,14 +550,14 @@ class ReviewCLI(unittest.TestCase):
     def test_new_agent_registers_board_identity(self):
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        split = next(call for call in self.recorded() if "split-window" in call)
-        self.assertIn("@pi_agent_name", split[-1])
-        self.assertIn("--review-dir", split[-1])
-        self.assertEqual(split[2:9], ["-d", "-v", "-l", "40%", "-t", "%1", "-P"])
-        self.assertFalse(any("new-window" in call for call in self.recorded()))
-        self.assertIn("review-42", split[-1])
-        self.assertIn("explicitly authorizes creating and updating /fixture/guide.json and /fixture/guide.json.tmp", split[-1])
-        self.assertIn("two files only", split[-1])
+        window = next(call for call in self.recorded() if "new-window" in call)
+        self.assertIn("@pi_agent_name", window[-1])
+        self.assertIn("--review-dir", window[-1])
+        self.assertEqual(window[2:6], ["-d", "-a", "-t", "@1"])
+        self.assertFalse(any("split-window" in call for call in self.recorded()))
+        self.assertIn("review-42", window[-1])
+        self.assertIn("explicitly authorizes creating and updating /fixture/guide.json and /fixture/guide.json.tmp", window[-1])
+        self.assertIn("two files only", window[-1])
         self.assertTrue(any("@pi_review_repo" in call for call in self.recorded()))
 
 
@@ -584,7 +565,7 @@ class ReviewCLI(unittest.TestCase):
         self.env["PANES"] = "%9|review-42|/another/repository|pi|exec pi --name review-42"
         self.run_fish('__review_start_pi $argv[2..-1]', str(ROOT), "review-42",
                       "/fixture/bootstrap.md", BASE + ".." + HEAD, "0")
-        self.assertTrue(any("split-window" in call for call in self.recorded()))
+        self.assertTrue(any("new-window" in call for call in self.recorded()))
         self.assertFalse(any("move-pane" in call or "send-keys" in call for call in self.recorded()))
 
 if __name__ == "__main__":

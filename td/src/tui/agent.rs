@@ -466,6 +466,7 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
     let title = match &app.close_target {
         _ if matches!(app.mode, Mode::ConfirmDelete(_)) => " Delete task? ",
         Some(CloseTarget::Window(_)) => " Done + close window? ",
+        Some(CloseTarget::Review { .. }) => " Done + close review and Pi windows? ",
         Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
         None if app.review_cleanup.is_some() => " Done + remove worktree? ",
         None => " Mark Done? ",

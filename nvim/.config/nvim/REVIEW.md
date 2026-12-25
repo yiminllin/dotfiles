@@ -2,7 +2,7 @@
 
 From the dotfiles root, run `cargo install --locked --path review-tui`. Then run `review` for a committed local branch or `review <PR-number-or-URL>` for a remote PR. The command starts in Scrollview with code focused and Guide tracking the current change. For `review <PR>`, the launcher fetches the PR and base, then opens a clean worktree at the exact PR head. It prefers your current checkout if it matches. If no worktree matches, it creates a detached one under `~/.pi/review-worktrees/` without switching or resetting any existing checkout. These worktrees are kept for reuse. Completing a linked PR-review task in td can remove one if it is unchanged and unused by other reviews. Use `review --no-agent` to review without Pi. Pi requires tmux; the dock does not.
 
-For a review without guide generation, run `review --quick <PR-number-or-URL>` (`qr` in Fish) from a checkout inside tmux. It opens the same pinned patch as `review` in native Diffview and starts a fresh Pi session without sending a prompt. Press tmux `prefix` + `z` to reveal Pi. In td, press `R` on a single-PR review task to open the same mode in a new tmux window and link Pi to the task. td asks before replacing an existing link. Standalone quick reviews use Pi names such as `quick_review:dotfiles/main` or `quick_review:dotfiles#42`. Pi can read the pinned diff and repository, and query the selected PR on GitHub with existing authentication. Quick review does not grant permission to edit files or post to GitHub.
+For a review without guide generation, run `review --quick <PR-number-or-URL>` (`qr` in Fish) from a checkout inside tmux. It opens the same pinned patch as `review` in native Diffview and starts a fresh Pi session without sending a prompt. Press `Ctrl-j` to switch to Pi. In td, press `R` on a single-PR review task to open the same mode in a new tmux window and link Pi to the task. td asks before replacing an existing link. Standalone quick reviews use Pi names such as `quick_review:dotfiles/main` or `quick_review:dotfiles#42`. Pi can read the pinned diff and repository, and query the selected PR on GitHub with existing authentication. Quick review does not grant permission to edit files or post to GitHub.
 
 ## Guide and Threads
 
@@ -70,7 +70,7 @@ Open a GitHub PR review, then press `<leader>gds` in code. The menu lists all qu
 
 ## Main Pi and guide updates
 
-Pi runs beside Neovim in tmux. Press tmux `prefix` + `z` to reveal its pane. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
+Pi runs in a separate tmux window. Press `Ctrl-j` from code or the bottom of the dock to switch to Pi. Press `Ctrl-k` in Pi to return. In the stacked Diffview Guide, the first `Ctrl-j` moves from the list to details. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
 
 Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code flow. Its sections partition the exact pinned hunks from Neovim's `review-hunks.json`. Invalid updates keep the last valid plan. Regrouping does not change hunk progress. Guide shows update status and errors without taking focus. Regeneration updates the existing guide. Sections lead with the schema and flow, then use concrete examples to explain structures and review comments. You can also ask Pi directly to refine the guide.
 

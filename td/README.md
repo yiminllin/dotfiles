@@ -106,7 +106,7 @@ settings and press `c` again. That checkout identifies the repo.
 td shows **Preparing PR worktree** while it fetches the PR and base and prepares
 a dedicated detached worktree at the PR head. It launches Diffview and Pi there
 and saves the worktree and session ID on the task. Press `c` again to jump to the running review or resume it. Saving the
-PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and link a fresh Pi session in a new tmux window. Quick review skips guide generation and leaves the task state unchanged. If a Pi session is already linked, confirm before replacing the link. The previous session stays open. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
+PR review template does not create a worktree or launch an agent. Press `R` on a single-PR review task to open Diffview and a fresh linked Pi session in separate tmux windows. Quick review skips guide generation and leaves the task state unchanged. If a Pi session is already linked, confirm before replacing the link. The previous session stays open. In either review window, press tmux `prefix + t` to select the review task from Diffview or Pi.
 
 The session picker shows the confirmed name. Windows use `󰚩 agent-1`, `󰚩 review-1`, etc.,
 choosing the first free number in the destination workspace. Older unnamed links
@@ -124,8 +124,8 @@ launches do not switch or reset an existing checkout. Existing Pi sessions need
 ### Completing a task with an agent
 
 `s` → Done (or `td done <task-id>`) asks before closing a linked Pi pane or a
-window owned by td. Confirming closes the whole td-owned window, including
-Diffview and every other pane, even if Pi has already exited. If the window
+window owned by td. For paired reviews, the prompt covers both the review and Pi windows.
+Confirming closes all panes in the named windows. If Pi has exited, td can still close the review window. If the window
 contains another live Pi conversation or lacks td's ownership tag, td closes
 only the linked Pi pane, if it is running. Closing can discard unsaved work.
 

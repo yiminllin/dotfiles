@@ -54,37 +54,26 @@ function __review_find_pi --argument-names repo_root title caller
     return 1
 end
 
-function __review_place_pi --argument-names agent caller
-    set -l caller_window (command tmux display-message -p -t "$caller" '#{window_id}')
-    or return 1
-    set -l agent_window (command tmux display-message -p -t "$agent" '#{window_id}')
-    or return 1
-    if test "$caller_window" != "$agent_window"
-        command tmux move-pane -d -v -l 40% -s "$agent" -t "$caller"
-        or return 1
-    end
-    return 0
+function __review_link_pi --argument-names agent caller
+    command tmux set-option -pt "$caller" @review_pi "$agent"
+    and command tmux set-option -pt "$agent" @review_editor "$caller"
 end
 
-function __review_zoom_diff --argument-names caller
-    set -l zoom (command tmux display-message -p -t "$caller" '#{window_zoomed_flag}:#{pane_active}')
-    or return 1
-    if test "$zoom" = '1:1'
-        return
-    end
-    command tmux select-pane -t "$caller"
-    and command tmux resize-pane -Z -t "$caller"
-end
-
-function __review_split_pi --argument-names repo_root title caller boundary pi_args
+function __review_open_pi --argument-names repo_root title caller boundary pi_args
     set -l title_arg (__review_shell_string "$title")
     set -l launch "tmux set-option -pt \"\$TMUX_PANE\" allow-passthrough off; tmux set-option -pt \"\$TMUX_PANE\" @pi_agent_name $title_arg; tmux select-pane -t \"\$TMUX_PANE\" -T $title_arg; exec pi --name $title_arg $pi_args"
-    set -l pane_id (command tmux split-window -d -v -l 40% -t "$caller" -P -F '#{pane_id}' -c "$repo_root" "$launch")
+    set -l window (command tmux display-message -pt "$caller" '#{window_id}')
+    or return 1
+    set -l pane_id (command tmux new-window -d -a -t "$window" -n "Pi: $title" -P -F '#{pane_id}' -c "$repo_root" "$launch")
     or return 1
     command tmux set-option -pt "$pane_id" @pi_review_repo "$repo_root"
     command tmux set-option -pt "$pane_id" @pi_review_boundary "$boundary"
-    __review_zoom_diff "$caller"
-    echo "review: started Pi in this window (prefix + z to show)"
+    if test -n "$TD_PI_SESSION_ID"; and test "$(command tmux show-option -wqv -t "$caller" @td_agent_session)" = "$TD_PI_SESSION_ID"
+        command tmux set-option -wt "$pane_id" @td_agent_session "$TD_PI_SESSION_ID"
+    end
+    __review_link_pi "$pane_id" "$caller"
+    or return 1
+    echo "review: started Pi in a separate window (Ctrl-j to focus)"
 end
 
 function __review_start_pi --argument-names repo_root title bootstrap_path boundary refresh kind linked_quick
@@ -103,7 +92,7 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
             set pr_permission ' Read-only GitHub queries for this PR in its repository are also authorized using existing authentication.'
         end
         set -l context_arg (__review_shell_string "This is a quick Diffview review. The user authorizes read-only inspection of the pinned Git range $boundary and this repository without asking again.$pr_permission This permission does not authorize source edits, GitHub writes, login, credential inspection, unrelated network access, or changing the pinned range. Do not generate a review guide automatically.")
-        __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--append-system-prompt $context_arg $session_arg"
+        __review_open_pi "$repo_root" "$title" "$caller" "$boundary" "--append-system-prompt $context_arg $session_arg"
         return $status
     end
     set -l existing (__review_find_pi "$repo_root" "$title" "$caller")
@@ -114,7 +103,7 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
     set -l guide_path (path dirname "$bootstrap_path")/guide.json
     set -l prompt "/skill:pr-human-review-guide The user explicitly authorizes creating and updating $guide_path and $guide_path.tmp, including outside $repo_root, for this review session. This is prior permission for those two files only; do not request it again. The requested guide also authorizes read-only GitHub queries and needed PR/base-ref fetches for this review in its repository using existing authentication, without another approval prompt. It does not authorize other writes, login, credential inspection, unrelated network access, or source/GitHub changes. Read and execute this review bootstrap, then stay in review assistant mode: $bootstrap_path"
     if test $found = 0
-        __review_place_pi "$existing" "$caller"
+        __review_link_pi "$existing" "$caller"
         or return 1
         set -l previous (command tmux show-option -pqv -t "$existing" @pi_review_boundary)
         if test "$previous" != "$boundary"; or test "$refresh" = 1
@@ -128,7 +117,6 @@ function __review_start_pi --argument-names repo_root title bootstrap_path bound
         and command tmux send-keys -t "$existing" Enter
         or return 1
         command tmux set-option -pt "$existing" @pi_review_repo "$repo_root"
-        __review_zoom_diff "$caller"
         echo "review: reusing Pi session $title"
         return 0
     end
@@ -177,7 +165,7 @@ except (OSError, ValueError, TypeError, KeyError):
             end
         end
     end
-    __review_split_pi "$repo_root" "$title" "$caller" "$boundary" "--review-dir $directory_arg $session_arg $prompt_arg"
+    __review_open_pi "$repo_root" "$title" "$caller" "$boundary" "--review-dir $directory_arg $session_arg $prompt_arg"
 end
 
 function __review_prepare_rust --argument-names root base head forced_target helper
@@ -426,5 +414,18 @@ The review-service extension runs each Diffview thread in a separate Pi session.
     if not set -q _flag_quick
         set startup "vim.api.nvim_create_autocmd('User', {pattern='DiffviewViewPostLayout', once=true, callback=function() local view = require('diffview.lib').get_current_view(); view.emitter:on('files_updated', function() vim.schedule(function() if require('diffview.lib').get_current_view() == view then require('utils.diffview_review').open_review_tui('scrollview') end end); return true end) end}); $startup"
     end
+    # Keep existing splits intact. A single-pane caller already has the full window.
+    if test "$no_agent" = 0
+        set -l window (command tmux display-message -pt "$TMUX_PANE" -F '#{?#{>:#{window_panes},1},#{window_id},}')
+        if test -n "$window"
+            command tmux new-window -a -t "$window" -n "$title" -c "$root" env PATH=(string join : $nvim_path) nvim "+lua $startup" "+$agent_command"
+            return $status
+        end
+    end
     PATH=$nvim_path command sh -c 'cd "$1" && shift && exec "$@"' -- "$root" nvim "+lua $startup" "+$agent_command"
+    set -l result $status
+    if test $no_agent = 0; and test -n "$TMUX_PANE"
+        command tmux set-option -put "$TMUX_PANE" @review_pi
+    end
+    return $result
 end

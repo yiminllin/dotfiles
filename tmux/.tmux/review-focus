@@ -1,0 +1,14 @@
+#!/bin/sh
+# Follow only reciprocal links: the review can be reopened from another pane.
+set -eu
+source=$2
+if [ "$1" = up ]; then
+    key=@review_editor reverse=@review_pi direction=-U
+else
+    key=@review_pi reverse=@review_editor direction=-D
+fi
+peer=$(tmux show-option -pqv -t "$source" "$key")
+if [ -n "$peer" ] && [ "$(tmux show-option -pqv -t "$peer" "$reverse" 2>/dev/null)" = "$source" ]; then
+    exec tmux select-window -t "$peer" \; select-pane -t "$peer"
+fi
+exec tmux select-pane "$direction" -t "$source"

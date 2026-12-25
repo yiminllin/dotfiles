@@ -102,7 +102,7 @@ pub fn shortcuts(
         &[
             ("Ctrl-h", "Focus Before from the list or stacked dock"),
             ("Ctrl-l", "Focus After from the stacked dock"),
-            ("Ctrl-j", "Focus the tmux pane below the dock"),
+            ("Ctrl-j", "Switch to Pi from the bottom of the dock"),
             ("Z", "Toggle full screen"),
         ],
     );

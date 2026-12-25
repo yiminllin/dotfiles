@@ -2,6 +2,14 @@ local M = {}
 local running = {}
 local indicators = require("utils.diffview_review_indicators")
 
+function M.focus_down()
+  if vim.fn.winnr("j") ~= vim.fn.winnr() then
+    vim.cmd("wincmd j")
+  elseif vim.env.TMUX and vim.env.TMUX_PANE then
+    vim.system({ "sh", vim.fn.expand("~/.tmux/review-focus"), "down", vim.env.TMUX_PANE })
+  end
+end
+
 function M.listen(handler)
   -- Socket names have a short platform limit, independent of the repository path.
   local dir, err = vim.uv.fs_mkdtemp("/tmp/diffview-review.XXXXXX")
@@ -350,9 +358,7 @@ function M.open(tab, handler, dispose, route, balance)
     end
     if request.op == "focus_down" then
       if vim.api.nvim_get_current_win() ~= server.win then return nil, "Focus the review dock first" end
-      if vim.env.TMUX_PANE and vim.env.TMUX then
-        vim.system({ "tmux", "select-pane", "-D", "-t", vim.env.TMUX_PANE }, { text = true }, function() end)
-      end
+      M.focus_down()
       request.op = "snapshot"
     end
     if request.op == "focus_left" or request.op == "focus_right" then

@@ -527,7 +527,11 @@ class AgentPopupTests(unittest.TestCase):
                 subprocess.check_call([str(BINARY), "--events", str(events), "agent", task,
                     "--worktree", str(review_tree), "--session", arguments[1], "--name", "review-123", "--link-only"], env=env)
                 tmux("switch-client", "-t", owned_window)
-                editor = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", owned_pane, "sleep 60")
+                editor = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", str(review_tree), "sleep 60")
+                tmux("set-option", "-wt", editor, "@td_agent_session", arguments[1])
+                tmux("set-option", "-wt", editor, "@td_review_task", task)
+                tmux("set-option", "-pt", editor, "@review_pi", owned_pane)
+                tmux("set-option", "-pt", owned_pane, "@review_editor", editor)
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -538,7 +542,7 @@ class AgentPopupTests(unittest.TestCase):
                 popup.wait(timeout=5)
                 self.assertEqual(task_data()["status"], "pending")
                 (review_tree / "untracked-notes.txt").write_text("confirm before discarding\n")
-                finish_from_popup(b"Done + close window?", b"untracked or ignored")
+                finish_from_popup(b"Done + close review and Pi windows?", b"untracked or ignored")
                 end = time.monotonic() + 5
                 while review_tree.exists() and time.monotonic() < end:
                     time.sleep(.1)

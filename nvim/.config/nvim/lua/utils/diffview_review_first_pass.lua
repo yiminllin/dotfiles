@@ -684,6 +684,7 @@ end
 M.balance = balance_code_panes
 
 local function map_sections(workspace, buf)
+  vim.keymap.set("n", "<C-j>", require("utils.diffview_review_tui").focus_down, { buffer = buf, desc = "Focus below or open review Pi" })
   vim.keymap.set("n", "<C-h>", "<cmd>wincmd h<cr>", { buffer = buf, desc = "Focus pane to the left" })
   vim.keymap.set("n", "<C-l>", "<cmd>wincmd l<cr>", { buffer = buf, desc = "Focus pane to the right" })
   for key, direction in pairs({ ["]r"] = 1, ["[r"] = -1 }) do

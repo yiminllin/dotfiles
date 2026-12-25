@@ -3103,6 +3103,7 @@ function M.diffview_keymaps()
 	table.insert(shared, { "n", "<leader>gdR", M.advance_review, { desc = "Advance review to the local head" } })
 	local view = vim.deepcopy(shared)
 	vim.list_extend(view, {
+		{ "n", "<C-j>", require("utils.diffview_review_tui").focus_down, { desc = "Focus below or open review Pi" } },
 		{ "n", "<C-d>", "<C-d>", { desc = "Scroll down half a page" } },
 		{ "n", "<C-u>", "<C-u>", { desc = "Scroll up half a page" } },
 		{ "n", "<leader><Tab>", toggle_review_view, { desc = "Switch Diffview and Scrollview" } },
