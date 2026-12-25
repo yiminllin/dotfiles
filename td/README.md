@@ -133,7 +133,7 @@ Cancel leaves the task and session unchanged. When you finish a PR review in tmu
 
 If `bazel-out` points to a verified output base for that worktree under `~/.cache/bazel/`, the same prompt includes its Bazel outputs. td uses the cached Bazel binary to expunge that output base before removing the worktree. If expunge fails, td keeps the worktree. Shared Bazel caches are not removed.
 
-Completion keeps the saved session ID and history. To reopen a review after cleanup, select an existing checkout of the repository in `C` settings. tmux-resurrect skips td-owned windows instead of restoring them as shells. If closing fails after completion was saved, td reports that the item is Done but the agent could not be closed.
+Completion keeps the saved session ID and history. To reopen a review after cleanup, select an existing checkout of the repository in `C` settings. If closing fails after completion was saved, td reports that the item is Done but the agent could not be closed.
 
 ```bash
 td agent <task-id> --worktree /path/to/worktree --name "Review startup" # create and open
@@ -456,8 +456,7 @@ env PATH="$HOME/.local/opt/tmux-3.8/bin:$PATH" \
 ```
 
 This launches td directly with a minimal tmux configuration. Quitting td ends the
-trial session. It deliberately skips the usual config and plugins, so Continuum
-does not restore or overwrite saved sessions while the old server is still active.
+trial session.
 The PATH selects the matching tmux executable. Existing sessions stay on their
 current server; switching the usual server is a separate action.
 

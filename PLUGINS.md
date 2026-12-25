@@ -162,11 +162,6 @@ julia --project=@nvim-lspconfig -e 'using Pkg; Pkg.add("LanguageServer")'
 | Plugin | Purpose | Config File |
 | -------- | --------- | ------------- |
 | tpm | Tmux Plugin Manager | [.tmux.conf](tmux/.tmux.conf) |
-| tmux-sensible | Better defaults | [.tmux.conf](tmux/.tmux.conf) |
-| tmux-fzf | Fuzzy finder for tmux | [.tmux.conf](tmux/.tmux.conf) |
-| tmux-resurrect | Save/restore sessions | [.tmux.conf](tmux/.tmux.conf) |
-| tmux-continuum | Auto-save sessions | [.tmux.conf](tmux/.tmux.conf) |
-| tmux-copycat | Enhanced search in copy mode | [.tmux.conf](tmux/.tmux.conf) |
 | vim-tmux-navigator | Seamless vim/tmux navigation | [.tmux.conf](tmux/.tmux.conf) |
 
 ---

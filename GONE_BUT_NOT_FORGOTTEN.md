@@ -1,5 +1,10 @@
 | Name | Description |
 |---|---|
+| [tmux-sensible](https://github.com/tmux-plugins/tmux-sensible) | Set tmux defaults and navigation shortcuts. |
+| [tmux-fzf](https://github.com/sainnhe/tmux-fzf) | Fuzzy menu for tmux commands and sessions. |
+| [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) | Saved and restored tmux layouts. |
+| [tmux-continuum](https://github.com/tmux-plugins/tmux-continuum) | Automated tmux-resurrect saves and restores. |
+| [tmux-copycat](https://github.com/tmux-plugins/tmux-copycat) | Searched scrollback with predefined patterns. |
 | [lazygit](https://github.com/jesseduffield/lazygit) | Terminal interface for Git. |
 | [tokei](https://github.com/XAMPPRocky/tokei) | Counts lines of code by language. |
 | [tldr](https://tldr.sh/) | Shows command examples. |
