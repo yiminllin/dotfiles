@@ -257,6 +257,10 @@ set -gx PHOENIX_LOG_UPLOAD_S3_PREFIX "s3://developers-local-sim-logs/yimin.lin"
 fish_add_path -p $HOME/.fzf/bin
 if type -q fzf
     fzf --fish | source
+    if status is-interactive; and functions -q fzf-history-widget; and command -q python3
+        and test -r "$__fish_config_dir/lib/git_history.fish"
+        source "$__fish_config_dir/lib/git_history.fish"
+    end
 end
 
 ################################################################################
