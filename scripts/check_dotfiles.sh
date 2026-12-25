@@ -182,8 +182,7 @@ check_pi_source_references() {
   grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-inspector/SKILL.md || return 1
   grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-workflows/SKILL.md || return 1
 
-  [ -x tmux/.tmux/td-sessions.py ] || return 1
-  grep -Fq '.tmux/td-sessions.py' td/src/tui/agent.rs || return 1
+  grep -q '@pi_session_id' td/src/agent/sessions.rs || return 1
   grep -q '@pi_agent_name' fish/.config/fish/config.fish || return 1
 }
 

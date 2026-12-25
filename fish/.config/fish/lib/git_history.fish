@@ -26,8 +26,7 @@ function __git_history_save --on-event fish_prompt
     # Fish makes the new history entry visible at the next prompt.
     set -l entry (builtin history search --exact --case-sensitive --max=1 --show-time='%s%t' -z -- "$pending[1]" | string split0)
     set -q entry[1]; or return
-    # This runs at every prompt. Skip Python site packages for this stdlib-only helper.
-    printf '%s' "$entry" | command python3 -IS "$__fish_config_dir/lib/git_history.py" "$file" "$pending[2]" "$pending[3]"
+    printf '%s' "$entry" | command fish-git-history "$file" "$pending[2]" "$pending[3]" 2>/dev/null
 end
 
 function __git_history_widget
@@ -42,7 +41,7 @@ function __git_history_widget
     set -lx FZF_DEFAULT_OPTS (__fzf_defaults '')
     set -lx FZF_DEFAULT_OPTS_FILE
     set -l selection (builtin history search --show-time='%s%t' -z \
-        | FISH_GIT_HISTORY_COLUMNS=right command python3 -IS "$__fish_config_dir/lib/git_history.py" "$file" \
+        | command fish-git-history "$file" "$COLUMNS" \
         | command fzf --read0 --print0 --ansi --no-multi --no-multi-line \
             --delimiter='\t' --with-nth=3,1 --freeze-right=1 --ellipsis=' ' --scheme=history --query="$query" \
             --preview='printf "%s\n" {2} {4..}' --preview-window=up:2:hidden \

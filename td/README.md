@@ -51,6 +51,7 @@ creations, and updates without a preceding task creation.
 `install.sh` builds this repository's `td/` crate and installs it into
 `~/.cargo/bin` with `cargo install --path "$SCRIPT_DIR/td" --root "$HOME/.cargo" --locked`.
 It does not use sudo or install a crates.io package named `td`.
+For PR reviews, `install.sh` also installs `fish-review`. To rebuild it, run `cargo install --path ~/dotfiles/fish-tools --locked`.
 
 ## Task agents
 

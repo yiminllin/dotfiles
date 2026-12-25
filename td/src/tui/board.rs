@@ -1,5 +1,5 @@
 use super::*;
-use crate::data::Task;
+use crate::{agent::sessions::Snapshot as Session, data::Task};
 use ratatui::style::Stylize;
 use std::{
     thread::JoinHandle,
@@ -14,24 +14,8 @@ pub(super) fn eligible(task: &Task) -> bool {
         && COLUMNS.contains(&task.state)
 }
 
-#[derive(serde::Deserialize, PartialEq)]
-struct Session {
-    id: String,
-    pane: String,
-    state: String,
-    dimmed: bool,
-    pin: Vec<String>,
-}
-
 fn sessions() -> Option<Vec<Session>> {
-    let output = agent::session_helper()?
-        .arg("--td-sessions")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&output.stdout).ok()
+    crate::agent::sessions::snapshots().ok()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,7 +100,7 @@ impl Sessions {
         let sessions = self.sessions.as_ref()?;
         let mut order = HashMap::new();
         for session in sessions {
-            let rank = match session.state.as_str() {
+            let rank = match session.state {
                 _ if session.dimmed => Rank::Dimmed,
                 "BLOCKED" => Rank::Blocked,
                 "ERR" => Rank::Error,
@@ -336,12 +320,8 @@ impl App {
                 let Agent::Live(session) = self.board_sessions.runtime(&task.task) else {
                     return Ok(true);
                 };
-                if let Some(mut command) = agent::session_helper() {
-                    command
-                        .args(["--toggle-dim", &session.pane, &session.id])
-                        .output()?;
-                    self.board_sessions.checked = None;
-                }
+                crate::agent::sessions::toggle_dim(&session.pane, &session.id)?;
+                self.board_sessions.checked = None;
             }
             _ => return Ok(false),
         }

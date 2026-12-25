@@ -1,4 +1,8 @@
-"""Offline launcher checks: python3 fish/.config/fish/tests/review_cli.py."""
+"""Offline launcher checks from the repository root:
+
+cargo build --locked --manifest-path fish-tools/Cargo.toml
+PATH="$PWD/fish-tools/target/debug:$PATH" python3 fish/.config/fish/tests/review_cli.py
+"""
 import ast
 import json
 import os

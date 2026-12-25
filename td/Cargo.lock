@@ -745,6 +745,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ratatui",
+ "rustix 1.1.2",
  "serde",
  "serde_json",
  "tempfile",

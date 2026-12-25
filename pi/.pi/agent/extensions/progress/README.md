@@ -94,7 +94,7 @@ From the repository root, run the offline checks with the installed Pi SDK:
 
 ```sh
 JITI_FS_CACHE=0 node --test pi/.pi/agent/extensions/{progress,td-sessions}/test.mjs
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_td_sessions.py
+cargo test --manifest-path td/Cargo.toml agent::sessions
 ```
 
 The tests load the actual extension and check rendering and state transitions.

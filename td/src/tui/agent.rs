@@ -184,30 +184,14 @@ pub(super) fn pick_worktree(app: &mut App) {
     }
 }
 
-pub(super) fn session_helper() -> Option<Command> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    Some(Command::new(home.join(".tmux/td-sessions.py")))
-}
-
 pub(super) fn pick_session(app: &mut App) -> Result<()> {
     let Some(id) = app.selected_task().map(|view| view.task.id) else {
         return Ok(());
     };
     let result = (|| -> Result<Option<crate::agent::AgentSession>> {
-        let output = session_helper()
-            .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?
-            .arg("--select-session")
-            .stdin(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .output()?;
-        if !output.status.success() {
-            anyhow::bail!("Pi session selection failed");
-        }
-        let selected = String::from_utf8(output.stdout)?;
-        if selected.trim().is_empty() {
+        let Some(agent) = crate::agent::sessions::select()? else {
             return Ok(None);
-        }
-        let agent: crate::agent::AgentSession = serde_json::from_str(&selected)?;
+        };
         crate::agent::link_running(&app.path, id, agent.clone())?;
         Ok(Some(agent))
     })();

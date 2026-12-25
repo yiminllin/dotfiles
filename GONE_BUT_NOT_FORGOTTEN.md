@@ -1,5 +1,8 @@
 | Name | Description |
 |---|---|
+| [td-sessions.py](td/src/agent/sessions.rs) | TD now reads Pi pane status and progress directly from tmux. |
+| [git_history.py](fish-tools/src/bin/fish-git-history.rs) | Replaced by fish-git-history to reduce prompt latency. |
+| [review_pr.py and review_rust_project.py](fish-tools/src/bin/fish-review) | Combined PR checkout and Rust target selection in fish-review. |
 | [Comment.nvim](https://github.com/numToStr/Comment.nvim) | Toggled line and block comments. Neovim now handles line comments. |
 | [neoscroll.nvim](https://github.com/karb94/neoscroll.nvim) | Animated scrolling. Replaced by Snacks Scroll. |
 | [zen-mode.nvim](https://github.com/folke/zen-mode.nvim) | Centered the editing window. Replaced by Snacks Zen. |

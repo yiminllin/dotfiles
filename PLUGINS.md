@@ -48,6 +48,8 @@
 | eza | Modern ls replacement | [Cargofile](Cargofile) |
 | git-delta | Better git diff | [Cargofile](Cargofile) |
 | du-dust | Disk usage analyzer | [Cargofile](Cargofile) |
+| fish-git-history | Save worktree labels for Fish Ctrl+R | [fish-tools](fish-tools), [install.sh](install.sh) |
+| fish-review | Prepare PR worktrees and Rust project targets for Fish and TD | [fish-tools](fish-tools), [install.sh](install.sh) |
 | td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [install.sh](install.sh), [td/README.md](td/README.md) |
 | review-tui | Docked Guide and Threads for Diffview reviews | [REVIEW.md](nvim/.config/nvim/REVIEW.md) |
 | tex2text | LaTeX to plain text with stacked fractions and inline scripts | [install.sh](install.sh) |

@@ -206,7 +206,8 @@ fi
 # Install local Rust tools
 ################################################################################
 
-echo "Installing td and tex2text"
+echo "Installing Fish helpers, td and tex2text"
+cargo install --path "$SCRIPT_DIR/fish-tools" --root "$HOME/.cargo" --locked
 cargo install --path "$SCRIPT_DIR/td" --root "$HOME/.cargo" --locked
 cargo install --path "$SCRIPT_DIR/tex2text" --root "$HOME/.cargo" --locked
 

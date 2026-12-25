@@ -72,8 +72,7 @@ class AgentPopupTests(unittest.TestCase):
             (Path(git("rev-parse", "--absolute-git-dir", cwd=review_tree)) / "pi-review-head").write_text(head + "\n")
             (home / ".tmux/tmux-session-finder").symlink_to(FINDER)
             (home / ".tmux/tmux-sessionizer").symlink_to(SESSIONIZER)
-            for helper in ("td-sessions.py", "td-desk"):
-                (home / ".tmux" / helper).symlink_to(ROOT / "tmux/.tmux" / helper)
+            (home / ".tmux/td-desk").symlink_to(ROOT / "tmux/.tmux/td-desk")
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
                 "git": 'if test "$1" = --git-dir || test "$1" = remote || test "$2" = ' + shlex.quote(str(review_tree))

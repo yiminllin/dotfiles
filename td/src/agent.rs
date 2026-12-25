@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::data::{append_event, load_tasks, new_envelope, Event, Task, TaskStatus};
 
 mod review_worktree;
+pub(crate) mod sessions;
 pub(crate) use review_worktree::Cleanup;
 
 fn has_session(task: &Task, session: &str) -> bool {
@@ -417,55 +418,7 @@ pub fn find_live_session<'a>(
     Ok(session)
 }
 
-pub fn live_sessions() -> Result<Vec<RunningSession>> {
-    let panes = tmux(&[
-        "list-panes",
-        "-a",
-        "-F",
-        "#{pane_id}\t#{@pi_session_id}\t#{@pi_session_owner}\t#{@pi_session_cwd}\t#{@td_agent_session}\t#{window_id}",
-    ])?;
-    let candidates: Vec<_> = panes
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split('\t').collect();
-            if fields.len() != 6 || fields[1].is_empty() || fields[3].is_empty() {
-                return None;
-            }
-            let pid = fields[2].parse::<u32>().ok()?;
-            Some((
-                pid,
-                RunningSession {
-                    pane: fields[0].to_owned(),
-                    session_id: fields[1].to_owned(),
-                    worktree: PathBuf::from(fields[3]),
-                    window_owner: fields[4].to_owned(),
-                    window: fields[5].to_owned(),
-                },
-            ))
-        })
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let pids = candidates
-        .iter()
-        .map(|(pid, _)| pid.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let output = Command::new("ps")
-        .args(["-p", &pids, "-o", "pid="])
-        .output()
-        .context("could not check Pi processes")?;
-    let alive: std::collections::HashSet<u32> = String::from_utf8(output.stdout)?
-        .split_whitespace()
-        .filter_map(|pid| pid.parse().ok())
-        .collect();
-    Ok(candidates
-        .into_iter()
-        .filter(|(pid, _)| alive.contains(pid))
-        .map(|(_, session)| session)
-        .collect())
-}
+pub use sessions::live_sessions;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloseTarget {

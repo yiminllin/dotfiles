@@ -168,7 +168,7 @@ except (OSError, ValueError, TypeError, KeyError):
     __review_open_pi "$repo_root" "$title" "$caller" "$boundary" "--review-dir $directory_arg $session_arg $prompt_arg"
 end
 
-function __review_prepare_rust --argument-names root base head forced_target helper
+function __review_prepare_rust --argument-names root base head forced_target
     set -l targets
     if test -z "$forced_target"; and not test -f "$root/tools/ide/rust_analyzer_json.py"
         return 0
@@ -185,7 +185,7 @@ function __review_prepare_rust --argument-names root base head forced_target hel
     if test -n "$forced_target"
         set targets "$forced_target"
     else
-        set targets (command python3 "$helper" "$root" "$base" "$head" $argv[6..-1])
+        set targets (command fish-review rust-targets "$root" "$base" "$head" $argv[5..-1])
         or return 0 # The metadata check must not block opening a review.
         if not set -q targets[1]
             return 0
@@ -255,9 +255,8 @@ function review --description "Open Diffview with a Pi review assistant"
         return 1
     end
     set -l source_path (path resolve (status filename))
-    set -l lib (path dirname "$source_path")/../lib
     if set -q _flag_prepare_pr
-        command python3 "$lib/review_pr.py" prepare "$root" "$_flag_prepare_pr" $_flag_td_task
+        command fish-review prepare "$root" "$_flag_prepare_pr" $_flag_td_task
         return $status
     end
     set -l remote (command git -C "$root" remote get-url origin 2>/dev/null)
@@ -274,19 +273,19 @@ function review --description "Open Diffview with a Pi review assistant"
     set -l head
     if set -q selector[1]; or set -q _flag_prepared_pr
         set kind pr
-        set -l plan "$_flag_prepared_pr"
+        set -l fields
         if set -q selector[1]
-            set plan (command python3 "$lib/review_pr.py" prepare "$root" "$selector")
+            set fields (command fish-review resolve "$root" "$selector")
             or return 1
-            set root (command python3 -c 'import json,sys; print(json.loads(sys.argv[1])["worktree"])' "$plan")
+        else
+            set fields (command fish-review unpack "$root" "$_flag_prepared_pr")
             or return 1
         end
-        set -l fields (command python3 "$lib/review_pr.py" unpack "$root" "$plan")
-        or return 1
-        set base "$fields[1]"
-        set head "$fields[2]"
-        set label "$fields[3]"
-        set metadata "$fields[4]"
+        set root "$fields[1]"
+        set base "$fields[2]"
+        set head "$fields[3]"
+        set label "$fields[4]"
+        set metadata "$fields[5]"
     else
         set -l base_ref
         set -l candidates
@@ -366,7 +365,7 @@ print(json.dumps(dict(repo=root,repo_key=key,context_kind=kind,pr_number=p.get("
         set paths . ':!notes' ':!.pi/skills'
     end
     if not set -q _flag_quick; or set -q _flag_rust_target
-        __review_prepare_rust "$root" "$base" "$head" "$_flag_rust_target" "$lib/review_rust_project.py" $paths
+        __review_prepare_rust "$root" "$base" "$head" "$_flag_rust_target" $paths
         or return 1
     end
     set -l diff_args "$boundary"
