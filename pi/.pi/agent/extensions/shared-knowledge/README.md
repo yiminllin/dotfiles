@@ -21,7 +21,7 @@ Run the offline test with Node 24:
 node --test pi/.pi/agent/extensions/shared-knowledge/test.mjs
 ```
 
-## Nightly proposals (optional, home-fedora only)
+## Nightly proposals (home-fedora only)
 
 The [runner](../../../../../scripts/consolidate_memory.py) sends at most ten changed records and up to twelve related shared notes or skill summaries to the configured Pi model. It disables tools, extensions and session saving. It never applies decisions or changes Git.
 
@@ -53,4 +53,4 @@ Optional inputs and private output in `~/.local/state/pi-memory/`:
 - `skills.json` (optional): an array of approved `existing` skill summaries. Reserve `note-` IDs for shared Markdown bullets.
 - `proposal-*.json`: private input snapshots, decisions and checkpoints. Keep these files to avoid resubmitting unchanged records. Failed validation leaves the batch pending. A proposal is not approval to publish.
 
-Run `python3 -B scripts/test_consolidate_memory.py` offline. The [notes sync schedule](../../../../../README.md#notes-sync) checks for proposals at 03:00 local time only on `home-fedora`, after a successful sync and separate opt-in. No changed input means no model request. Remove `~/.config/dotfiles/pi-consolidate` to stop future proposal runs.
+Run `python3 -B scripts/test_consolidate_memory.py` offline. The [notes sync schedule](../../../../../README.md#notes-sync) checks for proposals at 03:00 local time only on `home-fedora`, after a successful sync. No changed input means no model request.

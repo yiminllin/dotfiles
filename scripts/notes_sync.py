@@ -320,11 +320,7 @@ def tick(home, host, folder):
 
     slot = due(now, [8, 20])
     night = due(now, [3])
-    maintain = (
-        host == FEDORA
-        and (home / ".config/dotfiles/pi-consolidate").is_file()
-        and state.get("night", "") < night
-    )
+    maintain = host == FEDORA and state.get("night", "") < night
     if not maintain and state.get("slot", "") >= slot:
         return
     try:

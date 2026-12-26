@@ -113,7 +113,7 @@ Full bootstrap enables automatic commits and pushes to `yiminllin/notes` on the 
 
 macOS uses launchd. Keep tmux running on `work-fs`. On `home-fedora`, bootstrap enables a systemd timer and lingering so all user services can run without login. Stopping sync does not disable lingering.
 
-The scheduler checks every 15 minutes. It syncs at 08:00 and 20:00 local time, catches up once after downtime and retries failed runs. Only `home-fedora` can run nightly Pi proposals. After approving model access to screened history, create `~/.config/dotfiles/pi-consolidate` there for a 03:00 sync and proposal check. Proposals stay local.
+The scheduler checks every 15 minutes. It syncs at 08:00 and 20:00 local time, catches up once after downtime and retries failed runs. At 03:00, `home-fedora` also syncs and sends screened memory changes to the configured Pi model for [local proposals](pi/.pi/agent/extensions/shared-knowledge/README.md). It never applies them automatically.
 
 Each host publishes its own task log, scratchpad, Pi history and `projects/<repo>/drafts/<host>/` Markdown. Only Fedora publishes shared knowledge and global skills. Shared documents and review archives keep stable paths. If edits conflict in `docs/` or a project, sync keeps the remote document in place and saves the local copy under the corresponding `conflicts/<host>/<commit>/`. Concurrent review JSON edits always use separate copies. Check `dotfiles doctor` for copies and failures.
 

@@ -184,7 +184,7 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
             }
         }
     }
-    if host == "home-fedora" && config.join("pi-consolidate").is_file() {
+    if host == "home-fedora" {
         let last = status["last_consolidation"].as_str();
         report.check(
             last.is_some(),

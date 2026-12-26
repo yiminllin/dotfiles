@@ -148,21 +148,16 @@ class NotesSync(unittest.TestCase):
         self.assertEqual(
             ns.due(datetime(2026, 1, 1, 8), [8, 20]), "2026-01-01T08:00:00"
         )
-        config = self.home / ".config/dotfiles"
-        config.mkdir(parents=True)
         with patch("consolidate_memory.main") as model, patch.object(
             ns, "sync"
         ) as sync:
-            ns.tick(self.home, ns.FEDORA, self.home)
-            model.assert_not_called()
-            (config / "pi-consolidate").touch()
             for host in ["work-fs", "home-mac", "work-mac", ns.FEDORA]:
                 folder = self.home / host
                 folder.mkdir()
                 for _ in range(2):
                     ns.tick(self.home, host, folder)
                 self.assertEqual(model.call_count, int(host == ns.FEDORA))
-            self.assertEqual(sync.call_count, 5)
+            self.assertEqual(sync.call_count, 4)
 
     def test_single_writer(self):
         self.doc = Path("scratch/work-fs.md")
