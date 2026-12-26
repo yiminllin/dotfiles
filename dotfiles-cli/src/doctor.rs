@@ -1,82 +1,42 @@
+mod report;
 use crate::{
+    command::{cmd, output},
+    github,
     host::{self, Scheduler},
     manifest::Manifest,
     packages::{find, Platform},
     Result, Setup,
 };
+pub use report::Report;
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::Command,
 };
-
-#[derive(Default)]
-pub struct Report {
-    verbose: bool,
-    progress: crate::progress::Progress,
-    details: Vec<String>,
-    counts: Vec<(&'static str, usize, usize)>,
-}
-
-impl Report {
-    fn section(&mut self, name: &'static str) {
-        if self.verbose {
-            self.progress.current(name);
-            self.details.push(format!("\n{name}"));
-        }
-        self.counts.push((name, 0, 0));
-    }
-
-    fn check(&mut self, ok: bool, detail: impl std::fmt::Display) {
-        let (_, passed, total) = self.counts.last_mut().unwrap();
-        *total += 1;
-        *passed += usize::from(ok);
-        if self.verbose {
-            self.details
-                .push(format!("  {} {detail}", if ok { "✓" } else { "✗" }));
-        }
-    }
-
-    pub fn summary(self) -> ExitCode {
-        self.progress.clear();
-        for line in self.details {
-            println!("{line}");
-        }
-        let mut checks = 0;
-        let mut errors = 0;
-        for (name, passed, total) in self.counts {
-            if self.verbose || passed != total {
-                println!("  {name:<18} {passed}/{total}");
-            }
-            checks += total;
-            errors += total - passed;
-        }
-        println!("Health: {}/{} checks passed", checks - errors, checks);
-        if errors == 0 {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        }
-    }
-}
 
 fn check_commands(report: &mut Report, home: &Path, minimal: bool, manifest: &Manifest) {
     let mut commands: Vec<_> = manifest.doctor.common.iter().collect();
     if !minimal {
         commands.extend(&manifest.doctor.full);
     }
-    report.section("Executables");
+    let total = commands.len();
+    let mut errors = vec![];
     for name in commands {
         let mut found = find(name);
         // The Linux installer puts Kitty outside PATH.
         if name == "kitty" && found.is_none() {
             found = find(home.join(".local/kitty.app/bin/kitty"));
         }
-        match found {
-            Some(path) => report.check(true, format_args!("{name:<20} {}", path.display())),
-            None => report.check(false, format_args!("{name:<20} missing")),
+        if found.is_none() {
+            errors.push(format!("{name}: missing from PATH"));
         }
     }
+    report.group(
+        "Executables",
+        total,
+        errors,
+        "→ Check PATH or rerun ./bootstrap",
+    );
 }
 
 fn check_pi(report: &mut Report, repo: &Path) -> Result<()> {
@@ -92,45 +52,50 @@ fn check_pi(report: &mut Report, repo: &Path) -> Result<()> {
     let result = Command::new("fish")
         .args([
             "-c",
-            "command pi auth check --no-refresh --provider $argv[1]",
+            "command pi auth check --no-refresh --json --provider $argv[1]",
             provider,
         ])
         .env_remove("FNM_MULTISHELL_PATH")
         .env("PATH", env::join_paths(clean)?)
         .output();
-    let ready = result.as_ref().is_ok_and(|out| out.status.success());
-    report.check(ready, "Pi credentials configured in a new Fish shell");
-    let status = match result.ok().and_then(|out| out.status.code()) {
-        Some(0) => "credentials configured",
-        Some(1) => "login needed",
-        Some(2) => "invalid authentication state",
-        _ => "unavailable in a new Fish shell",
-    };
-    report.details.push(format!("Pi ({provider}): {status}"));
+    let label = format!("Pi login ({provider})");
+    match result {
+        Ok(out) if out.status.success() => report.check(&label, true, ""),
+        Ok(out) if out.status.code() == Some(1) => {
+            let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            if status["reason"] == "credentials_not_configured" {
+                report.check(&label, false, "Login needed");
+                report.detail(&format!("→ pi auth login {provider} --no-browser"));
+            } else {
+                report.check(
+                    &label,
+                    false,
+                    status["reason"].as_str().unwrap_or("Check failed"),
+                );
+                report.detail(&format!(
+                    "→ pi auth check --provider {provider} --no-refresh --json"
+                ));
+            }
+        }
+        _ => {
+            report.check(&label, false, "Check failed in Fish");
+            report.detail(&format!(
+                "→ fish -c 'pi auth check --provider {provider} --no-refresh --json'"
+            ));
+        }
+    }
     Ok(())
 }
 
 fn check_links(report: &mut Report, home: &Path, repo: &Path, config_root: &Path, minimal: bool) {
-    report.section("Config links");
+    let mut errors = vec![];
+    let mut total = 0;
     let mut check = |base: &Path, package: &str, file: &str| {
         let expected = base.join(package).join(file);
         // Stow can link a whole directory instead of individual files.
-        match home.join(file).canonicalize() {
-            Ok(path) if path == expected => {
-                report.check(true, format_args!("~/{file} → {}", path.display()))
-            }
-            Ok(path) => report.check(
-                false,
-                format_args!(
-                    "~/{file} → {} (expected {})",
-                    path.display(),
-                    expected.display()
-                ),
-            ),
-            Err(err) => report.check(
-                false,
-                format_args!("~/{file}: {err} (expected {})", expected.display()),
-            ),
+        total += 1;
+        if home.join(file).canonicalize().ok().as_ref() != Some(&expected) {
+            errors.push(format!("~/{file} → expected {}", expected.display()));
         }
     };
     for (package, file) in Setup::LINKS {
@@ -142,6 +107,7 @@ fn check_links(report: &mut Report, home: &Path, repo: &Path, config_root: &Path
         check(repo, "kitty", ".config/kitty/kitty.conf");
         check(repo, "pi", ".pi/agent/APPEND_SYSTEM.md");
     }
+    report.group("Config links", total, errors, "→ dotfiles restow");
 }
 
 fn check_plugins(
@@ -163,7 +129,7 @@ fn check_plugins(
     let plugins = lock["plugins"]
         .as_object()
         .ok_or("invalid Neovim lockfile")?;
-    report.section("Neovim plugins");
+    let mut errors = vec![];
     for (name, plugin) in plugins {
         let expected = plugin["rev"].as_str().ok_or("missing plugin revision")?;
         let output = Command::new("git")
@@ -176,87 +142,203 @@ fn check_plugins(
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok());
         let actual = revision.as_deref().map(str::trim).unwrap_or("unavailable");
-        if actual == expected {
-            report.check(true, format_args!("{name:<28} {actual:.10}"));
-        } else {
-            report.check(
-                false,
-                format_args!("{name:<28} {actual} (expected {expected})"),
-            );
+        if actual != expected {
+            errors.push(format!("{name}: {actual:.10} (expected {expected:.10})"));
         }
     }
+    report.group("Neovim plugins", plugins.len(), errors, "→ dotfiles sync");
     if !minimal {
-        report.section("tmux plugins");
-        for file in ["tpm/tpm", "vim-tmux-navigator/vim-tmux-navigator.tmux"] {
-            let path = home.join(".tmux/plugins").join(file);
-            report.check(path.is_file(), path.display());
-        }
+        let files = ["tpm/tpm", "vim-tmux-navigator/vim-tmux-navigator.tmux"];
+        let missing = files
+            .iter()
+            .filter(|file| !home.join(".tmux/plugins").join(file).is_file())
+            .map(|file| format!("Missing ~/.tmux/plugins/{file}"))
+            .collect();
+        report.group(
+            "tmux plugins",
+            files.len(),
+            missing,
+            "→ In tmux, press prefix + I",
+        );
     }
     Ok(())
 }
 
-fn check_notes(report: &mut Report, home: &Path, host: &str) {
-    let config = home.join(".config/dotfiles");
-    let enabled = fs::read_to_string(config.join("notes-sync")).unwrap_or_default();
-    if matches!(enabled.trim(), "" | "disabled") {
-        report.details.push("Notes sync: disabled".into());
-        return;
-    }
-    report.section("Notes sync");
-    let scheduler = host::scheduler(host);
-    let label = match scheduler {
-        Some(Scheduler::Systemd) => "systemd",
-        Some(Scheduler::Tmux) => "tmux",
-        Some(Scheduler::Launchd) => "launchd",
-        None => "unknown",
-    };
-    report.details.push(format!(
-        "Notes sync: configured for {} ({label})",
-        enabled.trim()
-    ));
-    let matches = enabled.trim() == host
-        && fs::read_to_string(config.join("host")).is_ok_and(|name| name.trim() == host);
-    report.check(matches, format!("Configured for {host}"));
-    let path = home
-        .join(".local/state/notes-sync")
-        .join(host)
-        .join("status.json");
-    let status: serde_json::Value = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let recent = fs::metadata(path)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age.as_secs() < 13 * 3600));
-    let last = status["last_sync"].as_str();
-    report.check(
-        recent && last.is_some(),
-        format!("Last sync: {}", last.unwrap_or("never")),
-    );
-    if let Some(error) = status["error"].as_str() {
-        report.check(false, error);
-    }
-    if let Some(copies) = status["conflicts"].as_array() {
-        for copy in copies.iter().filter_map(|v| v.as_str()) {
-            if home.join("notes").join(copy).is_file() {
-                report.details.push(format!("  Preserved conflict: {copy}"));
+fn check_scheduler(report: &mut Report, scheduler: Scheduler) {
+    let uid = output(&mut cmd("id -u")).unwrap_or_default();
+    let (label, running, repair) = match scheduler {
+        Scheduler::Launchd => (
+            "launchd",
+            output(cmd("launchctl print").arg(format!("gui/{uid}/local.notes-sync"))).is_ok(),
+            "→ dotfiles install notes",
+        ),
+        Scheduler::Tmux => (
+            "tmux watcher",
+            output(
+                cmd("pgrep -u")
+                    .arg(uid)
+                    .args(["-f", r"/dotfiles/scripts/notes_sync\.py --watch$"]),
+            )
+            .is_ok(),
+            "→ Start tmux, then run dotfiles install notes",
+        ),
+        Scheduler::Systemd => {
+            let linger = output(
+                cmd("loginctl show-user")
+                    .arg(uid)
+                    .args(["-p", "Linger", "--value"]),
+            )
+            .is_ok_and(|v| v == "yes");
+            report.check(
+                "User lingering",
+                linger,
+                if linger { "" } else { "Not enabled" },
+            );
+            if !linger {
+                report.detail("→ dotfiles install notes");
             }
+            (
+                "systemd timer",
+                output(&mut cmd("systemctl --user is-active notes-sync.timer"))
+                    .is_ok_and(|s| s == "active"),
+                "→ dotfiles install notes",
+            )
+        }
+    };
+    if running {
+        report.check("Scheduler", true, label);
+    } else {
+        report.check("Scheduler", false, &format!("{label} inactive"));
+        report.detail(repair);
+    }
+}
+
+fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &serde_json::Value) {
+    let notes = home.join("notes");
+    let tasks = notes.join("todo");
+    if tasks.is_dir() && !tasks.is_symlink() {
+        report.check("Task storage", true, "");
+    } else {
+        report.check("Task storage", false, "Expected ~/notes/todo");
+    }
+    if let Some(reason) = state["repository"].as_str() {
+        report.check("Repository", false, reason);
+        report.detail("→ git -C ~/notes status");
+    } else if github::expected_origin(&notes, "notes").unwrap_or(false) {
+        let changes = state["changes"].as_u64().unwrap_or_default();
+        report.check("GitHub remote", true, "yiminllin/notes");
+        if changes > 0 {
+            report.detail(&format!("Local files awaiting sync: {changes}"));
+        }
+    } else {
+        report.check("GitHub remote", false, "Expected yiminllin/notes");
+        report.detail("→ Check the fetch and push destinations for origin");
+    }
+    for (key, label) in [
+        ("last_sync", "Last successful sync"),
+        ("last_consolidation", "Last proposal check"),
+    ] {
+        if key == "last_consolidation" && scheduler != Scheduler::Systemd {
+            continue;
+        }
+        let recent = state[key]["recent"] == true;
+        report.check(
+            label,
+            recent,
+            state[key]["time"].as_str().unwrap_or("Never recorded"),
+        );
+        if !recent {
+            report.detail("Check the scheduler and ~/.local/state/notes-sync/<host>/status.json");
         }
     }
-    if scheduler == Some(Scheduler::Systemd) {
-        let last = status["last_consolidation"].as_str();
-        report.check(
-            last.is_some(),
-            format!("Last proposal check: {}", last.unwrap_or("never")),
-        );
+    if let Some(next) = state["next"].as_str() {
+        report.info("Next scheduled sync", next);
     }
+    if let Some(error) = state["error"].as_str() {
+        report.check("Last run", false, error);
+    }
+    if state["pending"] == true {
+        report.warn("Pending push", "Not published");
+    }
+    if let Some(copies) = state["conflicts"].as_array() {
+        for path in copies.iter().filter_map(|v| v.as_str()) {
+            report.warn("Preserved conflict", "Review local copy");
+            report.detail(&format!("~/notes/{path}"));
+        }
+    }
+}
+
+fn workspace(report: &mut Report, platform: &Platform, host: &str) -> Result<()> {
+    let home = &platform.home;
+    let config = home.join(".config/dotfiles");
+    let marker = config.join("notes-sync");
+    let setting = fs::read_to_string(&marker);
+    let scheduler = host::scheduler(host);
+    let active = setting.as_ref().is_ok_and(|s| s.trim() == host) && scheduler.is_some();
+    let mut probe = cmd("python3 -B");
+    probe
+        .arg(platform.repo.join("scripts/workspace_health.py"))
+        .arg(host);
+    if active {
+        probe.arg("notes");
+    }
+    let data = probe
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .unwrap_or_default();
+    if scheduler.is_some() || marker.exists() {
+        report.section("activity", "recurring", "Notes sync");
+        match (setting, scheduler) {
+            (Ok(s), _) if s.trim() == "disabled" => report.detail("Disabled by configuration"),
+            (Err(e), _) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.warn("Automatic sync", "Not configured");
+                report.detail("→ dotfiles install notes");
+            }
+            (_, Some(s)) if active => {
+                if !fs::read_to_string(config.join("host")).is_ok_and(|s| s.trim() == host) {
+                    report.check("Host file", false, "Does not match active host");
+                }
+                check_scheduler(report, s);
+                if data["notes"].is_object() {
+                    check_notes(report, home, s, &data["notes"]);
+                } else {
+                    report.check("Sync status", false, "Cannot read workspace state");
+                }
+            }
+            _ => report.check(
+                "Sync configuration",
+                false,
+                "Check ~/.config/dotfiles/notes-sync",
+            ),
+        }
+    }
+    report.section("workspace", "desk", "Pi & memory");
+    check_pi(report, &platform.repo)?;
+    if let Some(memory) = data["memory"].as_object() {
+        for (label, error) in memory {
+            if let Some(reason) = error.as_str() {
+                report.check(label, false, "Check storage");
+                report.detail(reason);
+            } else {
+                report.check(label, true, "");
+            }
+        }
+        if memory.values().any(|e| !e.is_null()) {
+            report.detail("→ Check ~/notes, close Pi and rerun ./bootstrap");
+        }
+    } else {
+        report.check("Pi memory", false, "Cannot inspect workspace");
+    }
+    Ok(())
 }
 
 pub fn run(
     platform: &Platform,
     setup: Setup,
     manifest: &Manifest,
-    verbose: bool,
+    standalone: bool,
 ) -> Result<Report> {
     let Platform { home, repo, .. } = platform;
     let minimal = setup == Setup::Minimal;
@@ -265,28 +347,30 @@ pub fn run(
     } else {
         repo.to_owned()
     };
-    let mut report = Report {
-        verbose,
-        ..Report::default()
-    };
-    report.details.push(format!(
-        "Setup: {}",
-        if minimal { "minimal" } else { "full" }
-    ));
-    match crate::host::current(home) {
-        Ok(Some(name)) => {
-            report.details.push(format!("Host: {name}"));
-            check_notes(&mut report, home, &name);
+    let host = host::current(home).ok().flatten();
+    let name = host.as_deref();
+    let profile = if minimal { "minimal" } else { "full" };
+    let mut report = Report::new(
+        &format!(
+            "{} · {} · {profile}",
+            name.unwrap_or("No host"),
+            std::env::consts::OS
+        ),
+        standalone,
+    );
+    if let Some(host) = name {
+        if !minimal {
+            workspace(&mut report, platform, host)?;
         }
-        Ok(None) => report
-            .details
-            .push("Host: not configured (~/.config/dotfiles/host)".into()),
-        Err(err) => report.details.push(format!("Host: invalid ({err})")),
+    } else {
+        report.check("Host", false, "Missing or invalid");
+        report.detail("→ Check DOTFILES_HOST and ~/.config/dotfiles/host");
+        if !minimal {
+            check_pi(&mut report, repo)?;
+        }
     }
+    report.section("workspace", "shell", "Environment");
     check_commands(&mut report, home, minimal, manifest);
-    if !minimal {
-        check_pi(&mut report, repo)?;
-    }
     check_links(&mut report, home, repo, &config_root, minimal);
     check_plugins(&mut report, home, &config_root, minimal)?;
     Ok(report)

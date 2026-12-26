@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import notes_sync as ns
+import workspace_health
 
 
 class NotesSync(unittest.TestCase):
@@ -158,6 +159,17 @@ class NotesSync(unittest.TestCase):
                     ns.tick(self.home, host, folder)
                 self.assertEqual(model.call_count, int(host == ns.FEDORA))
             self.assertEqual(sync.call_count, 4)
+
+    def test_doctor_uses_last_success_and_allows_one_poll(self):
+        state = {"last_sync": "2026-01-01T20:05:00", "error": "git fetch failed"}
+        for minute in (14, 16):
+            now = datetime(2026, 1, 2, 8, minute)
+            result = workspace_health.schedule(state, "work-mac", now)
+            self.assertEqual(result["last_sync"]["recent"], minute == 14)
+            self.assertEqual(result["next"], "20:00")
+        now = datetime(2026, 1, 2, 4)
+        self.assertTrue(workspace_health.schedule(state, "work-fs", now)["last_sync"]["recent"])
+        self.assertFalse(workspace_health.schedule(state, ns.FEDORA, now)["last_sync"]["recent"])
 
     def test_single_writer(self):
         self.doc = Path("scratch/work-fs.md")

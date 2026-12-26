@@ -8,7 +8,7 @@ use std::{
 };
 
 #[path = "../../paper/icons.rs"]
-mod icons;
+pub(crate) mod icons;
 
 pub fn interactive() -> bool {
     std::io::stderr().is_terminal() && std::env::var("TERM").as_deref() != Ok("dumb")

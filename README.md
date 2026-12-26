@@ -154,7 +154,7 @@ Run these commands from `~/dotfiles`. To rebuild only the CLI, run
 
 | Command | Action |
 | --- | --- |
-| `dotfiles doctor` | Check commands, links and plugins without changes. Print details and totals. |
+| `dotfiles doctor` | Check local workspace health without changes. Show scheduler status, the last successful sync, Pi memory, tools, links and plugins. Expand failures with repair steps. |
 | `dotfiles restow` | Reapply the active setup. Use `dotfiles restow pi` for Pi config and memory only. |
 | `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
 | `dotfiles install notes` | Prepare the private notes checkout and enable [automatic sync](#notes-sync). |

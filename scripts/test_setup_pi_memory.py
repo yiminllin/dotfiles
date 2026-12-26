@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import setup_pi_memory as setup
+import workspace_health
 
 
 class MemorySetupTest(unittest.TestCase):
@@ -50,6 +51,24 @@ class MemorySetupTest(unittest.TestCase):
         self.assertEqual((self.store / "skills").resolve(), self.root / "skills")
         with self.assertRaises(SystemExit):
             setup.setup(self.home, "home-fedora")
+
+    def test_doctor_checks_memory_without_repairing_it(self):
+        setup.setup(self.home, "work-fs")
+        paths = setup.Paths(self.home, "work-fs")
+        shared = self.root / "shared"
+        shared.mkdir()
+        for name in ("knowledge.md", "preferences.md"):
+            (shared / name).touch()
+        self.assertFalse(any(workspace_health.memory(paths).values()))
+        paths.projects.unlink()
+        database = self.store / "sessions.db"
+        database.unlink()
+        database.touch()
+        errors = workspace_health.memory(paths)
+        self.assertTrue(errors["Session database"])
+        self.assertTrue(errors["Project memory"])
+        self.assertFalse(paths.projects.is_symlink())
+        self.assertFalse(database.is_symlink())
 
     def test_adopt_template_copy(self):
         # SETUP: Even a trailing newline makes the config a local edit.
