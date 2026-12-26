@@ -3,23 +3,29 @@ set -eo pipefail
 cd "$(dirname "$0")"
 
 echo "Preparing the dotfiles installer..." >&2
-# Both setups need a linker and Cargo before the Rust installer can run.
-if ! command -v cc >/dev/null || ! command -v curl >/dev/null; then
+# Both profiles need these before the Rust installer can run.
+if ! command -v cc >/dev/null || ! command -v curl >/dev/null || ! command -v git >/dev/null; then
     if command -v apt-get >/dev/null; then
-        sudo apt-get update
-        sudo apt-get install -y build-essential curl
+        sudo apt-get -qq update
+        sudo apt-get -qq install -y build-essential curl git
     elif command -v dnf >/dev/null; then
-        sudo dnf install -y gcc curl
+        sudo dnf -q install -y gcc curl git
     else
-        echo "Install a C compiler and curl first (macOS: xcode-select --install)." >&2
+        echo "Install a C compiler, curl and Git first (macOS: xcode-select --install)." >&2
         exit 1
     fi
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+    script=$(curl --proto '=https' --tlsv1.2 --retry 3 --retry-max-time 60 -sSf https://sh.rustup.rs)
+    sh -s -- -y --no-modify-path <<<"$script"
 fi
 
-cargo install --quiet --locked --path dotfiles-cli --root "$HOME/.local"
+# Use stable for the installer without changing a pinned default toolchain.
+version=$(rustup run stable rustc --version 2>/dev/null || true)
+if ! [[ $version =~ ^rustc\ 1\.([0-9]+)\. ]] || (( BASH_REMATCH[1] < 85 )); then
+    rustup toolchain install stable --profile minimal --no-self-update
+fi
+rustup run stable cargo install --quiet --locked --path dotfiles-cli --root "$HOME/.local"
 exec "$HOME/.local/bin/dotfiles" install "$@"

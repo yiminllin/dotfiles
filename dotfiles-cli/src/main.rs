@@ -1,3 +1,4 @@
+mod command;
 mod doctor;
 mod host;
 mod install;
@@ -13,8 +14,10 @@ use std::{
     process::{Command, ExitCode},
 };
 
+use command::{cmd, Runner};
+use install::Install;
 use manifest::Manifest;
-use packages::{cmd, Platform};
+use packages::Platform;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const USAGE: &str =
@@ -58,43 +61,43 @@ fn run(command: &mut Command) -> Result<ExitCode> {
     Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
 }
 
-fn sync(platform: &Platform) -> Result<ExitCode> {
+fn sync(runner: &Runner, platform: &Platform) -> Result<ExitCode> {
     let home = &platform.home;
     if home.join("dotfiles").canonicalize()? != platform.repo {
         return Err("sync requires the ~/dotfiles checkout".into());
     }
     let setup = Setup::detect(platform)?;
-    progress::current("Pulling dotfiles");
-    progress::check(&mut cmd("git pull --ff-only"))?;
+    runner.status("Pulling dotfiles");
+    runner.check(&mut cmd("git pull --ff-only"))?;
     let manifest = Manifest::load()?;
-    progress::current("Config links");
-    let status = stow::restow(home, setup, &manifest)?;
+    runner.status("Config links");
+    let status = stow::restow(runner, home, setup, &manifest)?;
     if status != ExitCode::SUCCESS {
         return Ok(status);
     }
 
     if setup == Setup::Full {
-        progress::current("CLI tools");
-        install::local_tools(platform, &manifest)?;
-        progress::current("Language servers");
-        install::language_servers()?;
+        runner.status("CLI tools");
+        install::local_tools(runner, platform, &manifest)?;
+        runner.status("Language servers");
+        install::language_servers(runner)?;
     }
 
-    progress::current("Neovim plugins");
-    sync_nvim(home)?;
+    runner.status("Neovim plugins");
+    sync_nvim(runner, home)?;
     if cmd("tmux list-sessions")
         .output()
         .is_ok_and(|out| out.status.success())
     {
-        progress::current("tmux config");
-        progress::check(cmd("tmux source-file").arg(home.join(".tmux.conf")))?;
+        runner.status("tmux config");
+        runner.check(cmd("tmux source-file").arg(home.join(".tmux.conf")))?;
     }
-    progress::clear();
+    runner.progress.clear();
     println!("Dotfiles synced");
     Ok(ExitCode::SUCCESS)
 }
 
-fn sync_nvim(home: &Path) -> Result<()> {
+fn sync_nvim(runner: &Runner, home: &Path) -> Result<()> {
     let app = env::var_os("NVIM_APPNAME")
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "nvim".into());
@@ -104,7 +107,7 @@ fn sync_nvim(home: &Path) -> Result<()> {
         .unwrap_or_else(|| home.join(".config"))
         .join(app);
     if config.join("nvim-pack-lock.json").is_file() {
-        progress::check(
+        runner.check(
             cmd("nvim --headless -i NONE -u")
                 .arg(config.join("init.lua"))
                 .args(["-l", "scripts/sync_nvim_packages.lua"]),
@@ -114,9 +117,7 @@ fn sync_nvim(home: &Path) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    let result = execute();
-    progress::clear();
-    result.unwrap_or_else(|error| {
+    execute().unwrap_or_else(|error| {
         progress::error(error);
         ExitCode::FAILURE
     })
@@ -128,62 +129,54 @@ fn execute() -> Result<ExitCode> {
     let platform = Platform::detect()?;
     let home = &platform.home;
     let command = args.first().copied().ok_or(USAGE)?;
-    if matches!(command, "install" | "sync" | "update") {
-        progress::start(home, command)?;
-    }
+    let runner = match command {
+        "install" | "sync" | "update" => Runner::logged(home, command)?,
+        _ => Runner::default(),
+    };
     if args == ["sync"] {
-        return sync(&platform);
+        return sync(&runner, &platform);
     }
     let manifest = Manifest::load()?;
     match args.as_slice() {
-        ["doctor"] => return doctor::run(&platform, Setup::detect(&platform)?, &manifest, true),
+        ["doctor"] => {
+            return Ok(
+                doctor::run(&platform, Setup::detect(&platform)?, &manifest, true)?.summary(),
+            )
+        }
         ["restow", "pi"] => {
-            progress::current("Pi links");
-            return stow::restow_pi(home);
+            runner.status("Pi links");
+            return stow::restow_pi(&runner, home);
         }
         ["restow"] => {
-            progress::current("Config links");
-            return stow::restow(home, Setup::detect(&platform)?, &manifest);
+            runner.status("Config links");
+            return stow::restow(&runner, home, Setup::detect(&platform)?, &manifest);
         }
-        ["install", "notes"] => {
-            host::setup(home, None)?;
-            progress::step(1, 2, "GitHub & notes");
-            let name = notes::prepare(&platform)?.ok_or(
-                "Notes sync is disabled or the host does not match this platform. Check ~/.config/dotfiles.",
-            )?;
-            progress::step(2, 2, "Notes sync");
-            notes::enable(home, &name)?;
-        }
-        ["install", name] if !name.starts_with('-') => {
-            let group = manifest
-                .optional
-                .get(*name)
-                .ok_or_else(|| format!("unknown optional group: {name}"))?;
-            progress::current(format_args!("Installing {name}"));
-            install::optional(&platform, group)?;
-        }
-        ["install"] | ["install", "--host", _] => {
-            host::setup(home, args.get(2).copied())?;
-            install::install(&platform, Setup::Full, &manifest)?;
-            progress::step(9, 9, "Health check");
-            // Plugins and the first scheduled sync may still be pending.
-            if doctor::run(&platform, Setup::Full, &manifest, false)? != ExitCode::SUCCESS {
-                progress::warning("Run dotfiles doctor for details.");
+        ["install", args @ ..] => {
+            let (target, requested_host) = match args {
+                [] | ["--host", _] => (Install::Full, args.get(1).copied()),
+                ["--minimal"] | ["--minimal", "--host", _] => {
+                    (Install::Minimal, args.get(2).copied())
+                }
+                ["notes"] => (Install::Notes, None),
+                [name] if !name.starts_with('-') => (Install::Optional(name), None),
+                _ => return Err(USAGE.into()),
+            };
+            if install::install(runner, &platform, &manifest, target, requested_host)?
+                != ExitCode::SUCCESS
+            {
+                eprintln!("Installed with unresolved checks. Run dotfiles doctor for details.");
+                return Ok(ExitCode::FAILURE);
             }
-        }
-        ["install", "--minimal"] | ["install", "--minimal", "--host", _] => {
-            host::setup(home, args.get(3).copied())?;
-            install::install(&platform, Setup::Minimal, &manifest)?;
         }
         ["update"] => {
             if Setup::detect(&platform)? != Setup::Full {
                 return Err("package updates require the full setup".into());
             }
-            packages::update(&platform, &manifest)?;
+            packages::update(&runner, &platform, &manifest)?;
+            runner.progress.clear();
         }
         _ => return Err(USAGE.into()),
     }
-    progress::clear();
     eprintln!("{command} complete");
     Ok(ExitCode::SUCCESS)
 }

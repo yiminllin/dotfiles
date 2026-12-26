@@ -1,5 +1,6 @@
+use crate::command::{self, cmd, output, Runner};
 use crate::manifest::Manifest;
-use crate::{progress, Result};
+use crate::Result;
 use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,8 +57,7 @@ impl Platform {
         })
     }
 
-    pub fn install(&self, package: Package) -> Result<()> {
-        use crate::progress::check;
+    pub fn install(&self, runner: &Runner, package: Package) -> Result<()> {
         match package {
             Package::System(names) => {
                 let mut installer = match self.os {
@@ -65,24 +65,40 @@ impl Platform {
                     Os::Fedora => cmd("sudo dnf install -y"),
                     Os::Mac => cmd("brew install"),
                 };
-                check(installer.args(names))
+                runner.check(installer.args(names))
             }
-            Package::Cask(names) => install_casks(names),
-            Package::Cargo(name) => check(cmd("cargo install").arg(name)),
-            Package::CargoLocal(path) => check(
-                cmd("cargo install --locked --path")
+            Package::Cask(names) => install_casks(runner, names),
+            Package::Cargo(name) => runner.check(cmd("rustup run stable cargo install").arg(name)),
+            Package::CargoLocal(path) => runner.check(
+                cmd("rustup run stable cargo install --locked --path")
                     .arg(self.repo.join(path))
                     .arg("--root")
                     .arg(self.home.join(".cargo")),
             ),
-            Package::Go(name) => check(cmd("go install").arg(name)),
-            Package::Uv(name) => check(cmd("uv tool install --upgrade").arg(name)),
+            Package::Go(name) => {
+                let target = go_bin()?.join(tool_name(name));
+                if target.is_symlink() || target.try_exists()? {
+                    let module = name.split('@').next().unwrap();
+                    let owned = output(cmd("go version -m").arg(&target)).is_ok_and(|info| {
+                        info.lines()
+                            .any(|line| line.trim() == format!("path\t{module}"))
+                    });
+                    if target.is_symlink() || !owned {
+                        return Err(
+                            format!("Refusing to replace unmanaged {}", target.display()).into(),
+                        );
+                    }
+                }
+                runner.check(cmd("go install").arg(name))
+            }
+            Package::Uv(name) => runner.check(cmd("uv tool install --upgrade").arg(name)),
         }
     }
 
-    // Cache only successful installs. Comments and other lists do not invalidate the stamp.
+    // Record each success immediately so a retry resumes at the failed tool.
     pub fn install_cached<'a>(
         &self,
+        runner: &Runner,
         key: &str,
         names: &'a [String],
         package: fn(&'a str) -> Package<'a>,
@@ -92,34 +108,86 @@ impl Platform {
             .map(PathBuf::from)
             .unwrap_or_else(|| self.home.join(".cache/dotfiles"));
         let stamp = cache.join(format!("{key}.json"));
-        let list = serde_json::to_vec(names)?;
-        if env::var("DOTFILES_RUN_ONCHANGE_FORCE").as_deref() != Ok("1")
-            && fs::read(&stamp).is_ok_and(|old| old == list)
-        {
-            return Ok(());
-        }
-        for name in names {
-            self.install(package(name))?;
-        }
+        let force = env::var("DOTFILES_RUN_ONCHANGE_FORCE").as_deref() == Ok("1");
+        let mut installed: Vec<String> = fs::read(&stamp)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        installed.retain(|name| names.contains(name));
         fs::create_dir_all(cache)?;
-        fs::write(stamp, list)?;
+        let mut skipped = 0;
+        for (i, name) in names.iter().enumerate() {
+            let tool = package(name);
+            let binary = tool_name(name);
+            let path = match tool {
+                Package::Cargo(_) => env::var_os("CARGO_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.home.join(".cargo"))
+                    .join("bin"),
+                Package::Go(_) => go_bin()?,
+                _ => env::var_os("UV_TOOL_BIN_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.home.join(".local/bin")),
+            };
+            if !force && installed.contains(name) && find(path.join(binary)).is_some() {
+                skipped += 1;
+                continue;
+            }
+            let label = name.rsplit('/').next().unwrap();
+            runner.tool(label, i, names.len());
+            self.install(runner, tool)?;
+            if !installed.contains(name) {
+                installed.push(name.clone());
+            }
+            fs::write(&stamp, serde_json::to_vec(&installed)?)?;
+        }
+        if skipped == names.len() {
+            runner.cached();
+        }
         Ok(())
     }
 }
 
-fn install_casks(names: &[String]) -> Result<()> {
+fn go_bin() -> Result<PathBuf> {
+    let dirs = output(&mut cmd("go env GOBIN GOPATH"))?;
+    let (bin, path) = dirs
+        .split_once('\n')
+        .ok_or("Missing Go install directory")?;
+    if !bin.is_empty() {
+        return Ok(bin.into());
+    }
+    Ok(env::split_paths(path)
+        .next()
+        .ok_or("Missing GOPATH")?
+        .join("bin"))
+}
+
+fn tool_name(spec: &str) -> &str {
+    let name = spec.rsplit('/').next().unwrap().split('@').next().unwrap();
+    match name {
+        "ripgrep" => "rg",
+        "fd-find" => "fd",
+        "git-delta" => "delta",
+        "du-dust" => "dust",
+        "tree-sitter-cli" => "tree-sitter",
+        "visidata" => "vd",
+        _ => name,
+    }
+}
+
+fn install_casks(runner: &Runner, names: &[String]) -> Result<()> {
     let installed = output(&mut cmd("brew list --cask -1"))?;
-    for name in names {
+    for (i, name) in names.iter().enumerate() {
+        runner.tool(name, i, names.len());
         let upgrade = installed.lines().any(|cask| cask == name);
         let action = if upgrade { "upgrade" } else { "install" };
-        progress::current(format_args!("brew {action} {name}"));
         let mut brew = cmd("brew");
         brew.args([action, "--cask", name]);
-        progress::run(&mut brew, check, |tail| {
+        runner.run(&mut brew, command::inherited, |tail| {
             if upgrade || !existing_font(name, tail) {
                 return false;
             }
-            progress::warning(format_args!("Skipped {name}: font already exists"));
+            runner.warning(format_args!("Skipped {name}: font already exists"));
             true
         })?;
     }
@@ -157,36 +225,6 @@ fn only_skip_the_conflicting_font() {
     ));
 }
 
-// Only split fixed command words. Pass paths and other values with .arg().
-pub fn cmd(words: &'static str) -> Command {
-    let mut words = words.split_whitespace();
-    let mut command = Command::new(words.next().unwrap());
-    command.args(words);
-    command
-}
-
-pub fn output(command: &mut Command) -> Result<String> {
-    let result = command.output()?;
-    if !result.status.success() {
-        return Err(format!(
-            "{command:?} failed: {}",
-            String::from_utf8_lossy(&result.stderr).trim()
-        )
-        .into());
-    }
-    Ok(String::from_utf8(result.stdout)?.trim_end().to_owned())
-}
-
-pub fn check(command: &mut Command) -> Result<()> {
-    let status = command
-        .status()
-        .map_err(|err| format!("{command:?}: {err}"))?;
-    if !status.success() {
-        return Err(format!("{command:?}: {status}").into());
-    }
-    Ok(())
-}
-
 pub fn find(name: impl AsRef<std::path::Path>) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
         .map(|dir| dir.join(&name))
@@ -205,41 +243,50 @@ pub fn pi() -> Result<Command> {
     ))
 }
 
-fn update_one(label: &str, command: &mut Command) -> Result<()> {
-    progress::current(label);
-    progress::check(command)
+fn update_one(runner: &Runner, label: &str, command: &mut Command) -> Result<()> {
+    runner.status(label);
+    runner.check(command)
 }
 
-pub fn update(platform: &Platform, manifest: &Manifest) -> Result<()> {
+pub fn update(runner: &Runner, platform: &Platform, manifest: &Manifest) -> Result<()> {
     match platform.os {
         Os::Debian => {
-            update_one("APT package index", &mut cmd("sudo apt-get update"))?;
-            update_one("Debian packages", &mut cmd("sudo apt-get upgrade -y"))?;
+            update_one(runner, "APT package index", &mut cmd("sudo apt-get update"))?;
+            update_one(
+                runner,
+                "Debian packages",
+                &mut cmd("sudo apt-get upgrade -y"),
+            )?;
         }
-        Os::Fedora => update_one("Fedora packages", &mut cmd("sudo dnf upgrade -y"))?,
+        Os::Fedora => update_one(runner, "Fedora packages", &mut cmd("sudo dnf upgrade -y"))?,
         Os::Mac => {
-            update_one("Homebrew package index", &mut cmd("brew update"))?;
-            update_one("Homebrew packages", &mut cmd("brew upgrade"))?;
-            update_one("Homebrew cleanup", &mut cmd("brew cleanup"))?;
+            update_one(runner, "Homebrew package index", &mut cmd("brew update"))?;
+            update_one(runner, "Homebrew packages", &mut cmd("brew upgrade"))?;
+            update_one(runner, "Homebrew cleanup", &mut cmd("brew cleanup"))?;
         }
     }
-    update_one("Rust", &mut cmd("rustup update"))?;
+    update_one(runner, "Rust", &mut cmd("rustup update"))?;
+    for package in &manifest.tools.go {
+        runner.status(format_args!("Go tool {package}"));
+        platform.install(runner, Package::Go(package))?;
+    }
     for package in &manifest.tools.cargo {
         update_one(
+            runner,
             &format!("Cargo tool {package}"),
-            cmd("cargo install").arg(package),
+            cmd("rustup run stable cargo install").arg(package),
         )?;
     }
     if find("uv").is_some() {
-        update_one("UV tools", &mut cmd("uv tool upgrade --all"))?;
+        update_one(runner, "UV tools", &mut cmd("uv tool upgrade --all"))?;
     }
     if find("fnm").is_some() {
-        update_one("Node LTS", &mut cmd("fnm install --lts"))?;
+        update_one(runner, "Node LTS", &mut cmd("fnm install --lts"))?;
     }
-    update_one("Pi", &mut pi()?)?;
+    update_one(runner, "Pi", &mut pi()?)?;
     let tpm = platform.home.join(".tmux/plugins/tpm/bin/update_plugins");
     if tpm.is_file() {
-        update_one("tmux plugins", Command::new(tpm).arg("all"))?;
+        update_one(runner, "tmux plugins", Command::new(tpm).arg("all"))?;
     }
     Ok(())
 }

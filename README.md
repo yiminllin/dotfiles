@@ -16,7 +16,8 @@ cd ~/dotfiles
 ./bootstrap  # or ./bootstrap --minimal
 ```
 
-The CLI updates one progress line in a terminal. Only running steps and errors use Paper icons. Set `NO_COLOR=1` to hide icons and colors. Install, sync and update logs are private under `~/.local/state/dotfiles/`.
+Bootstrap shows the current tool, stage times and remaining steps. Set `NO_COLOR=1` to hide icons and colors. Install, sync and update logs stay private under `~/.local/state/dotfiles/` for 30 days.
+If a stage fails, fix the reported error and rerun `./bootstrap`. If installation finishes with unresolved checks, run `dotfiles doctor`. The first scheduled sync may still be pending.
 
 Bootstrap upgrades installed Homebrew casks and installs missing ones. If a font file already exists outside Homebrew, bootstrap skips that cask without replacing the file.
 
@@ -29,7 +30,9 @@ to see the effective name.
 
 Full bootstrap clones `~/notes` or fast-forwards a clean checkout on the four named hosts. Sign in as `yiminllin` if prompted. With another GitHub account configured, bootstrap uses `~/.config/gh-notes` for the new clone.
 
-Pi prompts only if its default provider needs a login. On headless hosts, open the link on another device. Unattended installs require GitHub access and defer Pi login.
+After system packages and Node, bootstrap installs Pi. It reuses configured credentials. If credentials are missing, open the device link in any browser and enter the code. Unattended installs require GitHub access and defer Pi login. To sign in later, run `pi auth login openai-codex --no-browser`.
+
+Full installs update stable Rust for Cargo tools without changing your default toolchain.
 
 ```text
 ./bootstrap
@@ -43,12 +46,11 @@ Pi prompts only if its default provider needs a login. On headless hosts, open t
             ├── Install system packages
             │
             ├── Full (default)
-            │   ├── Install desktop tools and runtimes
-            │   ├── Build local Rust tools
-            │   ├── Prepare private notes
-            │   ├── Install Pi and stow configs
-            │   ├── Set up language servers and tmux plugins
-            │   ├── Check Pi sign-in and enable notes sync
+            │   ├── Install Node and Pi, then check Pi sign-in
+            │   ├── Prepare private notes with GitHub
+            │   ├── Install desktop tools, runtimes and CLI tools
+            │   ├── Stow configs
+            │   ├── Set up language servers, tmux plugins and notes sync
             │   └── Report setup health
             │
             └── Minimal (--minimal)
@@ -150,7 +152,7 @@ Run these commands from `~/dotfiles`. To rebuild only the CLI, run
 | `dotfiles restow` | Reapply the active setup. Use `dotfiles restow pi` for Pi config and memory only. |
 | `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
 | `dotfiles install notes` | Prepare the private notes checkout and enable [automatic sync](#notes-sync). |
-| `dotfiles update` | Update OS packages, Rust, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |
+| `dotfiles update` | Update OS packages, Rust, Go tools, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |
 | `dotfiles sync` | Pull and restow the active setup, restore pinned Neovim plugins and reload running tmux. |
 
 The CLI detects the setup from Neovim, Fish or tmux links, in that order.
@@ -167,5 +169,5 @@ in `tools.cargo_local` and installs missing language servers. Every sync checks 
 the lockfile and restores only mismatched revisions. To choose new
 plugin revisions, run `:lua vim.pack.update()`, review and write the update
 buffer, then commit that profile's `nvim-pack-lock.json`.
-Cargo and uv cache their package lists separately in `~/.cache/dotfiles/`.
+Bootstrap records each successful Go, Cargo and uv tool install in `~/.cache/dotfiles/`. It skips recorded tools only when the executable still exists. Local builds run on every install.
 Set `DOTFILES_RUN_ONCHANGE_FORCE=1` or remove a matching cache stamp to rerun a skipped step.

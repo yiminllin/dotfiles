@@ -10,8 +10,9 @@ use std::{
 };
 
 #[derive(Default)]
-struct Report {
+pub struct Report {
     verbose: bool,
+    progress: crate::progress::Progress,
     details: Vec<String>,
     counts: Vec<(&'static str, usize, usize)>,
 }
@@ -19,7 +20,7 @@ struct Report {
 impl Report {
     fn section(&mut self, name: &'static str) {
         if self.verbose {
-            crate::progress::current(name);
+            self.progress.current(name);
             self.details.push(format!("\n{name}"));
         }
         self.counts.push((name, 0, 0));
@@ -35,18 +36,21 @@ impl Report {
         }
     }
 
-    fn summary(self) -> ExitCode {
-        crate::progress::clear();
+    pub fn summary(self) -> ExitCode {
+        self.progress.clear();
         for line in self.details {
             println!("{line}");
         }
-        println!("\nSummary");
+        let mut checks = 0;
         let mut errors = 0;
         for (name, passed, total) in self.counts {
-            println!("  {name:<18} {passed}/{total}");
+            if self.verbose || passed != total {
+                println!("  {name:<18} {passed}/{total}");
+            }
+            checks += total;
             errors += total - passed;
         }
-        println!("{errors} issues found");
+        println!("Health: {}/{} checks passed", checks - errors, checks);
         if errors == 0 {
             ExitCode::SUCCESS
         } else {
@@ -72,6 +76,37 @@ fn check_commands(report: &mut Report, home: &Path, minimal: bool, manifest: &Ma
             None => report.check(false, format_args!("{name:<20} missing")),
         }
     }
+}
+
+fn check_pi(report: &mut Report, repo: &Path) -> Result<()> {
+    // Test a new Fish process, not the PATH that fnm gave bootstrap.
+    let temp = env::var_os("FNM_MULTISHELL_PATH").map(|dir| PathBuf::from(dir).join("bin"));
+    let path = env::var_os("PATH").unwrap_or_default();
+    let clean = env::split_paths(&path).filter(|dir| Some(dir) != temp.as_ref());
+    let settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(repo.join("pi/.pi/agent/settings.json"))?)?;
+    let provider = settings["defaultProvider"]
+        .as_str()
+        .ok_or("Missing Pi default provider")?;
+    let result = Command::new("fish")
+        .args([
+            "-c",
+            "command pi auth check --no-refresh --provider $argv[1]",
+            provider,
+        ])
+        .env_remove("FNM_MULTISHELL_PATH")
+        .env("PATH", env::join_paths(clean)?)
+        .output();
+    let ready = result.as_ref().is_ok_and(|out| out.status.success());
+    report.check(ready, "Pi credentials configured in a new Fish shell");
+    let status = match result.ok().and_then(|out| out.status.code()) {
+        Some(0) => "credentials configured",
+        Some(1) => "login needed",
+        Some(2) => "invalid authentication state",
+        _ => "unavailable in a new Fish shell",
+    };
+    report.details.push(format!("Pi ({provider}): {status}"));
+    Ok(())
 }
 
 fn check_links(report: &mut Report, home: &Path, repo: &Path, config_root: &Path, minimal: bool) {
@@ -167,6 +202,16 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
         return;
     }
     report.section("Notes sync");
+    let scheduler = match host {
+        "home-fedora" => "systemd",
+        "work-fs" => "tmux",
+        "home-mac" | "work-mac" => "launchd",
+        _ => "unknown",
+    };
+    report.details.push(format!(
+        "Notes sync: configured for {} ({scheduler})",
+        enabled.trim()
+    ));
     let matches = enabled.trim() == host
         && fs::read_to_string(config.join("host")).is_ok_and(|name| name.trim() == host);
     report.check(matches, format!("Configured for {host}"));
@@ -210,7 +255,7 @@ pub fn run(
     setup: Setup,
     manifest: &Manifest,
     verbose: bool,
-) -> Result<ExitCode> {
+) -> Result<Report> {
     let Platform { home, repo, .. } = platform;
     let minimal = setup == Setup::Minimal;
     let config_root = if minimal {
@@ -237,7 +282,10 @@ pub fn run(
         Err(err) => report.details.push(format!("Host: invalid ({err})")),
     }
     check_commands(&mut report, home, minimal, manifest);
+    if !minimal {
+        check_pi(&mut report, repo)?;
+    }
     check_links(&mut report, home, repo, &config_root, minimal);
     check_plugins(&mut report, home, &config_root, minimal)?;
-    Ok(report.summary())
+    Ok(report)
 }

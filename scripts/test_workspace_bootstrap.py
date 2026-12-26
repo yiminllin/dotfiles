@@ -75,11 +75,13 @@ exec "$REAL_GIT" "$@"
             """
 [[ $1 == auth ]]
 if [[ $2 == login ]]; then
-    [[ $3 == openai-codex && ! -f $HOME/pi-ready ]]
+    [[ $* == 'auth login openai-codex --no-browser' && ! -f $HOME/pi-ready ]]
     touch "$HOME/pi-ready"
 else
-    [[ $* == 'auth check --provider openai-codex --no-refresh' ]] || exit 2
-    [[ -f $HOME/pi-ready ]] || exit "${CHECK_CODE:-1}"
+    [[ $* == 'auth check --provider openai-codex --no-refresh --json' ]] || exit 2
+    [[ ! -f $HOME/pi-ready ]] || exit 0
+    printf '{"reason":"%s"}' "${REASON:-credentials_not_configured}"
+    exit "${CHECK_CODE:-1}"
 fi""",
         )
 
@@ -157,6 +159,10 @@ fi""",
         self.assertNotEqual(self.run_setup(*setup), 0)
         self.assertFalse(marker.exists())
         self.env["CHECK_CODE"] = "1"
+        self.env["REASON"] = "provider_not_found"
+        self.assertNotEqual(self.run_setup(*setup), 0)
+        self.assertFalse(marker.exists())
+        del self.env["REASON"]
         self.assertEqual(self.run_setup(*setup), 0)
         repeat = self.run_setup(*setup)
         # VERIFY: Sign in once. The stub rejects a second login.

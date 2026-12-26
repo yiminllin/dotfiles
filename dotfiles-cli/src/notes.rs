@@ -1,5 +1,6 @@
-use crate::packages::{check, cmd, output, Os, Platform};
-use crate::{host, progress, Result};
+use crate::command::{self, cmd, output, Runner};
+use crate::packages::{Os, Platform};
+use crate::{host, Result};
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
@@ -8,7 +9,7 @@ use std::{
     process::Command,
 };
 
-fn clone_notes(home: &Path) -> Result<()> {
+fn clone_notes(runner: &Runner, home: &Path) -> Result<()> {
     let config = home.join(".config/dotfiles");
     let gh_config = env::var_os("GH_CONFIG_DIR")
         .map(Into::into)
@@ -42,16 +43,17 @@ fn clone_notes(home: &Path) -> Result<()> {
                 "Private notes require a personal GitHub login. Run setup in a terminal.".into(),
             );
         }
-        progress::clear();
-        println!("Sign in to GitHub as yiminllin for private notes.");
         fs::create_dir_all(&config)?;
-        check(
-            gh(
-                "gh auth login --hostname github.com --web --git-protocol https",
-                separate,
+        runner.progress.prompt(|| {
+            println!("Sign in to GitHub as yiminllin for private notes.");
+            command::inherited(
+                gh(
+                    "gh auth login --hostname github.com --web --git-protocol https",
+                    separate,
+                )
+                .env("GIT_CONFIG_GLOBAL", config.join("gh-gitconfig")),
             )
-            .env("GIT_CONFIG_GLOBAL", config.join("gh-gitconfig")),
-        )?;
+        })?;
         if user(separate) != "yiminllin" {
             return Err("Expected yiminllin. Notes were not cloned.".into());
         }
@@ -62,7 +64,7 @@ fn clone_notes(home: &Path) -> Result<()> {
         ""
     };
     let helper = format!("credential.https://github.com.helper=!unset GH_TOKEN GITHUB_TOKEN GH_HOST; {prefix}gh auth git-credential");
-    progress::check(
+    runner.check(
         cmd("git clone --branch main -c credential.https://github.com.helper= -c")
             .env("GIT_TERMINAL_PROMPT", "0")
             .arg(helper)
@@ -103,7 +105,7 @@ fn validate(notes: &Path) -> Result<()> {
 }
 
 // Prepare before Stow creates the host's memory directory. Enable only after installation.
-pub fn prepare(platform: &Platform) -> Result<Option<String>> {
+pub fn prepare(runner: &Runner, platform: &Platform) -> Result<Option<String>> {
     let home = &platform.home;
     let name = host::current(home)?.ok_or("Set the dotfiles host first")?;
     match (platform.os, name.as_str()) {
@@ -122,26 +124,33 @@ pub fn prepare(platform: &Platform) -> Result<Option<String>> {
     }
     let notes = home.join("notes");
     if !notes.try_exists()? && !notes.is_symlink() {
-        clone_notes(home)?;
+        clone_notes(runner, home)?;
+        runner.progress.record("GitHub: notes cloned");
         return Ok(Some(name));
     }
     validate(&notes)?;
     if output(&mut git(&notes, "git status --porcelain"))?.is_empty() {
-        progress::check(
+        runner.check(
             git(&notes, "git fetch --no-tags origin refs/heads/main")
                 .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
         )?;
-        progress::check(&mut git(
+        runner.check(&mut git(
             &notes,
             "git merge --ff-only --no-overwrite-ignore FETCH_HEAD",
         ))?;
+        runner.progress.record("GitHub: notes fetched");
     } else {
-        progress::warning("Local changes in ~/notes. Skipping pull.");
+        runner
+            .progress
+            .record("GitHub: not checked (local changes)");
+        runner
+            .progress
+            .warning("Local changes in ~/notes. Skipping pull.");
     }
     Ok(Some(name))
 }
 
-pub fn enable(home: &Path, name: &str) -> Result<()> {
+pub fn enable(runner: &Runner, home: &Path, name: &str) -> Result<()> {
     validate(&home.join("notes"))?;
     let config = home.join(".config/dotfiles");
     fs::create_dir_all(&config)?;
@@ -153,18 +162,19 @@ pub fn enable(home: &Path, name: &str) -> Result<()> {
             return Err("Host or notes sync setting changed during setup".into());
         }
     }
-    progress::clear();
-    println!("Enabling automatic notes commits and pushes on {name}.");
+    runner
+        .progress
+        .prompt(|| println!("Enabling automatic notes commits and pushes on {name}."));
     let repo = home.join("dotfiles");
     match name {
         "home-fedora" => {
-            check(
+            runner.check(
                 cmd("systemctl --user link")
                     .arg(repo.join("systemd/notes-sync.service"))
                     .arg(repo.join("systemd/notes-sync.timer")),
             )?;
-            check(&mut cmd("systemctl --user daemon-reload"))?;
-            check(&mut cmd("systemctl --user enable --now notes-sync.timer"))?;
+            runner.check(&mut cmd("systemctl --user daemon-reload"))?;
+            runner.check(&mut cmd("systemctl --user enable --now notes-sync.timer"))?;
             let user = output(&mut cmd("id -un"))?;
             let linger = output(
                 cmd("loginctl show-user")
@@ -172,14 +182,16 @@ pub fn enable(home: &Path, name: &str) -> Result<()> {
                     .args(["-p", "Linger", "--value"]),
             )?;
             if linger == "no" {
-                println!("Enabling lingering so all your user services can run without login.");
-                check(cmd("loginctl enable-linger").arg(user))?;
+                runner.progress.prompt(|| {
+                    println!("Enabling lingering so all your user services can run without login.");
+                    command::inherited(cmd("loginctl enable-linger").arg(user))
+                })?;
             }
         }
         "work-fs" => {
             // Future servers start the watcher from .tmux.conf.
             if cmd("tmux has-session").output()?.status.success() {
-                check(
+                runner.check(
                     cmd("tmux run-shell -b")
                         .arg("python3 -B ~/dotfiles/scripts/notes_sync.py --watch"),
                 )?;
@@ -202,7 +214,7 @@ pub fn enable(home: &Path, name: &str) -> Result<()> {
                 .status
                 .success()
             {
-                check(cmd("launchctl bootstrap").arg(domain).arg(plist))?;
+                runner.check(cmd("launchctl bootstrap").arg(domain).arg(plist))?;
             }
         }
         _ => return Err("Unsupported notes host".into()),

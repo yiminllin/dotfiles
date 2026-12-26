@@ -1,4 +1,6 @@
 fish_add_path --prepend --move --path "$HOME/.local/bin"
+# A new shell does not inherit the installer's temporary fnm path.
+fish_add_path --append --path "$HOME/.local/share/fnm/aliases/default/bin" "$HOME/Library/Application Support/fnm/aliases/default/bin"
 
 if not set -q DOTFILES_HOST; and test -r ~/.config/dotfiles/host
     set -l host (string collect < ~/.config/dotfiles/host)
