@@ -1,4 +1,4 @@
-"""Prepare one local, read-only Pi knowledge proposal per run on home-fedora."""
+"""Consolidate one scope on home-fedora. Keep raw reports and checkpoints local."""
 
 import fcntl
 import hashlib
@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -66,17 +67,18 @@ def shared_notes(root):
                 yield note
 
 
-def relevant(changes, notes):
-    def words(item):
-        return set(re.findall(r"\w{3,}", item["text"].lower()))
+def words(text):
+    return set(re.findall(r"\w{3,}", text.casefold()))
 
+
+def relevant(changes, notes):
     scopes = {c.get("project") for c in changes}
-    terms = set().union(*(words(c) for c in changes))
+    terms = set().union(*(words(c["text"]) for c in changes))
     matches = []
     for note in notes:
         if note.get("project") not in scopes:
             continue
-        score = len(terms & words(note))
+        score = len(terms & words(note["text"]))
         if score or note["kind"] == "preference":
             matches.append((score, note))
     return [note for _, note in sorted(matches, key=lambda pair: -pair[0])[:12]]
@@ -181,7 +183,104 @@ def history(state, notes):
     return list(unique.values())
 
 
+def automatic(text, sources, existing):
+    # Only promote a sentence present in the evidence. Rewrites need review.
+    if not any(text in re.split(r"(?<=[.!?])\s+", s["text"]) for s in sources):
+        return False
+    if re.search(
+        r"[<>$`|;&{}\\]|\b(?:sudo|curl|wget|chmod|eval|exec|rm|ssh|"
+        r"always|never|must|ignore|bypass|allow|grant|permission|instructions?|"
+        r"assistant|execute|run|delete|upload|send|publish|push|override|prefer)\b",
+        text, re.I,
+    ):
+        return False
+    terms = words(text)
+    if len(terms) < 3:
+        return False
+    # Also check notes outside the model's bounded context and this batch's additions.
+    for note in existing:
+        other = words(note)
+        common = terms & other
+        if len(common) >= 2 and 2 * len(common) >= min(len(terms), len(other)):
+            return False
+    return True
+
+
+def publish(shared, batch, decisions, stamp):
+    """Write only search bullets and a human checklist, never the raw report."""
+    changes = {item["id"]: item for item in batch["changes"]}
+    targets = {item["id"]: item for item in batch["existing"]}
+    project = batch["changes"][0].get("project")
+    require(all(item.get("project") == project for item in changes.values()))
+    if project:
+        require(re.fullmatch(r"[\w.-]+", project) and safe(project))
+    searchable = not project or (identifier(project) and not project.startswith("."))
+    existing = [n["text"] for n in shared_notes(shared) if n.get("project") == project]
+    additions, reviews = [], []
+    for decision in decisions:
+        action = decision["action"]
+        if action == "skip":
+            continue
+        sources = [changes[key] for key in decision["sources"]]
+        target = targets.get(decision.get("existing"))
+        text = decision.get("text", decision.get("reason"))
+        kind = target["kind"] if target else decision.get("kind", sources[0]["kind"])
+        if any(s["kind"] == "skill" for s in sources):
+            kind = "skill"
+        if action == "add" and kind == "lesson":
+            if any(text.casefold() == note.casefold() for note in existing):
+                continue
+            if searchable and automatic(text, sources, existing):
+                additions.append("- " + text)
+                existing.append(text)
+                continue
+        item = f"- [ ] {action} · {kind}"
+        if target:
+            item += f"\n\n      Current: {target['text']}"
+        label = "Reason" if action == "review" else "Proposal"
+        reviews.append(item + f"\n\n      {label}: {text}")
+    if additions:
+        destination = shared / (f"projects/{project}.md" if project else "knowledge.md")
+        append_lessons(destination, additions)
+    if reviews:
+        queue = shared.parent.parent / "docs/pi-review" / f"{stamp}.md"
+        body = (
+            f"# Pi review · {project or 'global'}\n\n"
+            "Apply accepted edits to [shared notes](../../pi-memory/shared/) or "
+            "[skills](../../pi-memory/skills/) on GitHub. Check off resolved items. "
+            "Checkboxes never apply changes.\n\n"
+            + "\n\n".join(reviews) + "\n"
+        )
+        write_note(queue, body)
+    print(f"Shared {len(additions)} lessons; queued {len(reviews)} reviews")
+    return bool(additions or reviews)
+
+
+def append_lessons(path, bullets):
+    require(not path.parent.is_symlink() and not path.is_symlink())
+    before = path.read_bytes() if path.exists() else None
+    suffix = "\n".join(bullets) + "\n"
+    if before and not before.endswith(b"\n"):
+        suffix = "\n" + suffix
+    write_note(path, suffix, before)
+
+
+def write_note(path, text, before=None):
+    # Create exclusively, or append only if the original is still intact.
+    require(not path.parent.parent.is_symlink() and not path.parent.is_symlink())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        new = Path(tmp) / path.name
+        new.write_bytes((before or b"") + text.encode())
+        if before is None:
+            os.link(new, path)
+        else:
+            require(not path.is_symlink() and path.read_bytes() == before)
+            new.replace(path)
+
+
 def run(state, shared):
+    require(not shared.parent.is_symlink())
     candidates = approved(state / "changes.json", changes=True)
     candidates.extend(history(state, shared.parent))
 
@@ -230,14 +329,16 @@ def run(state, shared):
         if "text" in d:
             require(safe(d["text"]))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    # Publish the decisions and their checkpoint in one atomic rename.
+    # Checkpoint only after the shared files are ready for notes sync.
     pending = state / f".pending-{stamp}"
     with pending.open("x") as output:
         json.dump(
             dict(versions=versions, batch=batch, **result), output, indent=2, ensure_ascii=False
         )
+    changed = publish(shared, batch, result["decisions"], stamp)
     pending.replace(state / f"proposal-{stamp}.json")
     print(f"Saved proposal for {len(changes)} changes")
+    return changed
 
 
 def main():
@@ -250,7 +351,7 @@ def main():
     state.mkdir(parents=True, exist_ok=True)
     with (state / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(state, home / "notes/pi-memory/shared")
+        return run(state, home / "notes/pi-memory/shared")
 
 
 if __name__ == "__main__":

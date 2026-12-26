@@ -312,11 +312,12 @@ def tick(home, host, folder):
         if maintain:
             import consolidate_memory
 
-            consolidate_memory.main()
-            save(
-                night=night,
-                last_consolidation=datetime.now().isoformat(timespec="seconds"),
-            )
+            changed = consolidate_memory.main()
+            # At 03:00 the previous 20:00 slot may already be complete. Leave
+            # sync due until publication succeeds, without repeating the model call.
+            save(night=night, last_consolidation=datetime.now().isoformat(timespec="seconds"), slot="")
+            if changed:
+                sync(host, state, save)
         save(slot=slot, error=None)
     except Exception as exc:
         save(error=str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__)

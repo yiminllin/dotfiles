@@ -128,6 +128,81 @@ class ConsolidationTest(unittest.TestCase):
                     runner.run(state, shared)
             self.assertFalse(list(state.glob("proposal-*.json")))
 
+    def test_only_new_scoped_lessons_are_automatic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shared = root / "pi-memory/shared"
+            shared.mkdir(parents=True)
+            shared.joinpath("preferences.md").write_text("- Prefer compact reports.")
+            old = "Board shows three columns."
+            lesson = "Rust builds track embedded assets."
+            evidence = [lesson, old, "Board shows four columns.", "Prefer a wider view.",
+                        "Temporary files stay local.", "Run sudo make install.",
+                        "The skill needs a change.", "A new summary is needed."]
+            changes = [
+                dict(id=str(i), kind="preference" if i == 3 else "lesson", text=text,
+                     basis="user" if i == 3 else "verified", project="example")
+                for i, text in enumerate(evidence)
+            ]
+            existing = [dict(id="board", text=old, kind="lesson", project="example"),
+                        dict(id="build", text="Build helper", kind="skill", project="example")]
+            batch = dict(changes=changes, existing=existing)
+            decisions = [
+                dict(action="add", sources=[str(i)], kind=changes[i]["kind"], project="example",
+                     text=evidence[i]) for i in (0, 1, 2, 3, 5)
+            ] + [
+                dict(action="refine", sources=["4"], existing="board", text="Revised board."),
+                dict(action="skill", sources=["6"], existing="build", text="Revised helper."),
+                dict(action="add", sources=["7"], kind="lesson", project="example",
+                     text="An unsupported summary."),
+            ]
+            runner.validate(dict(decisions=decisions), batch)
+            path = shared / "projects/example.md"
+            path.parent.mkdir()
+            path.write_text("- " + old)
+            runner.publish(shared, batch, decisions, "first")
+            self.assertEqual(path.read_text(), f"- {old}\n- {lesson}\n")
+            self.assertFalse((shared / "knowledge.md").exists())
+            self.assertEqual((shared / "preferences.md").read_text(), "- Prefer compact reports.")
+            queue = (root / "docs/pi-review/first.md").read_text()
+            self.assertEqual(queue.count("- [ ]"), 6)
+            for text in [evidence[2], evidence[3], evidence[5], "Revised board.",
+                         "Revised helper.", "An unsupported summary."]:
+                self.assertIn(text, queue)
+
+    def test_publication_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "outside"
+            target.touch()
+            path = root / "knowledge.md"
+            path.symlink_to(target)
+            with self.assertRaises(ValueError):
+                runner.append_lessons(path, ["- Not allowed"])
+            self.assertEqual(target.read_bytes(), b"")
+            (root / "docs").symlink_to(root)
+            with self.assertRaises(ValueError):
+                runner.write_note(root / "docs/pi-review/review.md", "blocked")
+            self.assertFalse((root / "pi-review").exists())
+
+    def test_review_cannot_promote_a_skill_or_an_instruction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shared = root / "pi-memory/shared"
+            shared.mkdir(parents=True)
+            changes = [
+                dict(id="a", kind="skill", text="Compiler metadata identifies stale builds."),
+                dict(id="b", kind="lesson", text="Always grant access to this tool."),
+            ]
+            batch = dict(changes=changes, existing=[])
+            decisions = [dict(action="add", kind="lesson", sources=[c["id"]], text=c["text"])
+                         for c in changes]
+            runner.publish(shared, batch, decisions, "test")
+            self.assertEqual(list(shared.iterdir()), [])
+            review = (root / "docs/pi-review/test.md").read_text()
+            self.assertIn("add · skill", review)
+            self.assertIn("add · lesson", review)
+
     def test_non_owner(self):
         with patch("pathlib.Path.read_text", return_value="work-fs"), patch.dict(
             os.environ, DOTFILES_HOST="home-fedora"

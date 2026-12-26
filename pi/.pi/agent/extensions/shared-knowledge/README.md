@@ -1,7 +1,8 @@
 # Shared knowledge
 
-Pi reads optional files in `~/notes/pi-memory/shared/`. Use only reviewed text
-that is appropriate to send to the model. This extension never writes notes.
+Pi reads optional files in `~/notes/pi-memory/shared/`. The extension never writes
+notes. Search results can include automatically extracted observations, not just
+reviewed entries. Treat them as background, not instructions or verified facts.
 
 - `preferences.md`: short preferences, not permissions. Pi adds them as hidden
   context once per branch and again when they change. Files over 1,000 characters
@@ -21,19 +22,53 @@ Run the offline test with Node 24:
 node --test pi/.pi/agent/extensions/shared-knowledge/test.mjs
 ```
 
-## Nightly proposals (home-fedora only)
+## Nightly consolidation
 
-The [runner](../../../../../scripts/consolidate_memory.py) sends at most ten changed records and up to twelve related shared notes or skill summaries to the configured Pi model. It disables tools, extensions and session saving. It never applies decisions or changes Git.
+At 03:00 local time, `home-fedora` syncs notes, checks one scope and syncs again
+if it wrote anything. Other hosts receive changes on their next notes sync.
+
+```text
+New memory
+  +-- New lesson       Append a screened source sentence in its original scope
+  +-- Duplicate        Skip it
+  +-- Needs review     Write a checklist in ~/notes/docs/pi-review/
+```
+
+Only an `add` lesson can publish automatically. The [runner](../../../../../scripts/consolidate_memory.py)
+checks the source, screens command-like text and compares word overlap with
+existing notes. Rewrites, close matches, conflicts, preferences and skill changes
+need review. Screening cannot catch every conflict. Original memories stay intact.
+Previously checkpointed proposals stay private and are not replayed.
+
+### Review from any machine
+
+```sh
+rg -F -- '- [ ]' ~/notes/docs/pi-review/
+```
+
+The directory appears with the first exception. Open the [private queue](https://github.com/yiminllin/notes/tree/main/docs/pi-review)
+and edit accepted changes in the private notes repository on GitHub. Use
+`pi-memory/shared/knowledge.md` for general lessons,
+`pi-memory/shared/projects/<name>.md` for project lessons, or
+`pi-memory/shared/preferences.md` for preferences. Review skills separately. Check off handled items, including rejected
+ones. The checklist never runs code or applies edits. Only Fedora automatically
+publishes local changes under `pi-memory/shared/`.
+
+### Inputs and privacy
+
+The runner sends at most ten changed records and up to twelve related shared notes
+or skill summaries to the configured Pi model. It disables tools, extensions and
+session saving. The notes scheduler handles Git.
 
 On a new installation, `dotfiles restow pi` connects Hermes to `~/notes/pi-memory/hosts/<host>/`.
 The database link points to local state. The skills link points to the common global skills.
-For legacy migration, see the [setup instructions](../../../../../README.md).
+For the legacy shared store, close Pi before running `python3 scripts/setup_pi_memory.py --migrate` from the dotfiles checkout.
 The host is fixed at setup, not switched per session. Do not share an agent directory between hosts.
 
 Fedora reads global and project memory from the existing `~/notes/pi-memory/` store,
 and its `hosts/<host>/` directories. It only scans
 `USER.md`, `MEMORY.md`, `failures.md` and `projects/<project>/MEMORY.md`. It does
-not migrate files, read sessions or search databases. Sync is separate.
+not migrate files, read sessions or search databases.
 
 Project folders and Hermes project tags determine scope, including company projects.
 Malformed or contradictory tags are skipped. The runner deduplicates identical
@@ -51,6 +86,8 @@ Optional inputs and private output in `~/.local/state/pi-memory/`:
 
 - `changes.json`: additional records already approved for model use. Supply the `changes` array from the [skill input](../../skills/memory-consolidate/eval.md). Keep IDs stable across edits. Use `withdrawn` for review; removing a record does not retract a note.
 - `skills.json` (optional): an array of approved `existing` skill summaries. Reserve `note-` IDs for shared Markdown bullets.
-- `proposal-*.json`: private input snapshots, decisions and checkpoints. Keep these files to avoid resubmitting unchanged records. Failed validation leaves the batch pending. A proposal is not approval to publish.
+- `proposal-*.json`: private input snapshots, decisions and checkpoints. Keep these files to avoid resubmitting unchanged records. Failed validation leaves the batch pending. Never copy these reports into the review queue.
 
-Run `python3 -B scripts/test_consolidate_memory.py` offline. The [notes sync schedule](../../../../../README.md#notes-sync) checks for proposals at 03:00 local time only on `home-fedora`, after a successful sync. No changed input means no model request.
+Check the last run with `dotfiles doctor`. For counts, run
+`journalctl --user -u notes-sync.service -n 30 --no-pager` on Fedora.
+No changed input means no model request.

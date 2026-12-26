@@ -149,7 +149,7 @@ class NotesSync(unittest.TestCase):
         self.assertEqual(
             ns.due(datetime(2026, 1, 1, 8), [8, 20]), "2026-01-01T08:00:00"
         )
-        with patch("consolidate_memory.main") as model, patch.object(
+        with patch("consolidate_memory.main", return_value=False) as model, patch.object(
             ns, "sync"
         ) as sync:
             for host in ["work-fs", "home-mac", "work-mac", ns.FEDORA]:
@@ -159,6 +159,64 @@ class NotesSync(unittest.TestCase):
                     ns.tick(self.home, host, folder)
                 self.assertEqual(model.call_count, int(host == ns.FEDORA))
             self.assertEqual(sync.call_count, 4)
+
+    def test_fedora_publishes_and_another_host_can_review(self):
+        host = ns.FEDORA
+        config = self.home / ".config/dotfiles"
+        config.mkdir(parents=True)
+        (config / "host").write_text(host)
+        folder = self.home / ".local/state/notes-sync" / host
+        folder.mkdir(parents=True)
+        shared = Path("pi-memory/shared")
+        shared.mkdir(parents=True)
+        (shared / "knowledge.md").write_text("- Original lesson.\n")
+        memory = Path("pi-memory/hosts/work-fs/MEMORY.md")
+        memory.parent.mkdir(parents=True)
+        lesson = "Cargo fingerprints include the compiler version."
+        memory.write_text(lesson + "\n§\nA conflicting observation.")
+
+        def propose(batch, state):
+            first, second = batch["changes"]
+            return {"decisions": [
+                dict(action="add", sources=[first["id"]], kind="lesson", text=lesson),
+                dict(action="review", sources=[second["id"]], reason="Check version scope."),
+            ]}
+
+        with patch.dict(os.environ, DOTFILES_HOST=host), patch(
+            "consolidate_memory.propose", side_effect=propose
+        ) as model:
+            ns.tick(self.home, host, folder)
+            ns.tick(self.home, host, folder)
+            model.assert_called_once()
+        self.assertEqual(ns.rev("HEAD"), ns.rev("origin/main"))
+        os.chdir(self.home / "other")
+        self.sync()
+        self.assertEqual((shared / "knowledge.md").read_text(), f"- Original lesson.\n- {lesson}\n")
+        queue, = Path("docs/pi-review").glob("*.md")
+        text = queue.read_text()
+        self.assertIn("Check version scope.", text)
+        self.assertNotIn("conflicting observation", text)
+        self.assertFalse(list(Path(".").rglob("proposal-*.json")))
+        queue.write_text(text.replace("[ ]", "[x]"))
+        self.sync()
+        self.assertIn(b"[x]", ns.git("show", f"origin/main:{queue}"))
+
+    def test_failed_publication_retries_without_another_proposal(self):
+        folder = self.home / "scheduler"
+        folder.mkdir()
+        now = datetime(2026, 1, 2, 3, 1)
+        status = folder / "status.json"
+        status.write_text(json.dumps({"slot": ns.due(now, [8, 20])}))
+        with patch.object(ns, "datetime") as clock, patch(
+            "consolidate_memory.main", return_value=True
+        ) as model, patch.object(ns, "sync", side_effect=[None, RuntimeError("offline"), None]) as sync:
+            clock.now.return_value = now
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                ns.tick(self.home, ns.FEDORA, folder)
+            ns.tick(self.home, ns.FEDORA, folder)
+            model.assert_called_once()
+            self.assertEqual(sync.call_count, 3)
+            self.assertIsNone(json.loads(status.read_text())["error"])
 
     def test_doctor_uses_last_success_and_allows_one_poll(self):
         state = {"last_sync": "2026-01-01T20:05:00", "error": "git fetch failed"}
