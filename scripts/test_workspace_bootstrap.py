@@ -31,7 +31,7 @@ class Bootstrap(unittest.TestCase):
         self.notes = self.home / "notes"
         self.repo = self.home / "dotfiles"
         self.repo.mkdir()
-        for name in ("dotfiles-cli", "scripts", "setup.toml"):
+        for name in ("dotfiles-cli", "scripts", "setup.toml", "launchd"):
             (self.repo / name).symlink_to(ROOT / name)
         self.env = dict(
             HOME=tmp.name,
