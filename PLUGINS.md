@@ -177,6 +177,7 @@ To install the optional formatters and linters, run this in Neovim:
 | Pi Quiet Tools (`pi-quiet-tools`) | Compact tool output and richer edit/write diffs | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
 | Pi Web Access | Web search, content extraction, GitHub cloning, and video understanding | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
 | Pi Permission System (disabled) | Permission gates; temporarily disabled due to false path prompts | [pi/.pi/agent/extensions/pi-permission-system/config.json](pi/.pi/agent/extensions/pi-permission-system/config.json) |
+| Pi Shared Knowledge (local extension) | Adds optional preferences and read-only Markdown matches to Hermes memory search | [extension](pi/.pi/agent/extensions/shared-knowledge/) |
 | Pi Hermes Memory | Persistent memory, session search, and reusable skills | [pi/.pi/agent/hermes-memory-config.json](pi/.pi/agent/hermes-memory-config.json) |
 | Pi FFF | Fuzzy file/content search; initially tools-only | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |
 | Pi RPIV Ask User Question (`@juicesharp/rpiv-ask-user-question`) | Structured choices, custom answers, and decision dialogs for existing skills | [pi/.pi/agent/settings.json](pi/.pi/agent/settings.json) |

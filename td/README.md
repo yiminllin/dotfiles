@@ -1,6 +1,6 @@
 # td
 
-`td` is a small Rust todo CLI/TUI backed by an append-only JSONL event log.
+`td` is a Rust todo CLI/TUI backed by append-only JSONL event logs.
 
 ## Build and install
 
@@ -11,13 +11,19 @@ cargo install --path ~/dotfiles/td --locked
 
 ## Data path
 
-Default canonical data lives at:
+Each host reads all host logs in `~/notes/todo/` and appends only to
+`<host>.jsonl`. Set a unique `DOTFILES_HOST` or save the name in
+`~/.config/dotfiles/host`. The name `events` is reserved. Sync files separately.
 
-```text
-~/notes/todo/events.jsonl
-```
+Each new event gets the highest observed logical clock plus one. Concurrent
+events with the same clock replay in host-name order. Later updates win for
+fields they set. Old events keep their file order, independent of timestamps.
 
-For tests, use a temporary event log:
+To migrate, stop old writers, back up `events.jsonl` outside the log directory,
+and rename it to the original host's log, e.g. `work-fs.jsonl`. A lone
+`events.jsonl` still works. Mixing it with host logs is an error.
+
+For tests, pass a standalone file:
 
 ```bash
 TD_EVENTS_PATH=/tmp/td-events.jsonl td list
@@ -79,6 +85,11 @@ edits; applied links and unlinks remain saved. To jump to a linked agent, close 
 press `c`. If identity metadata is missing, run `/reload` in that Pi session.
 
 The picker uses `~/.tmux/tmux-session-finder --print` with `fd` and `fzf`. It runs
+The log containing the latest link identifies the agent's host. The dashboard
+shows the current host and uses monochrome work/home icons. A dot marks a
+remote agent, not an offline one. Open or change the link on its host.
+Completing its task elsewhere leaves the remote session and worktree alone.
+
 in the current terminal, including inside the td popup; it does not open a nested
 popup, invoke sessionizer, or create workspace windows.
 
@@ -163,7 +174,7 @@ New notes use the agent name, for example
 name, the note uses the original task title. Standalone notes use
 `~/notes/docs/pi-scratch/<session-id>/`. Renames do not move existing notes,
 and older filenames still work.
-`tmux prefix + N` toggles global scratch from any pane. Reload older Pi sessions
+`tmux prefix + N` toggles `~/notes/scratch/<host>.md` from any pane. Reload older Pi sessions
 with `/reload` if they do not publish their tmux pane metadata.
 
 ## Task ordering

@@ -294,6 +294,7 @@ fn full(platform: &Platform, build: &Path, manifest: &Manifest) -> Result<()> {
         check(cmd("sudo make -C").arg(keyd).arg("install"))?;
     }
     local_tools(platform, manifest)?;
+    check(&mut cmd("bash scripts/setup_notes_sync.sh --prepare"))?;
     check(&mut pi()?)?;
     stow::install_full(home, manifest)?;
     language_servers()?;
@@ -309,7 +310,8 @@ fn full(platform: &Platform, build: &Path, manifest: &Manifest) -> Result<()> {
         check(cmd("git clone https://github.com/tmux-plugins/tpm").arg(&tpm))?;
         check(&mut Command::new(tpm.join("bin/install_plugins")))?;
     }
-    Ok(())
+    check(&mut cmd("bash scripts/setup_pi_login.sh"))?;
+    check(&mut cmd("bash scripts/setup_notes_sync.sh"))
 }
 
 fn minimal(home: &Path, manifest: &Manifest) -> Result<()> {

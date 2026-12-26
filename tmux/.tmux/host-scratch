@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -eu
+host=${DOTFILES_HOST:-}
+if [[ -z $host && -r $HOME/.config/dotfiles/host ]]; then
+  host=$(<"$HOME/.config/dotfiles/host")
+fi
+if [[ -z $host ]]; then
+  exec nvim "$HOME/notes/tmux-scratch.md"
+fi
+[[ $host =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && $host != events ]] || exit 1
+mkdir -p "$HOME/notes/scratch"
+file="$HOME/notes/scratch/$host.md"
+# Keep the old scratch until the initial snapshot.
+if [[ $host == work-fs && ! -e $file && -f $HOME/notes/tmux-scratch.md ]]; then
+  cp -n "$HOME/notes/tmux-scratch.md" "$file"
+fi
+exec nvim "$file"

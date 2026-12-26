@@ -5,7 +5,7 @@
   "projectsMemoryDir": "projects-memory",
   "reviewEnabled": true,
   "reviewTransport": "direct",
-  "memoryOverflowStrategy": "auto-consolidate",
+  "memoryOverflowStrategy": "reject",
   "correctionDetection": true,
   "flushOnCompact": true,
   "flushOnShutdown": true,

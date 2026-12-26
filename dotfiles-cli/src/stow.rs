@@ -3,39 +3,8 @@ use crate::{manifest::Manifest, run, Result, Setup};
 use std::{env, fs, path::Path, process::ExitCode};
 
 fn link_pi_memory(home: &Path) -> Result<()> {
-    let agent = env::var_os("PI_CODING_AGENT_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".pi/agent"));
-    let link = agent.join("projects-memory");
-    let target = home.join("notes/pi-memory/projects");
-
-    let existing = link.is_symlink() || link.try_exists()?;
-    if existing && !fs::read_link(&link).is_ok_and(|path| path == target) {
-        return Err(format!(
-            "Refusing to replace {}; see ~/notes/README.md for migration.",
-            link.display()
-        )
-        .into());
-    }
-    if target.is_symlink() || (target.try_exists()? && !target.is_dir()) {
-        return Err(format!("Expected a real directory: {}", target.display()).into());
-    }
-    // Keep Stow from folding Pi's writable directory into the checkout.
-    fs::create_dir_all(home.join(".pi/agent"))?;
-    if !target.is_dir() {
-        eprintln!(
-            "Warning: {} is missing; clone notes and run dotfiles restow pi.",
-            target.display()
-        );
-        return Ok(());
-    }
-    if !existing {
-        fs::create_dir_all(&agent)?;
-        std::os::unix::fs::symlink(&target, &link)?;
-        println!("Linked {} -> {}", link.display(), target.display());
-    }
-    Ok(())
+    let host = crate::host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
+    check(cmd("python3 scripts/setup_pi_memory.py --host").arg(host))
 }
 
 pub fn restow_pi(home: &Path) -> Result<ExitCode> {
@@ -111,6 +80,10 @@ fn move_to_backup(path: &Path, dest: &Path) -> Result<()> {
 
 // Stop at symlinks: descending through a folded Stow link would edit the repo.
 fn backup(source: &Path, target: &Path, dest: &Path, repo: &Path) -> Result<()> {
+    // Pi memory setup owns this link, not Stow.
+    if source == Path::new("pi/.pi/agent/hermes-memory-config.json") {
+        return Ok(());
+    }
     if target.is_symlink() {
         if target.canonicalize().is_ok_and(|p| p.starts_with(repo)) {
             fs::remove_file(target)?;

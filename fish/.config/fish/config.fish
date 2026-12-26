@@ -1,5 +1,12 @@
 fish_add_path --prepend --move --path "$HOME/.local/bin"
 
+if not set -q DOTFILES_HOST; and test -r ~/.config/dotfiles/host
+    set -l host (string collect < ~/.config/dotfiles/host)
+    if string match -qr '^[a-z0-9]+(-[a-z0-9]+)*$' -- "$host"
+        set -gx DOTFILES_HOST "$host"
+    end
+end
+
 ################################################################################
 # Theme
 ################################################################################
@@ -117,7 +124,7 @@ function to_dev_container_flight_software
         return 1
     end
     source "$secrets_file"
-    cd ~/github/FlightSystems && direnv exec . devcontainer-fs --flightsystems -- env JIRA_API_TOKEN="$JIRA_API_TOKEN" BUILDKITE_API_TOKEN="$BUILDKITE_API_TOKEN" JIRA_API_USERNAME='yimin.lin@flyzipline.com' JIRA_API_BASE_URL='https://flyzipline.atlassian.net/' bash -il
+    cd ~/github/FlightSystems && direnv exec . devcontainer-fs --flightsystems -- env DOTFILES_HOST=work-fs JIRA_API_TOKEN="$JIRA_API_TOKEN" BUILDKITE_API_TOKEN="$BUILDKITE_API_TOKEN" JIRA_API_USERNAME='yimin.lin@flyzipline.com' JIRA_API_BASE_URL='https://flyzipline.atlassian.net/' bash -il
 end
 abbr -a fs to_dev_container_flight_software 
 

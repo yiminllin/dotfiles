@@ -8,13 +8,24 @@ Third-party material retains its own license and notices.
 
 ## Install
 
-Add your SSH key to GitHub. On macOS, install the Xcode Command Line Tools first.
+On macOS, install the Xcode Command Line Tools first. Use HTTPS to clone without an SSH key.
 
 ```bash
-git clone git@github.com:yiminllin/dotfiles.git ~/dotfiles
+git clone https://github.com/yiminllin/dotfiles.git ~/dotfiles
 cd ~/dotfiles
 ./bootstrap  # or ./bootstrap --minimal
 ```
+
+On first install, enter a unique host name or pass `--host home-mac` after any
+`--minimal` flag. Use lowercase letters and digits separated by single hyphens.
+Reinstalls keep the name in `~/.config/dotfiles/host`. To rename it, edit that
+file and start a fresh login session. Fish exports `DOTFILES_HOST` unless already
+set. The `fs` launcher sets `work-fs` inside the container. Run `dotfiles doctor`
+to see the effective name.
+
+Full bootstrap clones `~/notes` or fast-forwards a clean checkout on the four named hosts. Sign in as `yiminllin` if prompted. With another GitHub account configured, bootstrap uses `~/.config/gh-notes` for the new clone.
+
+Pi prompts only if its default provider needs a login. On headless hosts, open the link on another device. Unattended installs require GitHub access and defer Pi login.
 
 ```text
 ./bootstrap
@@ -30,8 +41,11 @@ cd ~/dotfiles
             ├── Full (default)
             │   ├── Install desktop tools and runtimes
             │   ├── Build local Rust tools
+            │   ├── Prepare private notes
             │   ├── Install Pi and stow configs
-            │   └── Set up language servers and tmux plugins
+            │   ├── Set up language servers and tmux plugins
+            │   ├── Check Pi sign-in and enable notes sync
+            │   └── Report setup health
             │
             └── Minimal (--minimal)
                 ├── Install fzf
@@ -80,13 +94,31 @@ Start `tmux`. Prefix is Ctrl-Space.
 Pi configuration lives in `pi/.pi/agent/`, linked to `~/.pi/agent/`; credentials and sessions stay private.
 For Pi-only setup: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`,
 then run `dotfiles restow pi` from `~/dotfiles`.
-The installer links project memory to `~/notes/pi-memory/projects`; missing notes only warns.
-Conflicting stores stop setup. Close all Pi sessions before [manual migration](https://github.com/yiminllin/notes#pi-memory).
-Notes restores saved memory and skills, not conversation history.
+Clone notes first. Each host writes Hermes Markdown and project skills in
+`~/notes/pi-memory/hosts/<host>/`. Global skills stay in `~/notes/pi-memory/skills/`.
+The SQLite index and generated config stay under `~/.local/state/pi-memory/hosts/<host>/`.
+For the original notes-backed setup, close all Pi sessions and run
+`python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow never migrates data.
+See [shared knowledge](pi/.pi/agent/extensions/shared-knowledge/README.md) for the proposal process.
 Check Pi offline with `pi --offline --version`.
 The pre-push hook requires Pi and blocks if inventory verification fails or `PLUGINS.md` needs a commit.
 
 ## Keyboard setup
+## Notes sync
+
+Full bootstrap enables automatic commits and pushes to `yiminllin/notes` on the four named hosts. Use Git 2.39 or newer and noninteractive access to `main`. Minimal installs skip sync.
+
+- To enable sync separately, run `bash ~/dotfiles/scripts/setup_notes_sync.sh`.
+- To stop sync across reinstalls, put `disabled` in `~/.config/dotfiles/notes-sync`.
+
+macOS uses launchd. Keep tmux running on `work-fs`. On `home-fedora`, bootstrap enables a systemd timer and lingering so all user services can run without login. Stopping sync does not disable lingering.
+
+The scheduler checks every 15 minutes. It syncs at 08:00 and 20:00 local time, catches up once after downtime and retries failed runs. Only `home-fedora` can run nightly Pi proposals. After approving model access to screened history, create `~/.config/dotfiles/pi-consolidate` there for a 03:00 sync and proposal check. Proposals stay local.
+
+Each host publishes its own task log, scratchpad, Pi history and `projects/<repo>/drafts/<host>/` Markdown. Only Fedora publishes shared knowledge and global skills. Shared documents and review archives keep stable paths. If edits conflict in `docs/` or a project, sync keeps the remote document in place and saves the local copy under the corresponding `conflicts/<host>/<commit>/`. Concurrent review JSON edits always use separate copies. Check `dotfiles doctor` for copies and failures.
+
+Sync skips generated reports and artifacts. Staged changes, unpublished manual commits, eligible deletions, suspected credentials and conflicting host histories stop sync. Screening cannot detect every secret. Keep private data outside synced paths.
+
 
 Map Caps Lock to Escape on tap and Control on hold.
 On Fedora, after installing keyd:

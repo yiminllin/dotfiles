@@ -1,0 +1,393 @@
+"""Synchronize approved notes from a dedicated main checkout. Never force-push."""
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+FEDORA = "home-fedora"
+SECRET = re.compile(
+    rb"-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|sk-|AKIA|ASIA)[\w-]{12,}"
+    rb'|\b(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|authorization)["\']?\s*[:=]\s*["\']?[^\s"\'$]{5,}'
+    rb"|://[^/\s:@]+:[^/\s@]+@",
+    re.I,
+)
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def eligible(path, host):
+    parts = path.split("/")
+    if any(p.startswith(".") or not p for p in parts):
+        return False
+    if path in (f"todo/{host}.jsonl", f"scratch/{host}.md", "README.md", "template.md"):
+        return True
+    if parts[0] == "pi-memory":
+        if parts[1:3] == ["hosts", host]:
+            return bool(
+                re.fullmatch(
+                    r"USER\.md|MEMORY\.md|failures\.md|projects/[^/]+/(?:MEMORY\.md|skills/[^/]+/SKILL\.md)",
+                    "/".join(parts[3:]),
+                )
+            )
+        return host == FEDORA and bool(
+            re.fullmatch(
+                r"pi-memory/(?:shared/(?:knowledge|preferences|projects/[^/]+)\.md|skills/[^/]+/SKILL\.md)",
+                path,
+            )
+        )
+    if parts[0] == "projects" and (
+        len(parts) < 4
+        or parts[2]
+        not in {
+            "drafts",
+            "docs",
+            "plans",
+            "bugs",
+            "designs",
+            "templates",
+            "pr_descriptions",
+            "prod-nav",
+            "pr-reviews",
+            "branch-reviews",
+        }
+    ):
+        return False
+    if parts[0] not in ("docs", "projects") or {"reports", "artifacts"} & set(parts):
+        return False
+    if parts[0] == "projects" and parts[2] == "drafts":
+        return len(parts) > 4 and parts[3] == host and path.endswith(".md")
+    if parts[0] == "docs" and len(parts) > 1 and parts[1] == "conflicts":
+        return False
+    if parts[0] == "projects" and parts[2] in ("pr-reviews", "branch-reviews"):
+        return len(parts) == 5 and parts[-1] in (
+            "guide.json",
+            "review-history.json",
+            "guide.md",
+            "manual-comments.md",
+        )
+    return path.endswith(".md")
+
+
+def git(*args, data=None, index=None, codes=(0,)):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1")
+    if index:
+        env["GIT_INDEX_FILE"] = str(index)
+    p = subprocess.run(
+        ["git", *args],
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=120,
+    )
+    require(p.returncode in codes, f"git {args[0]} failed")
+    return p.stdout
+
+
+def rev(name):
+    return git("rev-parse", "--verify", name).decode().strip()
+
+
+def paths(*args):
+    return {os.fsdecode(p) for p in git(*args, "-z").split(b"\0") if p}
+
+
+def diff(base, tip):
+    return paths("diff", "--no-renames", "--name-only", base, tip)
+
+
+def check_repo():
+    require(
+        Path(".git").is_dir() and git("branch", "--show-current") == b"main\n",
+        "Expected notes on main",
+    )
+    for name in (
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "index.lock",
+    ):
+        require(not (Path(".git") / name).exists(), "Git operation in progress")
+    require(
+        not git("diff", "--cached", "--name-only", "HEAD"), "Staged changes need review"
+    )
+
+
+def snapshot(host, head):
+    changed = paths("ls-files", "--modified", "--others", "--exclude-standard")
+    selected = {}
+    for path in sorted(changed):
+        if not eligible(path, host):
+            continue
+        p = Path(path)
+        require(
+            p.is_file() and p.resolve() == p.absolute(),
+            "Deletion or symlink needs review",
+        )
+        data = p.read_bytes()
+        require(
+            not SECRET.search(data) and b"\0" not in data,
+            "Possible credential or binary needs review",
+        )
+        if path.endswith(".json"):
+            json.loads(data)
+        if path.startswith("todo/"):
+            old = git("show", f"{head}:{path}", codes=(0, 128))
+            require(
+                data.startswith(old) and data.endswith(b"\n"),
+                "Task log is not append-only",
+            )
+            for line in data[len(old) :].splitlines():
+                json.loads(line)
+        selected[path] = git("hash-object", "--stdin", data=data).strip()
+    if not selected:
+        return head
+    check_repo()
+    git(
+        "add",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+        data=b"".join(os.fsencode(p) + b"\0" for p in selected),
+    )
+    tree = git("write-tree").decode().strip()
+    require(
+        diff(head, tree) == selected.keys()
+        and all(rev(f"{tree}:{p}").encode() == oid for p, oid in selected.items()),
+        "Files changed during staging",
+    )
+    git("commit", "-m", f"Sync notes from {host}")
+    tip = rev("HEAD")
+    require(
+        rev(tip + "^") == head and rev(tip + "^{tree}") == tree,
+        "Unexpected commit contents",
+    )
+    return tip
+
+
+def merge(local, remote, host):
+    base = git("merge-base", local, remote).decode().strip()
+    if base == local:
+        return remote, []
+    if base == remote:
+        return local, []
+    both = diff(base, local) & diff(base, remote)
+    require(
+        all(
+            (p in ("README.md", "template.md") or p.startswith(("docs/", "projects/")))
+            and "/drafts/" not in p
+            for p in both
+        ),
+        "Multiple writers for host or maintenance files",
+    )
+    raw = git(
+        "merge-tree",
+        "--write-tree",
+        "--no-messages",
+        "--name-only",
+        "-z",
+        local,
+        remote,
+        codes=(0, 1),
+    )
+    tree, *names = raw.split(b"\0")
+    tree = tree.decode()
+    collisions = {os.fsdecode(p) for p in names if p}
+    # JSON histories cannot safely be merged line by line, even by a clean text merge.
+    collisions.update(p for p in both if p.endswith(".json"))
+    require(
+        all(
+            p.startswith(("projects/", "docs/")) and p in both and eligible(p, host)
+            for p in collisions
+        ),
+        "Non-document conflict needs review",
+    )
+    copies = []
+    if collisions:
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "index"
+            git("read-tree", tree, index=index)
+            for path in sorted(collisions):
+                left, right = rev(f"{local}:{path}"), rev(f"{remote}:{path}")
+                if left == right:
+                    continue
+                require(
+                    all(
+                        git("ls-tree", tip, "--", path).startswith(b"100644 blob ")
+                        for tip in (local, remote)
+                    ),
+                    "Unexpected document type",
+                )
+                parts = path.split("/")
+                at = 2 if parts[0] == "projects" else 1
+                copy = "/".join(
+                    parts[:at] + ["conflicts", host, local[:12]] + parts[at:]
+                )
+                require(
+                    not git("ls-tree", tree, "--", copy), "Conflict copy already exists"
+                )
+                git(
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    "100644",
+                    left,
+                    copy,
+                    index=index,
+                )
+                git(
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    "100644",
+                    right,
+                    path,
+                    index=index,
+                )
+                copies.append(copy)
+            tree = git("write-tree", index=index).decode().strip()
+    merged = (
+        git(
+            "commit-tree",
+            tree,
+            "-p",
+            local,
+            "-p",
+            remote,
+            "-m",
+            f"Merge notes on {host}",
+        )
+        .decode()
+        .strip()
+    )
+    return merged, copies
+
+
+def sync(host, state, save):
+    check_repo()
+    git("fetch", "--no-tags", "origin", "refs/heads/main")
+    remote = rev("FETCH_HEAD")
+    head = rev("HEAD")
+    require(
+        head == state.get("pending")
+        or git("merge-base", head, remote).decode().strip() == head,
+        "Unpublished manual commits need review",
+    )
+    local = snapshot(host, head)
+    if local != head:
+        save(pending=local)
+    tip, copies = merge(local, remote, host)
+    if tip != local:
+        check_repo()
+        require(rev("HEAD") == local, "Branch changed during sync")
+        git("merge", "--ff-only", "--no-overwrite-ignore", tip)
+        save(pending=tip, conflicts=state.get("conflicts", []) + copies)
+    if tip != remote:
+        git("push", "origin", f"{tip}:refs/heads/main")
+    save(pending=None, last_sync=datetime.now().isoformat(timespec="seconds"))
+
+
+def due(now, hours):
+    today = now.replace(minute=0, second=0, microsecond=0)
+    slots = [today.replace(hour=h) for h in hours]
+    return max(
+        [s for s in slots if s <= now] or [slots[-1] - timedelta(days=1)]
+    ).isoformat()
+
+
+def tick(home, host, folder):
+    now = datetime.now()
+    status = folder / "status.json"
+    state = json.loads(status.read_text()) if status.exists() else {}
+
+    def save(**updates):
+        state.update(updates)
+        pending = folder / "status.tmp"
+        pending.write_text(json.dumps(state, indent=2))
+        pending.replace(status)
+
+    slot = due(now, [8, 20])
+    night = due(now, [3])
+    maintain = (
+        host == FEDORA
+        and (home / ".config/dotfiles/pi-consolidate").is_file()
+        and state.get("night", "") < night
+    )
+    if not maintain and state.get("slot", "") >= slot:
+        return
+    try:
+        os.chdir(home / "notes")
+        sync(host, state, save)
+        if maintain:
+            import consolidate_memory
+
+            consolidate_memory.main()
+            save(
+                night=night,
+                last_consolidation=datetime.now().isoformat(timespec="seconds"),
+            )
+        save(slot=slot, error=None)
+    except Exception as exc:
+        save(error=str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__)
+        raise
+
+
+def main():
+    os.umask(0o077)
+    home = Path.home()
+    config = home / ".config/dotfiles"
+    enabled = config / "notes-sync"
+    if not enabled.is_file():
+        return
+    os.environ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    host = (config / "host").read_text().strip()
+    require(
+        re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", host)
+        and host != "events"
+        and os.getenv("DOTFILES_HOST", host) == host,
+        "Invalid host",
+    )
+    require(
+        not any(
+            k in os.environ
+            for k in ("GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_DIR", "GIT_COMMON_DIR")
+        ),
+        "Unexpected Git environment",
+    )
+    folder = home / ".local/state/notes-sync" / host
+    folder.mkdir(parents=True, exist_ok=True)
+    watch = "--watch" in sys.argv
+    with (folder / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        while (
+            enabled.is_file()
+            and enabled.read_text().strip() == host
+            and (config / "host").read_text().strip() == host
+        ):
+            try:
+                tick(home, host, folder)
+            except Exception:
+                if not watch:
+                    raise
+            if not watch:
+                break
+            time.sleep(900)
+
+
+if __name__ == "__main__":
+    main()

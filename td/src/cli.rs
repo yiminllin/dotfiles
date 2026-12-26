@@ -287,6 +287,9 @@ pub fn run() -> Result<()> {
             use std::io::Write;
             let id = lookup_task_id(&tasks, &id)?;
             let task = &tasks[&id];
+            if let Some(host) = task.remote_agent() {
+                eprintln!("Pi agent on {host} may still be running; leaving its worktree alone.");
+            }
             let target = if task.status == TaskStatus::Pending && task.waiting_until.is_none() {
                 crate::agent::close_target(task)?
             } else {

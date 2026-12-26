@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for due notes sync and retry missed runs
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

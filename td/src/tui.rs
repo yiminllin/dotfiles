@@ -2197,7 +2197,11 @@ fn append_selected(app: &mut App, event: Event) -> Result<()> {
         if matches!(event, Event::TaskCompleted) {
             let target = crate::agent::close_target(&task.task)?;
             let cleanup = crate::agent::review_cleanup(&app.path, &task.task, target.as_ref())?;
-            if app.board.is_some() || target.is_some() || cleanup.is_some() {
+            if task.task.remote_agent().is_some()
+                || app.board.is_some()
+                || target.is_some()
+                || cleanup.is_some()
+            {
                 app.close_target = target;
                 app.review_cleanup = cleanup;
                 app.mode = Mode::ConfirmDone(id);

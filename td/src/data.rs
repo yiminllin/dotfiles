@@ -22,6 +22,10 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub struct EventEnvelope {
     pub schema_version: u32,
     pub event_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<u64>,
+    #[serde(skip)]
+    pub host: Option<String>,
     pub task_id: Uuid,
     pub at: String,
     pub source: String,
@@ -144,6 +148,8 @@ pub struct Task {
     pub imported_uuid: Option<String>,
     pub event_count: usize,
     pub agent: Option<crate::agent::AgentSession>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_host: Option<String>,
     pub work: crate::work::WorkDetails,
     pub improve_category: crate::improve::ImproveCategory,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +159,12 @@ pub struct Task {
 }
 
 impl Task {
+    pub(crate) fn remote_agent(&self) -> Option<&str> {
+        self.agent_host
+            .as_deref()
+            .filter(|host| Some(*host) != local_host())
+    }
+
     pub(crate) fn text(&self) -> std::borrow::Cow<'_, str> {
         match self.title.as_deref() {
             Some(title) if !self.description.is_empty() => {
@@ -187,13 +199,43 @@ pub struct TaskView {
     pub urgency: f64,
 }
 
+fn valid_host(name: &str) -> bool {
+    name != "events"
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+pub(crate) fn local_host() -> Option<&'static str> {
+    static HOST: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        env::var("DOTFILES_HOST")
+            .ok()
+            .or_else(|| {
+                let path = PathBuf::from(env::var_os("HOME")?).join(".config/dotfiles/host");
+                Some(
+                    fs::read_to_string(path)
+                        .ok()?
+                        .trim_end_matches('\n')
+                        .to_owned(),
+                )
+            })
+            .filter(|name| valid_host(name))
+    });
+    HOST.as_deref()
+}
+
 pub fn default_events_path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("TD_EVENTS_PATH") {
         return Ok(PathBuf::from(path));
     }
 
     let home = env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?;
-    Ok(PathBuf::from(home).join("notes/todo/events.jsonl"))
+    let dir = PathBuf::from(home).join("notes/todo");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 pub fn resolve_events_path(cli_path: Option<PathBuf>) -> Result<PathBuf> {
@@ -212,6 +254,8 @@ pub fn envelope_at(task_id: Uuid, source: &str, at: String, event: Event) -> Res
     Ok(EventEnvelope {
         schema_version: SCHEMA_VERSION,
         event_id: Uuid::now_v7(),
+        clock: None,
+        host: None,
         task_id,
         at,
         source: source.to_string(),
@@ -219,43 +263,99 @@ pub fn envelope_at(task_id: Uuid, source: &str, at: String, event: Event) -> Res
     })
 }
 
-pub fn read_events(path: &Path) -> Result<Vec<EventEnvelope>> {
-    if !path.exists() {
-        return Ok(Vec::new());
+// An explicit file stays standalone. The default directory combines host logs.
+fn logs(path: &Path) -> Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Ok(if path.try_exists()? {
+            vec![path.to_owned()]
+        } else {
+            vec![]
+        });
     }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        if file.extension().is_some_and(|ext| ext == "jsonl")
+            && file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(valid_host)
+        {
+            files.push(file);
+        }
+    }
+    let legacy = path.join("events.jsonl");
+    if legacy.try_exists()? {
+        if !files.is_empty() {
+            bail!(
+                "found both events.jsonl and host logs in {}; reconcile before continuing",
+                path.display()
+            );
+        }
+        files.push(legacy);
+    }
+    Ok(files)
+}
 
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let reader = BufReader::new(file);
+pub fn read_events(path: &Path) -> Result<Vec<EventEnvelope>> {
     let mut events = Vec::new();
     let mut seen_events = HashSet::new();
-    let mut seen_tasks = HashSet::new();
-    for (index, line) in reader.lines().enumerate() {
-        let line =
-            line.with_context(|| format!("read line {} from {}", index + 1, path.display()))?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let envelope: EventEnvelope = serde_json::from_str(&line)
-            .with_context(|| format!("parse JSONL line {} from {}", index + 1, path.display()))?;
-        let issue = if envelope.schema_version != SCHEMA_VERSION {
-            Some("unsupported schema version")
-        } else if !seen_events.insert(envelope.event_id) {
-            Some("duplicate event id")
-        } else if matches!(envelope.event, Event::TaskCreated { .. }) {
-            if seen_tasks.insert(envelope.task_id) {
-                None
+    let directory = path.is_dir();
+    for file in logs(path)? {
+        let host = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| directory && valid_host(s));
+        let reader =
+            BufReader::new(File::open(&file).with_context(|| format!("open {}", file.display()))?);
+        let mut previous = 0_u64;
+        for (index, line) in reader.lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut envelope: EventEnvelope = serde_json::from_str(&line).with_context(|| {
+                format!("parse JSONL line {} from {}", index + 1, file.display())
+            })?;
+            let issue = if envelope.schema_version != SCHEMA_VERSION {
+                Some("unsupported schema version")
+            } else if !seen_events.insert(envelope.event_id) {
+                Some("duplicate event id")
             } else {
-                Some("duplicate task creation")
+                None
+            };
+            if let Some(issue) = issue {
+                bail!("{} line {}: {issue}", file.display(), index + 1);
+            }
+            if let Some(host) = host {
+                // Legacy entries keep their original order without rewriting the log.
+                let clock = envelope.clock.unwrap_or(previous.saturating_add(1));
+                if clock <= previous {
+                    bail!(
+                        "{} line {}: non-increasing clock",
+                        file.display(),
+                        index + 1
+                    );
+                }
+                previous = clock;
+                envelope.clock = Some(clock);
+                envelope.host = Some(host.to_owned());
+            }
+            events.push(envelope);
+        }
+    }
+    if directory {
+        events.sort_by(|a, b| (a.clock, &a.host).cmp(&(b.clock, &b.host)));
+    }
+    let mut seen_tasks = HashSet::new();
+    for envelope in &events {
+        if matches!(envelope.event, Event::TaskCreated { .. }) {
+            if !seen_tasks.insert(envelope.task_id) {
+                bail!("duplicate task creation: {}", envelope.task_id);
             }
         } else if !seen_tasks.contains(&envelope.task_id) {
-            Some("event refers to an unknown task")
-        } else {
-            None
-        };
-        if let Some(issue) = issue {
-            bail!("{} line {}: {issue}", path.display(), index + 1);
+            bail!("event refers to an unknown task: {}", envelope.task_id);
         }
-        events.push(envelope);
     }
     Ok(events)
 }
@@ -268,19 +368,42 @@ pub fn append_events(path: &Path, events: &[EventEnvelope]) -> Result<()> {
     if events.is_empty() {
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-    }
-
+    let directory = path.is_dir();
+    let shared = directory && !path.join("events.jsonl").try_exists()?;
+    let target = if shared {
+        let host = local_host()
+            .context("set DOTFILES_HOST or ~/.config/dotfiles/host before writing tasks")?;
+        path.join(format!("{host}.jsonl"))
+    } else if directory {
+        path.join("events.jsonl")
+    } else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        }
+        path.to_owned()
+    };
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)
-        .with_context(|| format!("open {} for append", path.display()))?;
+        .open(&target)
+        .with_context(|| format!("open {} for append", target.display()))?;
+    let mut clock = if shared {
+        file.lock()?;
+        read_events(path)?.last().and_then(|e| e.clock).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut bytes = Vec::new();
     for event in events {
-        serde_json::to_writer(&mut file, event)?;
-        file.write_all(b"\n")?;
+        let mut event = event.clone();
+        if shared {
+            clock = clock.checked_add(1).context("event clock overflow")?;
+            event.clock = Some(clock);
+        }
+        serde_json::to_writer(&mut bytes, &event)?;
+        bytes.push(b'\n');
     }
+    file.write_all(&bytes)?;
     Ok(())
 }
 
@@ -536,6 +659,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                     imported_uuid: imported_uuid.clone(),
                     event_count: 1,
                     agent: None,
+                    agent_host: None,
                     work: crate::work::WorkDetails::default(),
                     improve_category: crate::improve::ImproveCategory::default(),
                     cadence: *cadence,
@@ -585,6 +709,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
         Event::TaskAgentLinked { agent } => {
             if let Some(task) = tasks.get_mut(&envelope.task_id) {
                 task.agent.clone_from(agent);
+                task.agent_host = agent.as_ref().and(envelope.host.clone());
                 task.modified_at = Some(envelope.at.clone());
                 task.event_count += 1;
             }

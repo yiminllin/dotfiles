@@ -2,6 +2,13 @@
 fish_add_path -m $HOME/go/bin
 fish_add_path $HOME/.fzf/bin $HOME/.local/bin
 
+if not set -q DOTFILES_HOST; and test -r ~/.config/dotfiles/host
+    set -l host (string collect < ~/.config/dotfiles/host)
+    if string match -qr '^[a-z0-9]+(-[a-z0-9]+)*$' -- "$host"
+        set -gx DOTFILES_HOST "$host"
+    end
+end
+
 ################################################################################
 # Theme (optional: comment out if you prefer default)
 ################################################################################

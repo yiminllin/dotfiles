@@ -147,6 +147,52 @@ fn check_plugins(
     Ok(())
 }
 
+fn check_notes(report: &mut Report, home: &Path, host: &str) {
+    let config = home.join(".config/dotfiles");
+    let enabled = fs::read_to_string(config.join("notes-sync")).unwrap_or_default();
+    if matches!(enabled.trim(), "" | "disabled") {
+        println!("Notes sync: disabled");
+        return;
+    }
+    report.section("Notes sync");
+    let matches = enabled.trim() == host
+        && fs::read_to_string(config.join("host")).is_ok_and(|name| name.trim() == host);
+    report.check(matches, format!("Configured for {host}"));
+    let path = home
+        .join(".local/state/notes-sync")
+        .join(host)
+        .join("status.json");
+    let status: serde_json::Value = fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let recent = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age.as_secs() < 13 * 3600));
+    let last = status["last_sync"].as_str();
+    report.check(
+        recent && last.is_some(),
+        format!("Last sync: {}", last.unwrap_or("never")),
+    );
+    if let Some(error) = status["error"].as_str() {
+        report.check(false, error);
+    }
+    if let Some(copies) = status["conflicts"].as_array() {
+        for copy in copies.iter().filter_map(|v| v.as_str()) {
+            if home.join("notes").join(copy).is_file() {
+                println!("  Preserved conflict: {copy}");
+            }
+        }
+    }
+    if host == "home-fedora" && config.join("pi-consolidate").is_file() {
+        let last = status["last_consolidation"].as_str();
+        report.check(
+            last.is_some(),
+            format!("Last proposal check: {}", last.unwrap_or("never")),
+        );
+    }
+}
+
 pub fn run(platform: &Platform, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
     let Platform { home, repo, .. } = platform;
     let minimal = setup == Setup::Minimal;
@@ -157,6 +203,14 @@ pub fn run(platform: &Platform, setup: Setup, manifest: &Manifest) -> Result<Exi
     };
     println!("Setup: {}", if minimal { "minimal" } else { "full" });
     let mut report = Report::default();
+    match crate::host::current(home) {
+        Ok(Some(name)) => {
+            println!("Host: {name}");
+            check_notes(&mut report, home, &name);
+        }
+        Ok(None) => println!("Host: not configured (~/.config/dotfiles/host)"),
+        Err(err) => println!("Host: invalid ({err})"),
+    }
     check_commands(&mut report, home, minimal, manifest);
     check_links(&mut report, home, repo, &config_root, minimal);
     check_plugins(&mut report, home, &config_root, minimal)?;

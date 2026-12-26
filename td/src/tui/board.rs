@@ -55,6 +55,9 @@ pub(super) struct Sessions {
 
 impl Board {
     pub(super) fn rank(&self, task: &Task) -> Rank {
+        if task.remote_agent().is_some() {
+            return Rank::Offline;
+        }
         let Some(link) = &task.agent else {
             return Rank::Unlinked;
         };
@@ -119,7 +122,10 @@ impl Sessions {
         Some(order)
     }
 
-    fn runtime(&self, task: &Task) -> Agent<'_> {
+    fn runtime<'a>(&'a self, task: &'a Task) -> Agent<'a> {
+        if let Some(host) = task.remote_agent() {
+            return Agent::Remote(host);
+        }
         let Some(link) = &task.agent else {
             return Agent::Unlinked;
         };
@@ -341,6 +347,7 @@ struct Card {
 // A missing snapshot is not evidence that the linked session is offline.
 #[derive(Clone, Copy)]
 enum Agent<'a> {
+    Remote(&'a str),
     Unlinked,
     Offline,
     Unknown,
@@ -351,6 +358,7 @@ enum Agent<'a> {
 impl Agent<'_> {
     fn compact_marker(self) -> Option<&'static str> {
         match self {
+            Self::Remote(_) => Some("·"),
             Self::Unlinked => Some(icon("status", "unlinked")),
             Self::Offline => Some(icon("status", "offline")),
             Self::Live(session) if session.dimmed => Some(icon("actions", "dimmed")),
@@ -375,6 +383,14 @@ impl Agent<'_> {
             )
         };
         match self {
+            Self::Remote(host) => {
+                let color = paper_color("muted", Color::DarkGray);
+                (
+                    format!("{} {host}", agent::host_icon(host)),
+                    color,
+                    Style::default().fg(color),
+                )
+            }
             Self::Unlinked | Self::Offline => {
                 let label = if matches!(self, Self::Offline) {
                     format!("{} OFFLINE", icon("status", "offline"))
@@ -438,6 +454,10 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
     } else {
         format!("{icon} {title}")
     };
+    let label = match &task.agent_host {
+        Some(host) => format!("{} {label}", agent::host_icon(host)),
+        None => label,
+    };
     let (status, color, _) = agent.status();
     let disabled = paper_color("disabled", Color::DarkGray);
     let (marker, fg) = match agent.compact_marker() {
@@ -459,6 +479,13 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
     let mut lines = Vec::new();
     let (label, _, style) = agent.status();
     let mut meta = Line::from(Span::styled(format!("{label:<10}"), style));
+    if let Some(host) = task
+        .agent_host
+        .as_deref()
+        .filter(|_| task.remote_agent().is_none())
+    {
+        meta.push_span(format!(" {}", agent::host_icon(host)));
+    }
     if dim {
         meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
     }

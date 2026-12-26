@@ -1,4 +1,5 @@
 mod doctor;
+mod host;
 mod install;
 mod manifest;
 mod packages;
@@ -15,7 +16,7 @@ use packages::{check, cmd, Platform};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const USAGE: &str =
-    "usage: dotfiles doctor | restow [pi] | install [--minimal | GROUP] | update | sync";
+    "usage: dotfiles doctor | restow [pi] | install [--minimal] [--host NAME] | install GROUP | update | sync";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Setup {
@@ -116,14 +117,24 @@ fn main() -> Result<ExitCode> {
         ["doctor"] => return doctor::run(&platform, Setup::detect(&platform)?, &manifest),
         ["restow", "pi"] => return stow::restow_pi(home),
         ["restow"] => return stow::restow(home, Setup::detect(&platform)?, &manifest),
-        ["install"] => install::install(&platform, Setup::Full, &manifest)?,
-        ["install", "--minimal"] => install::install(&platform, Setup::Minimal, &manifest)?,
         ["install", name] if !name.starts_with('-') => {
             let group = manifest
                 .optional
                 .get(*name)
                 .ok_or_else(|| format!("unknown optional group: {name}"))?;
             install::optional(&platform, group)?;
+        }
+        ["install"] | ["install", "--host", _] => {
+            host::setup(home, args.get(2).copied())?;
+            install::install(&platform, Setup::Full, &manifest)?;
+            // Plugins and the first scheduled sync may still be pending.
+            if doctor::run(&platform, Setup::Full, &manifest)? != ExitCode::SUCCESS {
+                eprintln!("Install complete. Review the doctor report above.");
+            }
+        }
+        ["install", "--minimal"] | ["install", "--minimal", "--host", _] => {
+            host::setup(home, args.get(3).copied())?;
+            install::install(&platform, Setup::Minimal, &manifest)?;
         }
         ["update"] => {
             if Setup::detect(&platform)? != Setup::Full {

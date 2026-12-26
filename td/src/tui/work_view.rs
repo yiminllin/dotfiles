@@ -138,6 +138,11 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
 
     frame.render_widget(Paragraph::new(tab_lines), tabs_area);
     let mut scope = project_heading(app.project);
+    if app.path.is_dir() {
+        if let Some(host) = crate::data::local_host() {
+            scope = format!("{} {host}  {scope}", agent::host_icon(host));
+        }
+    }
     let category = app
         .work_category
         .map(WorkCategory::label)

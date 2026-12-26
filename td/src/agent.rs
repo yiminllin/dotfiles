@@ -15,6 +15,7 @@ pub(crate) use review_worktree::Cleanup;
 
 fn has_session(task: &Task, session: &str) -> bool {
     task.status != TaskStatus::Deleted
+        && task.remote_agent().is_none()
         && task
             .agent
             .as_ref()
@@ -76,9 +77,17 @@ impl AgentSession {
     }
 }
 
+fn require_local(task: &Task) -> Result<()> {
+    if let Some(host) = task.remote_agent() {
+        bail!("Pi agent belongs to {host}; open it there");
+    }
+    Ok(())
+}
+
 pub fn save_link(path: &Path, id: Uuid, agent: Option<AgentSession>) -> Result<()> {
+    let tasks = load_tasks(path)?;
+    require_local(tasks.get(&id).context("task not found")?)?;
     if let Some(agent) = &agent {
-        let tasks = load_tasks(path)?;
         if let Some(other) = tasks
             .values()
             .find(|task| task.id != id && has_session(task, &agent.session_id))
@@ -252,6 +261,7 @@ pub(crate) fn open_quick_review(
     if std::env::var_os("TMUX").is_none() {
         bail!("Quick review needs tmux; run td inside a tmux session");
     }
+    require_local(task)?;
     let root = match &task.agent {
         Some(agent)
             if agent.worktree.is_dir()
@@ -444,6 +454,9 @@ fn window_has_other_session(sessions: &[RunningSession], window: &str, session_i
 }
 
 pub fn close_target(task: &Task) -> Result<Option<CloseTarget>> {
+    if task.remote_agent().is_some() {
+        return Ok(None);
+    }
     let Some(agent) = &task.agent else {
         return Ok(None);
     };
@@ -558,7 +571,8 @@ pub(crate) fn review_cleanup(
     task: &Task,
     target: Option<&CloseTarget>,
 ) -> Result<Option<Cleanup>> {
-    if review_pr(task).is_none()
+    if task.remote_agent().is_some()
+        || review_pr(task).is_none()
         || matches!(target, Some(CloseTarget::Pane(_)))
         || std::env::var_os("TMUX").is_none()
     {
@@ -625,6 +639,7 @@ pub(crate) fn finish_review(path: &Path, encoded: &str) -> Result<()> {
     } = serde_json::from_str(encoded)?;
     let tasks = load_tasks(path)?;
     let task = tasks.get(&task).context("review task is missing")?;
+    require_local(task)?;
     if task.status != TaskStatus::Completed
         || !matches!(target, CloseTarget::Window(_) | CloseTarget::Review { .. })
         || task.agent.as_ref().map(|agent| &agent.worktree) != Some(&cleanup.root)
@@ -712,6 +727,7 @@ pub(crate) fn open_with_status(
     name: Option<String>,
     preparing: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
+    require_local(task)?;
     if std::env::var_os("TMUX").is_none() {
         bail!("Open agent needs tmux; run td inside a tmux session");
     }

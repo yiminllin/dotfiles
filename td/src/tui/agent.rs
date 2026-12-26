@@ -7,6 +7,14 @@ pub(super) struct Sessions {
     checked_at: Option<std::time::Instant>,
 }
 
+pub(super) fn host_icon(host: &str) -> &'static str {
+    match host.split('-').next() {
+        Some("work") => icon("td_projects", "work"),
+        Some("home") => "󰋜",
+        _ => "·",
+    }
+}
+
 impl Sessions {
     pub(super) fn refresh(&mut self, has_links: bool) -> bool {
         if !has_links {
@@ -27,6 +35,10 @@ impl Sessions {
     }
 
     pub(super) fn cell(&self, task: &crate::data::Task) -> Cell<'static> {
+        if let Some(host) = task.remote_agent() {
+            return Cell::from(format!("{} ·", host_icon(host)))
+                .style(Style::default().fg(paper_color("muted", Color::DarkGray)));
+        }
         let (label, color) = match &task.agent {
             None => return Cell::default(),
             Some(agent)
@@ -43,7 +55,15 @@ impl Sessions {
                 paper_color("amber", Color::Rgb(150, 105, 40)),
             ),
         };
-        Cell::from(label).style(Style::default().fg(color).add_modifier(Modifier::BOLD))
+        let mut line = Line::default();
+        if let Some(host) = &task.agent_host {
+            line.push_span(format!("{} ", host_icon(host)));
+        }
+        line.push_span(Span::styled(
+            label,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+        Cell::from(line)
     }
 }
 
@@ -95,6 +115,11 @@ pub(super) fn begin(app: &mut App, configure: bool) {
             },
             agent.session_id.clone(),
         ];
+    }
+    if let Some(host) = task.remote_agent() {
+        app.agent_form.error = format!("Pi agent belongs to {host}; open it there. Esc to close.");
+        app.mode = Mode::Agent;
+        return;
     }
     app.agent_form.focus(0);
     if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
@@ -242,6 +267,15 @@ pub(super) fn paste(app: &mut App, value: &str) {
 }
 
 pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
+    if app
+        .selected_task()
+        .is_some_and(|view| view.task.remote_agent().is_some())
+    {
+        if key == KeyCode::Esc {
+            app.mode = Mode::Normal;
+        }
+        return Ok(());
+    }
     let linked = app
         .selected_task()
         .filter(|view| view.task.agent.is_some())
@@ -459,6 +493,12 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
         Some(CloseTarget::Review { .. }) => " Done + close review and Pi windows? ",
         Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
         None if app.review_cleanup.is_some() => " Done + remove worktree? ",
+        None if app
+            .selected_task()
+            .is_some_and(|view| view.task.remote_agent().is_some()) =>
+        {
+            " Done? Remote agent may still run "
+        }
         None => " Mark Done? ",
     };
     let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);

@@ -19,6 +19,62 @@ fn td(path: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn host_logs_share_tasks_but_not_agent_control() {
+    let dir = tempdir().unwrap();
+    let run = |host: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_td"))
+            .env("HOME", dir.path())
+            .env("DOTFILES_HOST", host)
+            .env_remove("TD_EVENTS_PATH")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let id = String::from_utf8(run("work-fs", &["add", "shared"]).stdout).unwrap();
+    let id = id.trim();
+    let link = [
+        "agent",
+        id,
+        "--worktree",
+        dir.path().to_str().unwrap(),
+        "--link-only",
+    ];
+    assert!(run("work-fs", &link).status.success());
+    let logs = dir.path().join("notes/todo");
+    let work = fs::read(logs.join("work-fs.jsonl")).unwrap();
+    let remote = run("home-mac", &["agent", id]);
+    assert!(!remote.status.success());
+    assert!(String::from_utf8_lossy(&remote.stderr).contains("work-fs"));
+    assert!(!run("home-mac", &["agent", id, "--unlink"]).status.success());
+    assert!(run("home-mac", &["done", id]).status.success());
+    assert_eq!(work, fs::read(logs.join("work-fs.jsonl")).unwrap());
+    assert!(!logs.join("events.jsonl").exists());
+    let event: Value =
+        serde_json::from_slice(&fs::read(logs.join("home-mac.jsonl")).unwrap()).unwrap();
+    assert_eq!(event["clock"], 3);
+    let task: Value = serde_json::from_slice(&run("work-fs", &["show", id]).stdout).unwrap();
+    assert_eq!(task["agent_host"], "work-fs");
+    assert_eq!(task["status"], "completed");
+
+    // Two offline edits observe the same clock, then arrive in either order.
+    let home_log = logs.join("home-mac.jsonl");
+    let home_before = fs::read(&home_log).unwrap();
+    assert!(run("home-mac", &["edit", id, "--description", "home"])
+        .status
+        .success());
+    let home_after = fs::read(&home_log).unwrap();
+    fs::write(&home_log, home_before).unwrap();
+    assert!(run("work-fs", &["edit", id, "--description", "work"])
+        .status
+        .success());
+    fs::write(&home_log, home_after).unwrap();
+    for host in ["home-mac", "work-fs"] {
+        let view: Value = serde_json::from_slice(&run(host, &["show", id]).stdout).unwrap();
+        assert_eq!(view["description"], "work");
+    }
+}
+
+#[test]
 fn edits_and_clears_fields_then_completes_a_task() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("events.jsonl");
