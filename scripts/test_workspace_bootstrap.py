@@ -244,6 +244,46 @@ fi""",
         # VERIFY: No login was attempted.
         self.assertFalse((self.home / "signed-in").exists())
 
+    @unittest.skipUnless(shutil.which("stow"), "requires GNU Stow")
+    def test_restow_pi_import(self):
+        self.existing_notes()
+        self.git(self.notes, "remote", "set-url", "origin", URL)
+        package = self.repo / "pi"
+        (package / ".pi/agent").mkdir(parents=True)
+        shutil.copy(ROOT / "pi/.stow-local-ignore", package)
+        (package / ".pi/agent/APPEND_SYSTEM.md").touch()
+        host = self.env["DOTFILES_HOST"]
+        relative = Path("pi-memory/hosts") / host / "projects/demo/MEMORY.md"
+        source = self.home / ".pi/agent/projects-memory"
+        (source / "demo").mkdir(parents=True)
+        (source / "demo/MEMORY.md").write_text("local")
+        (self.notes / "doc.md").write_text("unrelated edit")
+        seed = self.home / "seed"
+        (seed / relative).parent.mkdir(parents=True)
+        (seed / relative).write_text("remote")
+        self.git(seed, "add", ".")
+        self.git(seed, "commit", "-qm", "remote project")
+        restow = (self.install[0], "restow", "pi")
+        self.stub("pgrep", "exit 1")
+
+        # Refresh before copying. A remote collision must leave both versions intact.
+        self.assertNotEqual(self.run_setup(*restow, terminal=False), 0)
+        self.assertFalse(source.is_symlink())
+        self.assertEqual((source / "demo/MEMORY.md").read_text(), "local")
+        self.assertEqual((self.notes / relative).read_text(), "remote")
+        (source / "demo").rename(source / "other")
+        self.assertEqual(self.run_setup(*restow, terminal=False), 0)
+        self.assertEqual(source.resolve(), (self.notes / relative).parents[1].resolve())
+        self.assertEqual((source / "other/MEMORY.md").read_text(), "local")
+        self.assertEqual((self.notes / "doc.md").read_text(), "unrelated edit")
+        self.assertTrue((source.parent / "hermes-memory-config.json").is_symlink())
+
+        # Once linked, restow works offline and never enables sync or starts login.
+        self.git(self.notes, "remote", "set-url", "origin", "git@github.com:yiminllin/notes.git")
+        self.assertEqual(self.run_setup(*restow, terminal=False), 0)
+        self.assertFalse((self.home / ".config/dotfiles/notes-sync").exists())
+        self.assertFalse((self.home / "signed-in").exists())
+
     def test_pi_login(self):
         # SETUP: Pi starts without a login.
         setup = ("bash", "scripts/setup_pi_login.sh")

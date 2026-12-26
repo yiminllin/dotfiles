@@ -82,29 +82,6 @@ fn check_pi(report: &mut Report, provider: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_links(report: &mut Report, home: &Path, repo: &Path, config_root: &Path, minimal: bool) {
-    let mut errors = vec![];
-    let mut total = 0;
-    let mut check = |base: &Path, package: &str, file: &str| {
-        let expected = base.join(package).join(file);
-        // Stow can link a whole directory instead of individual files.
-        total += 1;
-        if home.join(file).canonicalize().ok().as_ref() != Some(&expected) {
-            errors.push(format!("~/{file} → expected {}", expected.display()));
-        }
-    };
-    for (package, file) in Setup::LINKS {
-        check(config_root, package, file);
-    }
-    check(config_root, "nvim", ".config/nvim/nvim-pack-lock.json");
-    check(repo, "paper", ".config/paper/fish.fish");
-    if !minimal {
-        check(repo, "kitty", ".config/kitty/kitty.conf");
-        check(repo, "pi", ".pi/agent/APPEND_SYSTEM.md");
-    }
-    report.group("Config links", total, errors, "→ dotfiles restow");
-}
-
 fn check_plugins(
     report: &mut Report,
     home: &Path,
@@ -323,7 +300,7 @@ fn workspace(report: &mut Report, platform: &Platform, host: &str) -> Result<()>
             }
         }
         if memory.values().any(|e| !e.is_null()) {
-            report.detail("→ Check ~/notes, close Pi and rerun ./bootstrap");
+            report.detail("→ Check ~/notes, close Pi and run dotfiles restow pi");
         }
     } else {
         report.check("Pi memory", false, "Cannot inspect workspace");
@@ -365,7 +342,8 @@ pub fn run(
     }
     report.section("workspace", "shell", "Environment");
     check_commands(&mut report, home, minimal, manifest);
-    check_links(&mut report, home, repo, &config_root, minimal);
+    let (total, errors) = crate::config::links(platform, Some(setup));
+    report.group("Config links", total, errors, "→ dotfiles restow");
     check_plugins(&mut report, home, &config_root, minimal)?;
     Ok(report)
 }

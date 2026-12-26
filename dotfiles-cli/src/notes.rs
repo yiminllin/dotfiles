@@ -7,46 +7,89 @@ use crate::{
 };
 use std::{env, fs, io::Write, os::unix::fs::symlink, path::Path};
 
-pub fn setup_pi_memory(runner: &Runner, home: &Path, import_local: bool) -> Result<()> {
-    let host = host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
-    let mut setup = cmd("python3 scripts/setup_pi_memory.py --host");
-    setup.arg(host);
-    if import_local {
-        setup.arg("--import-local");
-    }
-    runner.check(&mut setup)
+fn local_projects(home: &Path) -> bool {
+    let projects = env::var_os("PI_CODING_AGENT_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".pi/agent"))
+        .join("projects-memory");
+    projects.is_dir() && !projects.is_symlink()
 }
 
-fn access_notes(runner: &Runner, platform: &Platform, fetch: bool) -> Result<()> {
+pub fn setup_pi_memory(runner: &Runner, platform: &Platform, installing: bool) -> Result<String> {
+    let home = &platform.home;
+    let host = host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
+    let mut setup = cmd("python3 -B scripts/setup_pi_memory.py --host");
+    setup.arg(&host);
+    if local_projects(home) {
+        if !supported(platform, &host)? {
+            return Err(
+                "Cannot import Pi projects. Check the host and ~/.config/dotfiles/notes-sync."
+                    .into(),
+            );
+        }
+        // Full install already refreshed notes in the GitHub stage.
+        if !installing {
+            validate(&home.join("notes"))?;
+            access_notes(runner, platform, Access::Import)?;
+        }
+        setup.arg("--import-local");
+    }
+    runner.check(&mut setup)?;
+    Ok(host)
+}
+
+#[derive(PartialEq)]
+enum Access {
+    Probe,
+    Pull,
+    Import,
+}
+
+fn access_notes(runner: &Runner, platform: &Platform, mode: Access) -> Result<()> {
     let notes = platform.home.join("notes");
-    let args = if fetch {
-        "git fetch --no-tags origin refs/heads/main"
-    } else {
+    let args = if mode == Access::Probe {
         "git ls-remote --exit-code origin refs/heads/main"
+    } else {
+        if !output(&mut git(&notes, "git diff --cached --name-only"))?.is_empty() {
+            return Err("Resolve staged changes in ~/notes before importing Pi memory.".into());
+        }
+        "git fetch --no-tags origin refs/heads/main"
     };
     let mut access = git(&notes, args);
     access
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
         .env("LC_ALL", "C");
     let result = access.output()?;
-    if result.status.success() {
-        return Ok(());
+    if !result.status.success() {
+        let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+        if ![
+            "repository not found",
+            "permission denied (publickey",
+            "authentication failed",
+            "could not read username",
+            "could not read password",
+        ]
+        .iter()
+        .any(|msg| error.contains(msg))
+        {
+            return Err("Could not reach notes on origin/main. Check the network and Git remote. No login attempted.".into());
+        }
+        if mode == Access::Import {
+            return Err(
+                "Cannot access notes. Run dotfiles install notes to set up GitHub access.".into(),
+            );
+        }
+        github::connect(runner, platform, false)?;
+        runner.check(&mut access)?;
     }
-    let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
-    if ![
-        "repository not found",
-        "permission denied (publickey",
-        "authentication failed",
-        "could not read username",
-        "could not read password",
-    ]
-    .iter()
-    .any(|msg| error.contains(msg))
-    {
-        return Err("Could not reach notes on origin/main. Check the network and Git remote. No login attempted.".into());
+    if mode != Access::Probe {
+        runner.check(&mut git(
+            &notes,
+            "git merge --ff-only --no-autostash --no-overwrite-ignore FETCH_HEAD",
+        ))?;
     }
-    github::connect(runner, platform, false)?;
-    runner.check(&mut access)
+    Ok(())
 }
 
 fn validate(notes: &Path) -> Result<()> {
@@ -61,20 +104,27 @@ fn validate(notes: &Path) -> Result<()> {
     Ok(())
 }
 
+fn supported(platform: &Platform, name: &str) -> Result<bool> {
+    match (platform.os, host::scheduler(name)) {
+        (Os::Mac, Some(Scheduler::Launchd))
+        | (Os::Debian | Os::Fedora, Some(Scheduler::Systemd | Scheduler::Tmux)) => (),
+        _ => return Ok(false),
+    }
+    for file in ["host", "notes-sync"] {
+        let path = platform.home.join(".config/dotfiles").join(file);
+        if path.try_exists()? && fs::read_to_string(path)?.trim() != name {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // Prepare before Stow creates the host's memory directory. Enable only after installation.
 pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Option<String>> {
     let home = &platform.home;
     let name = host::current(home)?.ok_or("Set the dotfiles host first")?;
-    match (platform.os, host::scheduler(&name)) {
-        (Os::Mac, Some(Scheduler::Launchd))
-        | (Os::Debian | Os::Fedora, Some(Scheduler::Systemd | Scheduler::Tmux)) => (),
-        _ => return Ok(None),
-    }
-    for file in ["host", "notes-sync"] {
-        let path = home.join(".config/dotfiles").join(file);
-        if path.try_exists()? && fs::read_to_string(path)?.trim() != name {
-            return Ok(None);
-        }
+    if !supported(platform, &name)? {
+        return Ok(None);
     }
     if !home.join("dotfiles/scripts/notes_sync.py").is_file() {
         return Err("Notes sync requires ~/dotfiles/scripts/notes_sync.py".into());
@@ -86,24 +136,13 @@ pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Optio
         return Ok(Some(name));
     }
     validate(&notes)?;
-    // A first project import needs the remote host tree, even with unrelated local edits.
-    let projects = env::var_os("PI_CODING_AGENT_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".pi/agent"))
-        .join("projects-memory");
-    let importing = full && projects.is_dir() && !projects.is_symlink();
-    if importing || output(&mut git(&notes, "git status --porcelain"))?.is_empty() {
-        if importing && !output(&mut git(&notes, "git diff --cached --name-only"))?.is_empty() {
-            return Err("Resolve staged changes in ~/notes before importing Pi memory.".into());
-        }
-        access_notes(runner, platform, true)?;
-        runner.check(&mut git(
-            &notes,
-            "git merge --ff-only --no-autostash --no-overwrite-ignore FETCH_HEAD",
-        ))?;
+    if (full && local_projects(home))
+        || output(&mut git(&notes, "git status --porcelain"))?.is_empty()
+    {
+        access_notes(runner, platform, Access::Pull)?;
         runner.progress.record("GitHub: notes fetched");
     } else {
-        access_notes(runner, platform, false)?;
+        access_notes(runner, platform, Access::Probe)?;
         runner.progress.record("GitHub: notes access verified");
         runner
             .progress

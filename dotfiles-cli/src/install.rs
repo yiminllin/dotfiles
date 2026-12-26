@@ -3,7 +3,7 @@ mod tools;
 use crate::command::{cmd, Runner};
 use crate::manifest::Manifest;
 use crate::packages::{find, install_group, Os, Package, Platform};
-use crate::{doctor, host, notes, stow, Result, Setup};
+use crate::{config::Config, doctor, host, notes, Result, Setup};
 use std::{env, fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::ExitCode};
 pub use tools::{language_servers, local_tools};
 
@@ -217,10 +217,7 @@ fn enable_notes(installer: &mut Installer) -> Result<()> {
 fn configure(installer: &mut Installer) -> Result<()> {
     let runner = &installer.runner;
     let platform = installer.platform;
-    if installer.manifest.stow.full.iter().any(|name| name == "pi") {
-        notes::setup_pi_memory(runner, &platform.home, installer.notes_host.is_some())?;
-    }
-    stow::install_full(runner, &platform.home, installer.manifest)?;
+    Config::Install(Setup::Full).apply(runner, platform, installer.manifest)?;
     if platform.os == Os::Fedora {
         runner.check(
             cmd("sudo ln -sfn")
@@ -234,7 +231,7 @@ fn configure(installer: &mut Installer) -> Result<()> {
 fn minimal(ctx: &mut Installer) -> Result<()> {
     let (runner, home) = (&ctx.runner, &ctx.platform.home);
     tools::fzf(runner, home)?;
-    stow::install_minimal(runner, home, ctx.manifest)?;
+    Config::Install(Setup::Minimal).apply(runner, ctx.platform, ctx.manifest)?;
     if find("delta").is_some() {
         runner.check(&mut cmd("git config --global core.pager delta"))?;
     }

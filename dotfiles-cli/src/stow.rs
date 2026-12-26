@@ -1,11 +1,13 @@
 use crate::command::{cmd, output, Runner};
-use crate::{manifest::Manifest, run, Result, Setup};
-use std::{env, fs, path::Path, process::ExitCode};
+use crate::{manifest::Manifest, Result};
+use std::{env, fs, path::Path};
 
-pub fn restow_pi(home: &Path) -> Result<ExitCode> {
-    run(cmd("stow --no-folding --restow --target")
-        .arg(home)
-        .arg("pi"))
+pub fn restow_pi(runner: &Runner, home: &Path) -> Result<()> {
+    runner.check(
+        cmd("stow --no-folding --restow --target")
+            .arg(home)
+            .arg("pi"),
+    )
 }
 
 fn mounted_gitconfig(home: &Path) -> bool {
@@ -19,11 +21,7 @@ fn no_folding(package: &str) -> bool {
     matches!(package, "fish" | "pi")
 }
 
-pub fn restow(runner: &Runner, home: &Path, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
-    if setup == Setup::Minimal {
-        stow_minimal(runner, home, manifest)?;
-        return Ok(ExitCode::SUCCESS);
-    }
+pub fn restow_full(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
     let (local, other): (Vec<_>, Vec<_>) = manifest.stow.full.iter().partition(|p| no_folding(p));
 
     if !local.is_empty() {
@@ -41,10 +39,10 @@ pub fn restow(runner: &Runner, home: &Path, setup: Setup, manifest: &Manifest) -
     // Add missing packages before Stow 2.3 can fold a partially linked .config.
     stow.args(other);
     runner.check(&mut stow)?;
-    run(stow.arg("--restow"))
+    runner.check(stow.arg("--restow"))
 }
 
-fn stow_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
+pub fn stow_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
     // Restore both .config entries before Stow can fold the directory into Paper.
     for package in &manifest.stow.minimal {
         let mut stow = cmd("stow --restow -d lightweight -t");

@@ -21,12 +21,12 @@ def read_json(path):
     return {}
 
 
-def memory(paths):
+def memory(paths, *, check_shared=True):
     settings = read_json(paths.generated)
     database = paths.state / "sessions.db"
     projects = paths.store / "projects"
     skills = paths.root / "skills"
-    issues = {"Global memory": None, "Shared knowledge": None}
+    issues = {"Global memory": None}
 
     issues["Pi templates"] = None
     defaults = {} if DEFAULTS.is_symlink() else read_json(DEFAULTS)
@@ -49,9 +49,11 @@ def memory(paths):
         issues["Global memory"] = f"Expected memoryDir: {paths.store}"
     if settings and settings.get("projectsMemoryDir") != "projects-memory":
         issues["Hermes configuration"] = "Expected projectsMemoryDir: projects-memory"
-    shared = paths.root / "shared"
-    if not all((shared / name).is_file() for name in ("preferences.md", "knowledge.md")):
-        issues["Shared knowledge"] = f"Check preferences.md and knowledge.md in {shared}"
+    if check_shared:
+        shared = paths.root / "shared"
+        issues["Shared knowledge"] = None
+        if not all((shared / name).is_file() for name in ("preferences.md", "knowledge.md")):
+            issues["Shared knowledge"] = f"Check preferences.md and knowledge.md in {shared}"
     return issues
 
 
@@ -96,7 +98,8 @@ def notes(home, host):
 if __name__ == "__main__":
     home, host = Path.home(), sys.argv[1]
     paths = Paths(home, host)
-    result = {"memory": memory(paths)}
+    verify = sys.argv[2:] == ["verify"]
+    result = {"memory": memory(paths, check_shared=not verify)}
     local = paths.agent / "settings.json"
     provider = None if local.is_symlink() else read_json(local).get("defaultProvider")
     result["memory"]["Pi settings"] = None
@@ -104,6 +107,11 @@ if __name__ == "__main__":
         result["provider"] = provider
     else:
         result["memory"]["Pi settings"] = f"Expected local settings with a default provider: {local}"
+    if verify:
+        errors = [error for error in result["memory"].values() if error]
+        if errors:
+            raise SystemExit("\n".join(errors))
+        sys.exit(0)
     if sys.argv[2:] == ["notes"]:
         result["notes"] = notes(home, host)
     print(json.dumps(result))

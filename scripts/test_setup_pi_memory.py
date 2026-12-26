@@ -153,7 +153,7 @@ class MemorySetupTest(unittest.TestCase):
             (source / name).write_bytes(b"local lock")
         before = setup.fingerprint(source)
         with self.assertRaisesRegex(SystemExit, "Refusing to replace"):
-            setup.setup(self.home, "work-mac")  # Restow must not migrate.
+            setup.setup(self.home, "work-mac")  # No import without a prepared destination.
 
         # Simulate an interruption after copying but before linking.
         closed.side_effect = [None, SystemExit("interrupted")]

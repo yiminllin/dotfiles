@@ -105,13 +105,15 @@ then run `dotfiles restow pi` from `~/dotfiles`.
 Clone notes first. Each host writes Hermes Markdown and project skills in
 `~/notes/pi-memory/hosts/<host>/`. Global skills stay in `~/notes/pi-memory/skills/`.
 The SQLite index and generated config stay under `~/.local/state/pi-memory/hosts/<host>/`.
-If you have a local `~/.pi/agent/projects-memory/` directory, close Pi before full bootstrap.
-Bootstrap updates notes, copies project memories and skills into the host store, verifies them,
-and links the original path to the store. It keeps the original directory under
-`~/.pi/agent/.pi-memory-backup-*/`. Identical files are reused. Conflicts stop the import.
+If `~/.pi/agent/projects-memory/` is a real directory, close Pi before applying configuration.
+Full bootstrap, full-profile sync and restow, and `dotfiles restow pi` import local projects on supported hosts.
+Before import, setup fast-forwards `~/notes`, checks for conflicts, copies and verifies the files,
+then links the host store. It keeps the original directory under `~/.pi/agent/.pi-memory-backup-*/`.
+Staged notes changes or conflicting files stop the import. Restow requires an existing notes checkout
+for import. It never starts login or enables automatic sync. Once linked, restow works offline.
 Setup backs up an unchanged Hermes template only if no legacy data is present. If the tracked template links to this host's generated configuration, setup verifies it against the committed template before restoring the file and linking the agent configuration.
 For the original notes-backed setup, close all Pi sessions and run
-`python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow never migrates data.
+`python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow does not convert this legacy layout.
 See [shared knowledge](pi/.pi/agent/extensions/shared-knowledge/README.md) for the proposal process.
 Check Pi offline with `pi --offline --version`.
 The pre-push hook requires Pi and blocks if inventory verification fails or `PLUGINS.md` needs a commit.
@@ -155,7 +157,7 @@ Run these commands from `~/dotfiles`. To rebuild only the CLI, run
 | Command | Action |
 | --- | --- |
 | `dotfiles doctor` | Check local workspace health without changes. Show scheduler status, the last successful sync, Pi memory, tools, links and plugins. Expand failures with repair steps. |
-| `dotfiles restow` | Reapply the active setup. Use `dotfiles restow pi` for Pi config and memory only. |
+| `dotfiles restow` | Reapply and verify the active configuration. Use `dotfiles restow pi` for Pi configuration and memory only. |
 | `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
 | `dotfiles install notes` | Prepare the private notes checkout and enable [automatic sync](#notes-sync). |
 | `dotfiles update` | Update OS packages, Rust, Go tools, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |

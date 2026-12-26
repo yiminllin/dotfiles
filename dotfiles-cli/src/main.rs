@@ -1,4 +1,5 @@
 mod command;
+mod config;
 mod doctor;
 mod github;
 mod host;
@@ -9,13 +10,10 @@ mod packages;
 mod progress;
 mod stow;
 
-use std::{
-    env,
-    path::Path,
-    process::{Command, ExitCode},
-};
+use std::{env, path::Path, process::ExitCode};
 
 use command::{cmd, Runner};
+use config::Config;
 use install::Install;
 use manifest::Manifest;
 use packages::Platform;
@@ -55,20 +53,6 @@ impl Setup {
     }
 }
 
-fn run(command: &mut Command) -> Result<ExitCode> {
-    let status = command
-        .status()
-        .map_err(|err| format!("{command:?}: {err}"))?;
-    Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
-}
-
-fn restow(runner: &Runner, home: &Path, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
-    if setup == Setup::Full && manifest.stow.full.iter().any(|name| name == "pi") {
-        notes::setup_pi_memory(runner, home, false)?;
-    }
-    stow::restow(runner, home, setup, manifest)
-}
-
 fn sync(runner: &Runner, platform: &Platform) -> Result<ExitCode> {
     let home = &platform.home;
     if home.join("dotfiles").canonicalize()? != platform.repo {
@@ -79,10 +63,7 @@ fn sync(runner: &Runner, platform: &Platform) -> Result<ExitCode> {
     runner.check(&mut cmd("git pull --ff-only"))?;
     let manifest = Manifest::load()?;
     runner.progress.current("Config links");
-    let status = restow(runner, home, setup, &manifest)?;
-    if status != ExitCode::SUCCESS {
-        return Ok(status);
-    }
+    Config::Restow(setup).apply(runner, platform, &manifest)?;
 
     if setup == Setup::Full {
         runner.progress.current("CLI tools");
@@ -151,14 +132,9 @@ fn execute() -> Result<ExitCode> {
                 doctor::run(&platform, Setup::detect(&platform)?, &manifest, true)?.summary(),
             )
         }
-        ["restow", "pi"] => {
-            runner.progress.current("Pi links");
-            notes::setup_pi_memory(&runner, home, false)?;
-            return stow::restow_pi(home);
-        }
+        ["restow", "pi"] => Config::Pi.apply(&runner, &platform, &manifest)?,
         ["restow"] => {
-            runner.progress.current("Config links");
-            return restow(&runner, home, Setup::detect(&platform)?, &manifest);
+            Config::Restow(Setup::detect(&platform)?).apply(&runner, &platform, &manifest)?
         }
         ["install", args @ ..] => {
             let (target, requested_host) = match args {
