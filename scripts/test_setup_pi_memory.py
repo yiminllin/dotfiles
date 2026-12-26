@@ -70,6 +70,59 @@ class MemorySetupTest(unittest.TestCase):
         backups = list(state.glob(f"backup-*/{setup.CONFIG}"))
         self.assertEqual([p.read_bytes() for p in backups], [template])
 
+    @patch.object(setup, "check_pi_closed")
+    def test_import_local_projects(self, closed):
+        source = self.agent / "projects-memory"
+        target = self.root / "hosts/work-mac/projects"
+        config = self.agent / setup.CONFIG
+        config.write_bytes(setup.TEMPLATE.read_bytes())
+        for path in (source / "demo/MEMORY.md", source / "demo/skills/test/SKILL.md",
+                     target / "demo/MEMORY.md", target / "remote/MEMORY.md"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"original\r\n")
+        before = setup.fingerprint(source)
+        with self.assertRaisesRegex(SystemExit, "Refusing to replace"):
+            setup.setup(self.home, "work-mac")  # Restow must not migrate.
+
+        # Simulate an interruption after copying but before linking.
+        closed.side_effect = [None, SystemExit("interrupted")]
+        with self.assertRaisesRegex(SystemExit, "interrupted"):
+            setup.setup(self.home, "work-mac", import_local=True)
+        self.assertFalse(source.is_symlink())
+        self.assertFalse(config.is_symlink())
+        self.assertEqual(setup.fingerprint(source), before)
+        closed.side_effect = None
+        for _ in range(2):
+            setup.setup(self.home, "work-mac", import_local=True)
+        self.assertEqual(source.readlink(), target)
+        self.assertEqual(json.loads(config.read_text())["memoryDir"], str(target.parent))
+        backup, = self.agent.glob(".pi-memory-backup-*/projects-memory")
+        self.assertEqual(setup.fingerprint(backup), before)
+        self.assertEqual((target / "remote/MEMORY.md").read_bytes(), b"original\r\n")
+        self.assertEqual((target / "demo/skills/test/SKILL.md").read_bytes(), b"original\r\n")
+
+    def test_local_import_guards(self):
+        source = self.agent / "projects-memory"
+        target = self.store / "projects"
+        for folder in (source / "new", source / "demo", target / "demo"):
+            folder.mkdir(parents=True)
+            (folder / "MEMORY.md").write_text(str(folder))
+        before = setup.fingerprint(target)
+        with patch.object(setup.subprocess, "run") as pgrep:
+            pgrep.return_value.returncode = 0
+            with self.assertRaisesRegex(SystemExit, "Close all Pi"):
+                setup.setup(self.home, "work-fs", import_local=True)
+            pgrep.return_value.returncode = 1
+            with self.assertRaisesRegex(SystemExit, "Conflicting project"):
+                setup.setup(self.home, "work-fs", import_local=True)
+            self.assertEqual(setup.fingerprint(target), before)
+            (source / "demo/MEMORY.md").write_text(str(target / "demo"))
+            (target / "new").symlink_to(self.home)
+            with self.assertRaisesRegex(SystemExit, "Unsafe project"):
+                setup.setup(self.home, "work-fs", import_local=True)
+        self.assertFalse(source.is_symlink())
+        self.assertFalse((self.home / "MEMORY.md").exists())
+
     def test_busy_store(self):
         self.legacy()
         with (self.root / "sessions.db").open("rb"), self.assertRaisesRegex(SystemExit, "idle"):

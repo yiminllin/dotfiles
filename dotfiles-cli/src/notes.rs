@@ -1,6 +1,9 @@
 use crate::command::{self, cmd, output, Runner};
 use crate::packages::{Os, Platform};
-use crate::{host, Result};
+use crate::{
+    host::{self, Scheduler},
+    Result,
+};
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
@@ -8,6 +11,16 @@ use std::{
     path::Path,
     process::Command,
 };
+
+pub fn setup_pi_memory(runner: &Runner, home: &Path, import_local: bool) -> Result<()> {
+    let host = host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
+    let mut setup = cmd("python3 scripts/setup_pi_memory.py --host");
+    setup.arg(host);
+    if import_local {
+        setup.arg("--import-local");
+    }
+    runner.check(&mut setup)
+}
 
 fn clone_notes(runner: &Runner, home: &Path) -> Result<()> {
     let config = home.join(".config/dotfiles");
@@ -105,12 +118,12 @@ fn validate(notes: &Path) -> Result<()> {
 }
 
 // Prepare before Stow creates the host's memory directory. Enable only after installation.
-pub fn prepare(runner: &Runner, platform: &Platform) -> Result<Option<String>> {
+pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Option<String>> {
     let home = &platform.home;
     let name = host::current(home)?.ok_or("Set the dotfiles host first")?;
-    match (platform.os, name.as_str()) {
-        (Os::Mac, "home-mac" | "work-mac")
-        | (Os::Debian | Os::Fedora, "home-fedora" | "work-fs") => (),
+    match (platform.os, host::scheduler(&name)) {
+        (Os::Mac, Some(Scheduler::Launchd))
+        | (Os::Debian | Os::Fedora, Some(Scheduler::Systemd | Scheduler::Tmux)) => (),
         _ => return Ok(None),
     }
     for file in ["host", "notes-sync"] {
@@ -129,14 +142,23 @@ pub fn prepare(runner: &Runner, platform: &Platform) -> Result<Option<String>> {
         return Ok(Some(name));
     }
     validate(&notes)?;
-    if output(&mut git(&notes, "git status --porcelain"))?.is_empty() {
+    // A first project import needs the remote host tree, even with unrelated local edits.
+    let projects = env::var_os("PI_CODING_AGENT_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".pi/agent"))
+        .join("projects-memory");
+    let importing = full && projects.is_dir() && !projects.is_symlink();
+    if importing || output(&mut git(&notes, "git status --porcelain"))?.is_empty() {
+        if importing && !output(&mut git(&notes, "git diff --cached --name-only"))?.is_empty() {
+            return Err("Resolve staged changes in ~/notes before importing Pi memory.".into());
+        }
         runner.check(
             git(&notes, "git fetch --no-tags origin refs/heads/main")
                 .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
         )?;
         runner.check(&mut git(
             &notes,
-            "git merge --ff-only --no-overwrite-ignore FETCH_HEAD",
+            "git merge --ff-only --no-autostash --no-overwrite-ignore FETCH_HEAD",
         ))?;
         runner.progress.record("GitHub: notes fetched");
     } else {
@@ -166,8 +188,8 @@ pub fn enable(runner: &Runner, home: &Path, name: &str) -> Result<()> {
         .progress
         .prompt(|| println!("Enabling automatic notes commits and pushes on {name}."));
     let repo = home.join("dotfiles");
-    match name {
-        "home-fedora" => {
+    match host::scheduler(name).ok_or("Unsupported notes host")? {
+        Scheduler::Systemd => {
             runner.check(
                 cmd("systemctl --user link")
                     .arg(repo.join("systemd/notes-sync.service"))
@@ -188,7 +210,7 @@ pub fn enable(runner: &Runner, home: &Path, name: &str) -> Result<()> {
                 })?;
             }
         }
-        "work-fs" => {
+        Scheduler::Tmux => {
             // Future servers start the watcher from .tmux.conf.
             if cmd("tmux has-session").output()?.status.success() {
                 runner.check(
@@ -197,7 +219,7 @@ pub fn enable(runner: &Runner, home: &Path, name: &str) -> Result<()> {
                 )?;
             }
         }
-        "home-mac" | "work-mac" => {
+        Scheduler::Launchd => {
             let dir = home.join("Library/LaunchAgents");
             fs::create_dir_all(&dir)?;
             let plist = dir.join("local.notes-sync.plist");
@@ -217,7 +239,6 @@ pub fn enable(runner: &Runner, home: &Path, name: &str) -> Result<()> {
                 runner.check(cmd("launchctl bootstrap").arg(domain).arg(plist))?;
             }
         }
-        _ => return Err("Unsupported notes host".into()),
     }
     Ok(())
 }

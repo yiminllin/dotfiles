@@ -39,8 +39,9 @@ check_fish_syntax() {
   command -v fish >/dev/null 2>&1 || return 77
   local file
   while IFS= read -r -d '' file; do
+    [ -f "$file" ] || continue
     fish --no-execute "$file" || return 1
-  done < <(find . -type f -name '*.fish' -not -path './.git/*' -print0)
+  done < <(git ls-files -z --cached --others --exclude-standard -- '*.fish')
 }
 
 check_json() {
@@ -54,9 +55,10 @@ check_json() {
     return 77
   fi
   while IFS= read -r -d '' file; do
-    case "$file" in */node_modules/*|*/.git/*|*/.ruff_cache/*|./pi/.pi/agent/auth.json|./pi/.pi/agent/sessions/*) continue ;; esac
+    [ -f "$file" ] || continue
+    case "$file" in */node_modules/*|pi/.pi/agent/auth.json|pi/.pi/agent/sessions/*) continue ;; esac
     "${parse[@]}" "$file" >/dev/null || return 1
-  done < <(find . \( -path './.git' -o -path './.pi/scratch' \) -prune -o -type f -name '*.json' -print0)
+  done < <(git ls-files -z --cached --others --exclude-standard -- '*.json')
 }
 
 check_lua_parse() {
@@ -87,13 +89,13 @@ with open("setup.toml", "rb") as f:
     packages = tomllib.load(f)["stow"]
 with tempfile.TemporaryDirectory() as target:
     for directory, setup in [(".", "full"), ("lightweight", "minimal")]:
-        subprocess.run(["stow", "--no", "-d", directory, "-t", target, *packages[setup]], check=True)
+        subprocess.run(["stow", "--no", "--no-folding", "-d", directory, "-t", target, *packages[setup]], check=True)
 PY
 }
 
 check_pi_install_sources() {
   grep -q 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' dotfiles-cli/src/packages.rs &&
-    grep -q 'check(&mut pi()?)' dotfiles-cli/src/install.rs
+    grep -q 'check(&mut pi()?)' dotfiles-cli/src/install/tools.rs
 }
 
 check_pi_config() {
@@ -177,8 +179,8 @@ check_pi_safeguards() {
   git check-ignore -q pi/.pi/agent/auth.json || return 1
   git check-ignore -q pi/.pi/agent/sessions/example.json || return 1
   ! git ls-files --error-unmatch pi/.pi/agent/auth.json >/dev/null 2>&1 || return 1
-  grep -q '^\^\\\.pi/agent/auth\\\.json\$$' pi/.stow-local-ignore || return 1
-  grep -q '^\^\\\.pi/agent/sessions' pi/.stow-local-ignore || return 1
+  grep -Fxq '^/\.pi/agent/auth\.json$' pi/.stow-local-ignore || return 1
+  grep -Fxq '^/\.pi/agent/sessions$' pi/.stow-local-ignore || return 1
 }
 
 check_pi_source_references() {

@@ -1,5 +1,5 @@
 use crate::command::{self, cmd, output, Runner};
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, System};
 use crate::Result;
 use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
@@ -134,7 +134,7 @@ impl Platform {
                 continue;
             }
             let label = name.rsplit('/').next().unwrap();
-            runner.tool(label, i, names.len());
+            runner.progress.tool(label, i, names.len());
             self.install(runner, tool)?;
             if !installed.contains(name) {
                 installed.push(name.clone());
@@ -142,10 +142,41 @@ impl Platform {
             fs::write(&stamp, serde_json::to_vec(&installed)?)?;
         }
         if skipped == names.len() {
-            runner.cached();
+            runner.progress.cached();
         }
         Ok(())
     }
+}
+
+pub fn install_group(runner: &Runner, platform: &Platform, packages: &System) -> Result<()> {
+    let names = match platform.os {
+        Os::Debian => &packages.apt,
+        Os::Fedora => &packages.dnf,
+        Os::Mac => &packages.brew,
+    };
+    let has_casks = platform.os == Os::Mac && !packages.cask.is_empty();
+    if names.is_empty() && !has_casks {
+        return Err("no packages configured for this platform".into());
+    }
+    if !names.is_empty() {
+        platform.install(runner, Package::System(names))?;
+    }
+    if has_casks {
+        platform.install(runner, Package::Cask(&packages.cask))?;
+    }
+    if platform.os == Os::Debian {
+        for name in &packages.optional_apt {
+            if platform
+                .install(runner, Package::System(std::slice::from_ref(name)))
+                .is_err()
+            {
+                runner
+                    .progress
+                    .warning(format_args!("Skipped optional {name}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn go_bin() -> Result<PathBuf> {
@@ -178,7 +209,7 @@ fn tool_name(spec: &str) -> &str {
 fn install_casks(runner: &Runner, names: &[String]) -> Result<()> {
     let installed = output(&mut cmd("brew list --cask -1"))?;
     for (i, name) in names.iter().enumerate() {
-        runner.tool(name, i, names.len());
+        runner.progress.tool(name, i, names.len());
         let upgrade = installed.lines().any(|cask| cask == name);
         let action = if upgrade { "upgrade" } else { "install" };
         let mut brew = cmd("brew");
@@ -187,7 +218,9 @@ fn install_casks(runner: &Runner, names: &[String]) -> Result<()> {
             if upgrade || !existing_font(name, tail) {
                 return false;
             }
-            runner.warning(format_args!("Skipped {name}: font already exists"));
+            runner
+                .progress
+                .warning(format_args!("Skipped {name}: font already exists"));
             true
         })?;
     }
@@ -244,7 +277,7 @@ pub fn pi() -> Result<Command> {
 }
 
 fn update_one(runner: &Runner, label: &str, command: &mut Command) -> Result<()> {
-    runner.status(label);
+    runner.progress.current(label);
     runner.check(command)
 }
 
@@ -267,15 +300,14 @@ pub fn update(runner: &Runner, platform: &Platform, manifest: &Manifest) -> Resu
     }
     update_one(runner, "Rust", &mut cmd("rustup update"))?;
     for package in &manifest.tools.go {
-        runner.status(format_args!("Go tool {package}"));
+        runner.progress.current(format_args!("Go tool {package}"));
         platform.install(runner, Package::Go(package))?;
     }
     for package in &manifest.tools.cargo {
-        update_one(
-            runner,
-            &format!("Cargo tool {package}"),
-            cmd("rustup run stable cargo install").arg(package),
-        )?;
+        runner
+            .progress
+            .current(format_args!("Cargo tool {package}"));
+        platform.install(runner, Package::Cargo(package))?;
     }
     if find("uv").is_some() {
         update_one(runner, "UV tools", &mut cmd("uv tool upgrade --all"))?;

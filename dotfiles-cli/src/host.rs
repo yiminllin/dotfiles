@@ -7,6 +7,22 @@ use std::{
 
 const FILE: &str = ".config/dotfiles/host";
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scheduler {
+    Systemd,
+    Tmux,
+    Launchd,
+}
+
+pub fn scheduler(host: &str) -> Option<Scheduler> {
+    match host {
+        "home-fedora" => Some(Scheduler::Systemd),
+        "work-fs" => Some(Scheduler::Tmux),
+        "home-mac" | "work-mac" => Some(Scheduler::Launchd),
+        _ => None,
+    }
+}
+
 fn validate(name: &str) -> Result<()> {
     if name == "events" {
         return Err("events is reserved for the legacy td log".into());

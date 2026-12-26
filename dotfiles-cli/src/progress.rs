@@ -193,6 +193,10 @@ impl Progress {
         }
     }
 
+    pub fn tool(&self, name: &str, index: usize, total: usize) {
+        self.item(&format!("Installing {name}"), Some((index, total)));
+    }
+
     pub fn item(&self, label: &str, count: Option<(usize, usize)>) {
         if let Some(plan) = self.plan.lock().unwrap().as_mut() {
             plan.detail = label.to_owned();

@@ -61,35 +61,42 @@ fn run(command: &mut Command) -> Result<ExitCode> {
     Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
 }
 
+fn restow(runner: &Runner, home: &Path, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
+    if setup == Setup::Full && manifest.stow.full.iter().any(|name| name == "pi") {
+        notes::setup_pi_memory(runner, home, false)?;
+    }
+    stow::restow(runner, home, setup, manifest)
+}
+
 fn sync(runner: &Runner, platform: &Platform) -> Result<ExitCode> {
     let home = &platform.home;
     if home.join("dotfiles").canonicalize()? != platform.repo {
         return Err("sync requires the ~/dotfiles checkout".into());
     }
     let setup = Setup::detect(platform)?;
-    runner.status("Pulling dotfiles");
+    runner.progress.current("Pulling dotfiles");
     runner.check(&mut cmd("git pull --ff-only"))?;
     let manifest = Manifest::load()?;
-    runner.status("Config links");
-    let status = stow::restow(runner, home, setup, &manifest)?;
+    runner.progress.current("Config links");
+    let status = restow(runner, home, setup, &manifest)?;
     if status != ExitCode::SUCCESS {
         return Ok(status);
     }
 
     if setup == Setup::Full {
-        runner.status("CLI tools");
+        runner.progress.current("CLI tools");
         install::local_tools(runner, platform, &manifest)?;
-        runner.status("Language servers");
+        runner.progress.current("Language servers");
         install::language_servers(runner)?;
     }
 
-    runner.status("Neovim plugins");
+    runner.progress.current("Neovim plugins");
     sync_nvim(runner, home)?;
     if cmd("tmux list-sessions")
         .output()
         .is_ok_and(|out| out.status.success())
     {
-        runner.status("tmux config");
+        runner.progress.current("tmux config");
         runner.check(cmd("tmux source-file").arg(home.join(".tmux.conf")))?;
     }
     runner.progress.clear();
@@ -144,12 +151,13 @@ fn execute() -> Result<ExitCode> {
             )
         }
         ["restow", "pi"] => {
-            runner.status("Pi links");
-            return stow::restow_pi(&runner, home);
+            runner.progress.current("Pi links");
+            notes::setup_pi_memory(&runner, home, false)?;
+            return stow::restow_pi(home);
         }
         ["restow"] => {
-            runner.status("Config links");
-            return stow::restow(&runner, home, Setup::detect(&platform)?, &manifest);
+            runner.progress.current("Config links");
+            return restow(&runner, home, Setup::detect(&platform)?, &manifest);
         }
         ["install", args @ ..] => {
             let (target, requested_host) = match args {

@@ -4,6 +4,13 @@
 # Personal API keys and tokens
 pi/.pi/agent/auth.json
 pi/.pi/agent/sessions/
+# Pi runtime data and installed packages
+pi/.pi/agent/fff/
+pi/.pi/agent/git/
+pi/.pi/agent/models-store.json
+pi/.pi/agent/npm/
+pi/.pi/agent/pi-web-access/
+pi/.pi/agent/.pi-memory-backup-*/
 # Local memory link and migration backups
 pi/.pi/agent/projects-memory
 pi/.pi/agent/.projects-memory-before-notes-*
@@ -45,6 +52,8 @@ fish/.config/fish/functions/_fzf_*.fish
 fish/.config/fish/functions/fisher.fish
 fish/.config/fish/functions/fzf_configure_bindings.fish
 fish/.config/fish/conf.d/fzf.fish
+fish/.config/fish/conf.d/fish_frozen_key_bindings.fish
+lightweight/fish/.config/fish/conf.d/fish_frozen_key_bindings.fish
 fish/.config/fish/completions/fisher.fish
 fish/.config/fish/completions/fzf_configure_bindings.fish
 

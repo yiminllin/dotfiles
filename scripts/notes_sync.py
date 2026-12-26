@@ -177,6 +177,38 @@ def snapshot(host, head):
     return tip
 
 
+def preserve_conflicts(tree, collisions, local, remote, host):
+    """Keep the remote document in place and save our version beside it."""
+    copies = []
+    with tempfile.TemporaryDirectory() as tmp:
+        index = Path(tmp) / "index"
+        git("read-tree", tree, index=index)
+        for path in sorted(collisions):
+            left, right = rev(f"{local}:{path}"), rev(f"{remote}:{path}")
+            if left == right:
+                continue
+            require(
+                all(
+                    git("ls-tree", tip, "--", path).startswith(b"100644 blob ")
+                    for tip in (local, remote)
+                ),
+                "Unexpected document type",
+            )
+            parts = path.split("/")
+            at = 2 if parts[0] == "projects" else 1
+            copy = "/".join(
+                parts[:at] + ["conflicts", host, local[:12]] + parts[at:]
+            )
+            require(
+                not git("ls-tree", tree, "--", copy), "Conflict copy already exists"
+            )
+            for blob, dest in ((left, copy), (right, path)):
+                git("update-index", "--add", "--cacheinfo", "100644", blob, dest, index=index)
+            copies.append(copy)
+        tree = git("write-tree", index=index).decode().strip()
+    return tree, copies
+
+
 def merge(local, remote, host):
     base = git("merge-base", local, remote).decode().strip()
     if base == local:
@@ -216,75 +248,26 @@ def merge(local, remote, host):
     )
     copies = []
     if collisions:
-        with tempfile.TemporaryDirectory() as tmp:
-            index = Path(tmp) / "index"
-            git("read-tree", tree, index=index)
-            for path in sorted(collisions):
-                left, right = rev(f"{local}:{path}"), rev(f"{remote}:{path}")
-                if left == right:
-                    continue
-                require(
-                    all(
-                        git("ls-tree", tip, "--", path).startswith(b"100644 blob ")
-                        for tip in (local, remote)
-                    ),
-                    "Unexpected document type",
-                )
-                parts = path.split("/")
-                at = 2 if parts[0] == "projects" else 1
-                copy = "/".join(
-                    parts[:at] + ["conflicts", host, local[:12]] + parts[at:]
-                )
-                require(
-                    not git("ls-tree", tree, "--", copy), "Conflict copy already exists"
-                )
-                git(
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    "100644",
-                    left,
-                    copy,
-                    index=index,
-                )
-                git(
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    "100644",
-                    right,
-                    path,
-                    index=index,
-                )
-                copies.append(copy)
-            tree = git("write-tree", index=index).decode().strip()
-    merged = (
-        git(
-            "commit-tree",
-            tree,
-            "-p",
-            local,
-            "-p",
-            remote,
-            "-m",
-            f"Merge notes on {host}",
-        )
-        .decode()
-        .strip()
-    )
-    return merged, copies
+        tree, copies = preserve_conflicts(tree, collisions, local, remote, host)
+    merged = git("commit-tree", tree, "-p", local, "-p", remote, "-m", f"Merge notes on {host}")
+    return merged.decode().strip(), copies
 
 
-def sync(host, state, save):
+def fetch_remote(pending):
     check_repo()
     git("fetch", "--no-tags", "origin", "refs/heads/main")
     remote = rev("FETCH_HEAD")
     head = rev("HEAD")
     require(
-        head == state.get("pending")
+        head == pending
         or git("merge-base", head, remote).decode().strip() == head,
         "Unpublished manual commits need review",
     )
+    return head, remote
+
+
+def sync(host, state, save):
+    head, remote = fetch_remote(state.get("pending"))
     local = snapshot(host, head)
     if local != head:
         save(pending=local)

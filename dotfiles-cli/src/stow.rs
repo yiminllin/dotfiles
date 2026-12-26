@@ -1,14 +1,8 @@
-use crate::command::{cmd, Runner};
+use crate::command::{cmd, output, Runner};
 use crate::{manifest::Manifest, run, Result, Setup};
 use std::{env, fs, path::Path, process::ExitCode};
 
-fn link_pi_memory(runner: &Runner, home: &Path) -> Result<()> {
-    let host = crate::host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
-    runner.check(cmd("python3 scripts/setup_pi_memory.py --host").arg(host))
-}
-
-pub fn restow_pi(runner: &Runner, home: &Path) -> Result<ExitCode> {
-    link_pi_memory(runner, home)?;
+pub fn restow_pi(home: &Path) -> Result<ExitCode> {
     run(cmd("stow --no-folding --restow --target")
         .arg(home)
         .arg("pi"))
@@ -21,29 +15,46 @@ fn mounted_gitconfig(home: &Path) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+fn no_folding(package: &str) -> bool {
+    matches!(package, "fish" | "pi")
+}
+
 pub fn restow(runner: &Runner, home: &Path, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
+    if setup == Setup::Minimal {
+        stow_minimal(runner, home, manifest)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (local, other): (Vec<_>, Vec<_>) = manifest.stow.full.iter().partition(|p| no_folding(p));
+
+    if !local.is_empty() {
+        runner.check(
+            cmd("stow --no-folding --restow --target")
+                .arg(home)
+                .args(local),
+        )?;
+    }
     let mut stow = cmd("stow --target");
     stow.arg(home);
-    if setup == Setup::Minimal {
-        // Restore both .config entries before Stow can fold the directory into Paper.
-        let status = run(cmd("stow --restow --dir lightweight --target")
-            .arg(home)
-            .args(&manifest.stow.minimal))?;
-        if status != ExitCode::SUCCESS {
-            return Ok(status);
-        }
-        return run(stow.args(["--restow", "paper"]));
-    }
-    if manifest.stow.full.iter().any(|name| name == "pi") {
-        link_pi_memory(runner, home)?;
-    }
     if mounted_gitconfig(home) {
         stow.arg(r"--ignore=^\.gitconfig$");
     }
     // Add missing packages before Stow 2.3 can fold a partially linked .config.
-    stow.args(&manifest.stow.full);
+    stow.args(other);
     runner.check(&mut stow)?;
     run(stow.arg("--restow"))
+}
+
+fn stow_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
+    // Restore both .config entries before Stow can fold the directory into Paper.
+    for package in &manifest.stow.minimal {
+        let mut stow = cmd("stow --restow -d lightweight -t");
+        stow.arg(home);
+        if no_folding(package) {
+            stow.arg("--no-folding");
+        }
+        runner.check(stow.arg(package))?;
+    }
+    runner.check(cmd("stow --restow -t").arg(home).arg("paper"))
 }
 
 pub fn install_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
@@ -54,6 +65,23 @@ pub fn install_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Res
     }
     for file in [".config/fish", ".config/nvim", ".tmux.conf"] {
         let path = home.join(file);
+        if file == ".config/fish" && path.is_dir() && !path.is_symlink() {
+            let config = path.join("config.fish");
+            let repo = env::current_dir()?;
+            // Only switching from the full profile needs a whole-directory backup.
+            if !config
+                .canonicalize()
+                .is_ok_and(|p| p == repo.join("fish/.config/fish/config.fish"))
+            {
+                backup(
+                    runner,
+                    &config,
+                    &path.join(format!("config.fish.bak.{}", std::process::id())),
+                    &repo,
+                )?;
+                continue;
+            }
+        }
         if path.is_symlink() {
             fs::remove_file(path)?;
         } else if path.exists() {
@@ -61,12 +89,7 @@ pub fn install_minimal(runner: &Runner, home: &Path, manifest: &Manifest) -> Res
             move_to_backup(&path, &backup)?;
         }
     }
-    runner.check(
-        cmd("stow -d lightweight -t")
-            .arg(home)
-            .args(&manifest.stow.minimal),
-    )?;
-    runner.check(cmd("stow -t").arg(home).arg("paper"))
+    stow_minimal(runner, home, manifest)
 }
 
 fn move_to_backup(path: &Path, dest: &Path) -> Result<()> {
@@ -78,12 +101,7 @@ fn move_to_backup(path: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-// Stop at symlinks: descending through a folded Stow link would edit the repo.
-fn backup(runner: &Runner, source: &Path, target: &Path, dest: &Path, repo: &Path) -> Result<()> {
-    // Pi memory setup owns this link, not Stow.
-    if source == Path::new("pi/.pi/agent/hermes-memory-config.json") {
-        return Ok(());
-    }
+fn backup(runner: &Runner, target: &Path, dest: &Path, repo: &Path) -> Result<()> {
     if target.is_symlink() {
         if target.canonicalize().is_ok_and(|p| p.starts_with(repo)) {
             fs::remove_file(target)?;
@@ -91,22 +109,9 @@ fn backup(runner: &Runner, source: &Path, target: &Path, dest: &Path, repo: &Pat
         }
     } else if !target.try_exists()? {
         return Ok(());
-    } else if source.is_dir() && !source.is_symlink() && target.is_dir() {
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            backup(
-                runner,
-                &entry.path(),
-                &target.join(&name),
-                &dest.join(name),
-                repo,
-            )?;
-        }
-        return Ok(());
     }
     move_to_backup(target, dest)?;
-    runner.warning(format_args!(
+    runner.progress.warning(format_args!(
         "Backed up {} to {}",
         target.display(),
         dest.display()
@@ -114,10 +119,41 @@ fn backup(runner: &Runner, source: &Path, target: &Path, dest: &Path, repo: &Pat
     Ok(())
 }
 
-pub fn install_full(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
-    if manifest.stow.full.iter().any(|name| name == "pi") {
-        link_pi_memory(runner, home)?;
+// Only tracked configuration can displace an existing home file. Stow handles
+// untracked files itself and refuses conflicts instead of backing up runtime data.
+fn backup_package(
+    runner: &Runner,
+    package: &str,
+    home: &Path,
+    backups: &Path,
+    repo: &Path,
+    mounted: bool,
+) -> Result<()> {
+    let files = output(cmd("git ls-files -z").current_dir(package))?;
+    for file in files.split_terminator('\0').map(Path::new) {
+        if file == Path::new(".stow-local-ignore")
+            || (package == "paper" && !file.starts_with(".config"))
+            || (package == "pi" && file == Path::new(".pi/agent/hermes-memory-config.json"))
+            || (mounted && file == Path::new(".gitconfig"))
+            || !Path::new(package).join(file).try_exists()?
+        {
+            continue;
+        }
+        // Stop at the first folded link: following it would edit the checkout.
+        let mut prefix = std::path::PathBuf::new();
+        for part in file {
+            prefix.push(part);
+            let target = home.join(&prefix);
+            if prefix == file || target.is_symlink() || !target.is_dir() {
+                backup(runner, &target, &backups.join(prefix), repo)?;
+                break;
+            }
+        }
     }
+    Ok(())
+}
+
+pub fn install_full(runner: &Runner, home: &Path, manifest: &Manifest) -> Result<()> {
     let repo = env::current_dir()?;
     let date = cmd("date +%Y%m%d-%H%M%S").output()?;
     let stamp = String::from_utf8(date.stdout)?;
@@ -128,23 +164,13 @@ pub fn install_full(runner: &Runner, home: &Path, manifest: &Manifest) -> Result
     for package in &manifest.stow.full {
         let mut stow = cmd("stow -t");
         stow.arg(home);
+        if no_folding(package) {
+            stow.arg("--no-folding");
+        }
         if package == "git" && mounted {
             stow.arg(r"--ignore=^\.gitconfig$");
         }
-        for entry in fs::read_dir(package)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if (package == "paper" && name != ".config") || (mounted && name == ".gitconfig") {
-                continue;
-            }
-            backup(
-                runner,
-                &entry.path(),
-                &home.join(&name),
-                &backups.join(name),
-                &repo,
-            )?;
-        }
+        backup_package(runner, package, home, &backups, &repo, mounted)?;
         // TPM installs plugins beside the stowed files, not inside the checkout.
         if package == "tmux" {
             fs::create_dir_all(home.join(".tmux/plugins"))?;

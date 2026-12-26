@@ -1,4 +1,5 @@
 use crate::{
+    host::{self, Scheduler},
     manifest::Manifest,
     packages::{find, Platform},
     Result, Setup,
@@ -202,14 +203,15 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
         return;
     }
     report.section("Notes sync");
-    let scheduler = match host {
-        "home-fedora" => "systemd",
-        "work-fs" => "tmux",
-        "home-mac" | "work-mac" => "launchd",
-        _ => "unknown",
+    let scheduler = host::scheduler(host);
+    let label = match scheduler {
+        Some(Scheduler::Systemd) => "systemd",
+        Some(Scheduler::Tmux) => "tmux",
+        Some(Scheduler::Launchd) => "launchd",
+        None => "unknown",
     };
     report.details.push(format!(
-        "Notes sync: configured for {} ({scheduler})",
+        "Notes sync: configured for {} ({label})",
         enabled.trim()
     ));
     let matches = enabled.trim() == host
@@ -241,7 +243,7 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
             }
         }
     }
-    if host == "home-fedora" {
+    if scheduler == Some(Scheduler::Systemd) {
         let last = status["last_consolidation"].as_str();
         report.check(
             last.is_some(),

@@ -99,23 +99,6 @@ impl Runner {
         })
     }
 
-    pub fn tool(&self, name: &str, index: usize, total: usize) {
-        self.progress
-            .item(&format!("Installing {name}"), Some((index, total)));
-    }
-
-    pub fn cached(&self) {
-        self.progress.cached();
-    }
-
-    pub fn warning(&self, message: impl std::fmt::Display) {
-        self.progress.warning(message);
-    }
-
-    pub fn status(&self, message: impl std::fmt::Display) {
-        self.progress.current(message);
-    }
-
     pub fn prompt(&self, command: &mut Command) -> Result<()> {
         self.progress.prompt(|| inherited(command))
     }

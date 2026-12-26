@@ -1,3 +1,5 @@
-^\.pi/agent/auth\.json$
-^\.pi/agent/sessions(?:/.*)?$
-^hermes-memory-config\.json$
+^/\.pi/agent/auth\.json$
+^/\.pi/agent/sessions$
+^/\.pi/agent/(fff|git|models-store\.json|npm|pi-web-access)$
+^/\.pi/agent/(hermes-memory-config\.json|projects-memory)$
+^/\.pi/agent/\.(projects-memory-before-notes-|pi-memory-backup-).*

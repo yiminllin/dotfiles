@@ -103,7 +103,11 @@ then run `dotfiles restow pi` from `~/dotfiles`.
 Clone notes first. Each host writes Hermes Markdown and project skills in
 `~/notes/pi-memory/hosts/<host>/`. Global skills stay in `~/notes/pi-memory/skills/`.
 The SQLite index and generated config stay under `~/.local/state/pi-memory/hosts/<host>/`.
-If an existing Pi config matches the template exactly and no legacy data is present, setup backs it up there and links the host config. Customized files are not replaced.
+If you have a local `~/.pi/agent/projects-memory/` directory, close Pi before full bootstrap.
+Bootstrap updates notes, copies project memories and skills into the host store, verifies them,
+and links the original path to the store. It keeps the original directory under
+`~/.pi/agent/.pi-memory-backup-*/`. Identical files are reused. Conflicts stop the import.
+Setup backs up and links an unchanged config template only if no legacy data is present. It preserves customized configs.
 For the original notes-backed setup, close all Pi sessions and run
 `python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow never migrates data.
 See [shared knowledge](pi/.pi/agent/extensions/shared-knowledge/README.md) for the proposal process.
