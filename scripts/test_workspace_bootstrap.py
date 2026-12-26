@@ -284,6 +284,49 @@ fi""",
         self.assertFalse((self.home / ".config/dotfiles/notes-sync").exists())
         self.assertFalse((self.home / "signed-in").exists())
 
+    def test_sync_restarts_once_and_skips_unchanged_cli(self):
+        # Minimal sync needs only the CLI. Simulate an install using the test binary.
+        self.env["TEST_CLI"] = str(self.install[0])
+        for package, file in (
+            ("lightweight/nvim", ".config/nvim/init.lua"),
+            ("lightweight/nvim", ".config/nvim/nvim-pack-lock.json"),
+            ("lightweight/fish", ".config/fish/config.fish"),
+            ("lightweight/tmux", ".tmux.conf"),
+            ("paper", ".config/paper/fish.fish"),
+        ):
+            source = self.repo / package / file
+            source.parent.mkdir(exist_ok=True, parents=True)
+            source.write_text('{"plugins":{}}')
+            target = self.home / file
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.symlink_to(source)
+        for file in ("icons.rs", ".config/paper/icons.json", ".config/paper/colors.json"):
+            (self.repo / "paper" / file).touch()
+        for tool in ("stow", "nvim", "fish", "fzf", "rg"):
+            self.stub(tool, "exit 0")
+        self.stub("git", 'case $1 in pull) echo pull >> "$HOME/events";; rev-list) echo 0;; esac')
+        self.stub("rustup", """
+case $4 in
+    metadata) echo '{"packages":[{"targets":[{"kind":["bin"],"name":"dotfiles"}]}]}' ;;
+    install)
+        echo install >> "$HOME/events"
+        mkdir -p "$HOME/.local/bin"
+        cp "$TEST_CLI" "$HOME/.local/bin/dotfiles" ;;
+    *) exit 1 ;;
+esac""")
+        def sync(expected):
+            events = self.home / "events"
+            events.write_text("")
+            self.assertEqual(self.run_setup(self.install[0], "sync", terminal=False), 0)
+            self.assertEqual(events.read_text().splitlines(), expected)
+
+        sync(["pull", "install"])
+        sync(["pull"])
+        (self.repo / "paper/icons.rs").write_text("// changed")
+        sync(["pull", "install"])
+        (self.home / ".local/bin/dotfiles").unlink()
+        sync(["pull", "install"])
+
     def test_pi_login(self):
         # SETUP: Pi starts without a login.
         setup = ("bash", "scripts/setup_pi_login.sh")

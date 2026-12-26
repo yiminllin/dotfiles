@@ -161,9 +161,11 @@ Run these commands from `~/dotfiles`. To rebuild only the CLI, run
 | `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
 | `dotfiles install notes` | Prepare the private notes checkout and enable [automatic sync](#notes-sync). |
 | `dotfiles update` | Update OS packages, Rust, Go tools, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |
-| `dotfiles sync` | Pull and restow the active setup, restore pinned Neovim plugins and reload running tmux. |
+| `dotfiles sync` | Fast-forward dotfiles, refresh the CLI, reapply configuration, restore pinned Neovim plugins, reload running tmux and run doctor. Full setups also refresh local tools and install missing language servers. |
 
 The CLI detects the setup from Neovim, Fish or tmux links, in that order.
+
+Sync rebuilds the CLI and local Rust tools only when source files, Cargo manifests, lockfiles or embedded Paper assets change, an executable is missing, or the local cache is empty. After a CLI rebuild, the new binary finishes the same sync without pulling again. `dotfiles update` upgrades external dependencies only.
 
 Edit [setup.toml](setup.toml) to change packages, Stow links or doctor checks.
 `[system]` and `[minimal]` select packages by manager: APT, DNF or Homebrew (formulae and casks).

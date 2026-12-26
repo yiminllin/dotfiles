@@ -1,7 +1,6 @@
 use super::Installer;
 use crate::command::{cmd, Runner};
-use crate::manifest::Manifest;
-use crate::packages::{find, pi, Os, Package, Platform};
+use crate::packages::{find, pi, Os};
 use crate::Result;
 use std::{
     env, fs,
@@ -9,7 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn prepend(dir: impl AsRef<Path>) -> Result<()> {
+pub fn prepend(dir: impl AsRef<Path>) -> Result<()> {
     let path = env::var_os("PATH").unwrap_or_default();
     let dirs = std::iter::once(dir.as_ref().to_owned()).chain(env::split_paths(&path));
     env::set_var("PATH", env::join_paths(dirs)?);
@@ -254,18 +253,6 @@ pub(super) fn languages(ctx: &mut Installer) -> Result<()> {
     Ok(())
 }
 
-pub fn local_tools(runner: &Runner, platform: &Platform, manifest: &Manifest) -> Result<()> {
-    // Prefer rustup over workspace-specific Cargo wrappers during sync.
-    prepend(platform.home.join(".cargo/bin"))?;
-    for (i, tool) in manifest.tools.cargo_local.iter().enumerate() {
-        runner
-            .progress
-            .item(tool, Some((i, manifest.tools.cargo_local.len())));
-        platform.install(runner, Package::CargoLocal(tool))?;
-    }
-    Ok(())
-}
-
 pub fn language_servers(runner: &Runner) -> Result<()> {
     runner.check(cmd("nvim --headless -u NONE -i NONE -l").arg("scripts/install_nvim_lsp.lua"))
 }
@@ -286,7 +273,12 @@ pub(super) fn build_local(installer: &mut Installer) -> Result<()> {
         runner.check(cmd("make -C").arg(&keyd))?;
         runner.check(cmd("sudo make -C").arg(keyd).arg("install"))?;
     }
-    local_tools(runner, installer.platform, installer.manifest)
+    let tools = &installer.manifest.tools.cargo_local;
+    for (i, tool) in tools.iter().enumerate() {
+        runner.progress.item(tool, Some((i, tools.len())));
+        crate::local::install(runner, installer.platform, tool)?;
+    }
+    Ok(())
 }
 
 pub(super) fn tmux_plugins(ctx: &mut Installer) -> Result<()> {

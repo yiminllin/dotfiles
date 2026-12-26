@@ -4,15 +4,17 @@ mod doctor;
 mod github;
 mod host;
 mod install;
+mod local;
 mod manifest;
 mod notes;
 mod packages;
 mod progress;
 mod stow;
+mod sync;
 
-use std::{env, path::Path, process::ExitCode};
+use std::{env, process::ExitCode};
 
-use command::{cmd, Runner};
+use command::Runner;
 use config::Config;
 use install::Install;
 use manifest::Manifest;
@@ -53,58 +55,6 @@ impl Setup {
     }
 }
 
-fn sync(runner: &Runner, platform: &Platform) -> Result<ExitCode> {
-    let home = &platform.home;
-    if home.join("dotfiles").canonicalize()? != platform.repo {
-        return Err("sync requires the ~/dotfiles checkout".into());
-    }
-    let setup = Setup::detect(platform)?;
-    runner.progress.current("Pulling dotfiles");
-    runner.check(&mut cmd("git pull --ff-only"))?;
-    let manifest = Manifest::load()?;
-    runner.progress.current("Config links");
-    Config::Restow(setup).apply(runner, platform, &manifest)?;
-
-    if setup == Setup::Full {
-        runner.progress.current("CLI tools");
-        install::local_tools(runner, platform, &manifest)?;
-        runner.progress.current("Language servers");
-        install::language_servers(runner)?;
-    }
-
-    runner.progress.current("Neovim plugins");
-    sync_nvim(runner, home)?;
-    if cmd("tmux list-sessions")
-        .output()
-        .is_ok_and(|out| out.status.success())
-    {
-        runner.progress.current("tmux config");
-        runner.check(cmd("tmux source-file").arg(home.join(".tmux.conf")))?;
-    }
-    runner.progress.clear();
-    println!("Dotfiles synced");
-    Ok(ExitCode::SUCCESS)
-}
-
-fn sync_nvim(runner: &Runner, home: &Path) -> Result<()> {
-    let app = env::var_os("NVIM_APPNAME")
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "nvim".into());
-    let config = env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
-        .join(app);
-    if config.join("nvim-pack-lock.json").is_file() {
-        runner.check(
-            cmd("nvim --headless -i NONE -u")
-                .arg(config.join("init.lua"))
-                .args(["-l", "scripts/sync_nvim_packages.lua"]),
-        )?;
-    }
-    Ok(())
-}
-
 fn main() -> ExitCode {
     execute().unwrap_or_else(|error| {
         progress::error(error);
@@ -123,7 +73,7 @@ fn execute() -> Result<ExitCode> {
         _ => Runner::default(),
     };
     if args == ["sync"] {
-        return sync(&runner, &platform);
+        return sync::run(&runner, &platform);
     }
     let manifest = Manifest::load()?;
     match args.as_slice() {
@@ -137,6 +87,10 @@ fn execute() -> Result<ExitCode> {
             Config::Restow(Setup::detect(&platform)?).apply(&runner, &platform, &manifest)?
         }
         ["install", args @ ..] => {
+            if env::var_os("DOTFILES_CLI_BUILT").is_some() {
+                env::remove_var("DOTFILES_CLI_BUILT");
+                local::record_cli(&platform)?;
+            }
             let (target, requested_host) = match args {
                 [] | ["--host", _] => (Install::Full, args.get(1).copied()),
                 ["--minimal"] | ["--minimal", "--host", _] => {

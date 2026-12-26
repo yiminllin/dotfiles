@@ -36,7 +36,6 @@ pub enum Package<'a> {
     System(&'a [String]),
     Cask(&'a [String]),
     Cargo(&'a str),
-    CargoLocal(&'a str),
     Go(&'a str),
     Uv(&'a str),
 }
@@ -69,12 +68,6 @@ impl Platform {
             }
             Package::Cask(names) => install_casks(runner, names),
             Package::Cargo(name) => runner.check(cmd("rustup run stable cargo install").arg(name)),
-            Package::CargoLocal(path) => runner.check(
-                cmd("rustup run stable cargo install --locked --path")
-                    .arg(self.repo.join(path))
-                    .arg("--root")
-                    .arg(self.home.join(".cargo")),
-            ),
             Package::Go(name) => {
                 let target = go_bin()?.join(tool_name(name));
                 if target.is_symlink() || target.try_exists()? {
@@ -95,6 +88,13 @@ impl Platform {
         }
     }
 
+    pub fn cache_dir(&self) -> PathBuf {
+        env::var_os("DOTFILES_CACHE_DIR")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.home.join(".cache/dotfiles"))
+    }
+
     // Record each success immediately so a retry resumes at the failed tool.
     pub fn install_cached<'a>(
         &self,
@@ -103,10 +103,7 @@ impl Platform {
         names: &'a [String],
         package: fn(&'a str) -> Package<'a>,
     ) -> Result<()> {
-        let cache = env::var_os("DOTFILES_CACHE_DIR")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.home.join(".cache/dotfiles"));
+        let cache = self.cache_dir();
         let stamp = cache.join(format!("{key}.json"));
         let force = env::var("DOTFILES_RUN_ONCHANGE_FORCE").as_deref() == Ok("1");
         let mut installed: Vec<String> = fs::read(&stamp)

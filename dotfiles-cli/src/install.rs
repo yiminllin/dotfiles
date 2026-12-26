@@ -5,7 +5,7 @@ use crate::manifest::Manifest;
 use crate::packages::{find, install_group, Os, Package, Platform};
 use crate::{config::Config, doctor, host, notes, Result, Setup};
 use std::{env, fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::ExitCode};
-pub use tools::{language_servers, local_tools};
+pub use tools::{language_servers, prepend};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Install<'a> {

@@ -259,6 +259,35 @@ impl Progress {
         }
     }
 
+    pub fn syncing(&self, label: impl std::fmt::Display) {
+        if interactive() {
+            self.current(label);
+        }
+    }
+
+    pub fn done(&self, label: &str, detail: &str) {
+        self.clear();
+        let mark = icons::icon("progress", "done");
+        if color() {
+            eprint!(" \x1b[32m{mark}\x1b[0m  {label}");
+        } else {
+            eprint!(" {mark}  {label}");
+        }
+        if !detail.is_empty() {
+            let columns = rustix::termios::tcgetwinsize(std::io::stderr())
+                .map(|s| usize::from(s.ws_col))
+                .unwrap_or(40);
+            let width = columns.min(40).saturating_sub(label.len() + 5);
+            let value = format!("{detail:>width$}");
+            if color() {
+                eprint!(" \x1b[90m{value}\x1b[0m");
+            } else {
+                eprint!(" {value}");
+            }
+        }
+        eprintln!();
+    }
+
     pub fn current(&self, label: impl std::fmt::Display) {
         self.clear();
         if !interactive() {
