@@ -2,6 +2,7 @@
 set -eo pipefail
 cd "$(dirname "$0")"
 
+echo "Preparing the dotfiles installer..." >&2
 # Both setups need a linker and Cargo before the Rust installer can run.
 if ! command -v cc >/dev/null || ! command -v curl >/dev/null; then
     if command -v apt-get >/dev/null; then
@@ -20,5 +21,5 @@ if ! command -v rustup >/dev/null; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
 fi
 
-cargo install --locked --path dotfiles-cli --root "$HOME/.local"
+cargo install --quiet --locked --path dotfiles-cli --root "$HOME/.local"
 exec "$HOME/.local/bin/dotfiles" install "$@"

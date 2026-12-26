@@ -1,0 +1,211 @@
+use crate::packages::{check, cmd, output, Os, Platform};
+use crate::{host, progress, Result};
+use std::{
+    env, fs,
+    io::{self, IsTerminal, Write},
+    os::unix::fs::symlink,
+    path::Path,
+    process::Command,
+};
+
+fn clone_notes(home: &Path) -> Result<()> {
+    let config = home.join(".config/dotfiles");
+    let gh_config = env::var_os("GH_CONFIG_DIR")
+        .map(Into::into)
+        .unwrap_or_else(|| {
+            env::var_os("XDG_CONFIG_HOME")
+                .map(Into::into)
+                .unwrap_or_else(|| home.join(".config"))
+                .join("gh")
+        });
+    // Do not switch the work account or use its environment tokens for notes.
+    let gh = |args, personal: bool| {
+        let mut gh = cmd(args);
+        for key in ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST"] {
+            gh.env_remove(key);
+        }
+        if personal {
+            gh.env("GH_CONFIG_DIR", home.join(".config/gh-notes"));
+        }
+        gh
+    };
+    let user = |personal| output(&mut gh("gh api user --jq .login", personal)).unwrap_or_default();
+    let mut account = user(false);
+    let separate =
+        account != "yiminllin" && (!account.is_empty() || gh_config.join("hosts.yml").exists());
+    if separate {
+        account = user(true);
+    }
+    if account != "yiminllin" {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(
+                "Private notes require a personal GitHub login. Run setup in a terminal.".into(),
+            );
+        }
+        progress::clear();
+        println!("Sign in to GitHub as yiminllin for private notes.");
+        fs::create_dir_all(&config)?;
+        check(
+            gh(
+                "gh auth login --hostname github.com --web --git-protocol https",
+                separate,
+            )
+            .env("GIT_CONFIG_GLOBAL", config.join("gh-gitconfig")),
+        )?;
+        if user(separate) != "yiminllin" {
+            return Err("Expected yiminllin. Notes were not cloned.".into());
+        }
+    }
+    let prefix = if separate {
+        r#"GH_CONFIG_DIR="$HOME/.config/gh-notes" "#
+    } else {
+        ""
+    };
+    let helper = format!("credential.https://github.com.helper=!unset GH_TOKEN GITHUB_TOKEN GH_HOST; {prefix}gh auth git-credential");
+    progress::check(
+        cmd("git clone --branch main -c credential.https://github.com.helper= -c")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .arg(helper)
+            .arg("https://github.com/yiminllin/notes.git")
+            .arg(home.join("notes")),
+    )
+}
+
+fn git(notes: &Path, args: &'static str) -> Command {
+    let mut git = cmd(args);
+    git.current_dir(notes).env("GIT_TERMINAL_PROMPT", "0");
+    git
+}
+
+fn validate(notes: &Path) -> Result<()> {
+    if !notes.join(".git").is_dir()
+        || output(&mut git(notes, "git branch --show-current"))? != "main"
+    {
+        return Err("Expected a ~/notes checkout on main. Nothing moved.".into());
+    }
+    for args in [
+        "git remote get-url --all origin",
+        "git remote get-url --push --all origin",
+    ] {
+        let url = output(&mut git(notes, args))?;
+        let url = url.strip_suffix(".git").unwrap_or(&url);
+        if !matches!(
+            url,
+            "git@github.com:yiminllin/notes"
+                | "git@github-personal:yiminllin/notes"
+                | "ssh://git@github.com/yiminllin/notes"
+                | "https://github.com/yiminllin/notes"
+        ) {
+            return Err("Expected yiminllin/notes as the only origin destination.".into());
+        }
+    }
+    Ok(())
+}
+
+// Prepare before Stow creates the host's memory directory. Enable only after installation.
+pub fn prepare(platform: &Platform) -> Result<Option<String>> {
+    let home = &platform.home;
+    let name = host::current(home)?.ok_or("Set the dotfiles host first")?;
+    match (platform.os, name.as_str()) {
+        (Os::Mac, "home-mac" | "work-mac")
+        | (Os::Debian | Os::Fedora, "home-fedora" | "work-fs") => (),
+        _ => return Ok(None),
+    }
+    for file in ["host", "notes-sync"] {
+        let path = home.join(".config/dotfiles").join(file);
+        if path.try_exists()? && fs::read_to_string(path)?.trim() != name {
+            return Ok(None);
+        }
+    }
+    if !home.join("dotfiles/scripts/notes_sync.py").is_file() {
+        return Err("Notes sync requires ~/dotfiles/scripts/notes_sync.py".into());
+    }
+    let notes = home.join("notes");
+    if !notes.try_exists()? && !notes.is_symlink() {
+        clone_notes(home)?;
+        return Ok(Some(name));
+    }
+    validate(&notes)?;
+    if output(&mut git(&notes, "git status --porcelain"))?.is_empty() {
+        progress::check(
+            git(&notes, "git fetch --no-tags origin refs/heads/main")
+                .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
+        )?;
+        progress::check(&mut git(
+            &notes,
+            "git merge --ff-only --no-overwrite-ignore FETCH_HEAD",
+        ))?;
+    } else {
+        progress::warning("Local changes in ~/notes. Skipping pull.");
+    }
+    Ok(Some(name))
+}
+
+pub fn enable(home: &Path, name: &str) -> Result<()> {
+    validate(&home.join("notes"))?;
+    let config = home.join(".config/dotfiles");
+    fs::create_dir_all(&config)?;
+    for file in ["host", "notes-sync"] {
+        let path = config.join(file);
+        if !path.try_exists()? {
+            writeln!(fs::File::create_new(path)?, "{name}")?;
+        } else if fs::read_to_string(path)?.trim() != name {
+            return Err("Host or notes sync setting changed during setup".into());
+        }
+    }
+    progress::clear();
+    println!("Enabling automatic notes commits and pushes on {name}.");
+    let repo = home.join("dotfiles");
+    match name {
+        "home-fedora" => {
+            check(
+                cmd("systemctl --user link")
+                    .arg(repo.join("systemd/notes-sync.service"))
+                    .arg(repo.join("systemd/notes-sync.timer")),
+            )?;
+            check(&mut cmd("systemctl --user daemon-reload"))?;
+            check(&mut cmd("systemctl --user enable --now notes-sync.timer"))?;
+            let user = output(&mut cmd("id -un"))?;
+            let linger = output(
+                cmd("loginctl show-user")
+                    .arg(&user)
+                    .args(["-p", "Linger", "--value"]),
+            )?;
+            if linger == "no" {
+                println!("Enabling lingering so all your user services can run without login.");
+                check(cmd("loginctl enable-linger").arg(user))?;
+            }
+        }
+        "work-fs" => {
+            // Future servers start the watcher from .tmux.conf.
+            if cmd("tmux has-session").output()?.status.success() {
+                check(
+                    cmd("tmux run-shell -b")
+                        .arg("python3 -B ~/dotfiles/scripts/notes_sync.py --watch"),
+                )?;
+            }
+        }
+        "home-mac" | "work-mac" => {
+            let dir = home.join("Library/LaunchAgents");
+            fs::create_dir_all(&dir)?;
+            let plist = dir.join("local.notes-sync.plist");
+            let source = repo.join("launchd/local.notes-sync.plist");
+            if !plist.try_exists()? {
+                symlink(&source, &plist)?;
+            } else if plist.canonicalize()? != source.canonicalize()? {
+                return Err("Existing notes LaunchAgent points elsewhere".into());
+            }
+            let domain = format!("gui/{}", output(&mut cmd("id -u"))?);
+            if !cmd("launchctl print")
+                .arg(format!("{domain}/local.notes-sync"))
+                .output()?
+                .status
+                .success()
+            {
+                check(cmd("launchctl bootstrap").arg(domain).arg(plist))?;
+            }
+        }
+        _ => return Err("Unsupported notes host".into()),
+    }
+    Ok(())
+}

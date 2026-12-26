@@ -51,6 +51,25 @@ class MemorySetupTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             setup.setup(self.home, "home-fedora")
 
+    def test_adopt_template_copy(self):
+        # SETUP: Even a trailing newline makes the config a local edit.
+        config = self.agent / setup.CONFIG
+        template = setup.TEMPLATE.read_bytes()
+        config.write_bytes(template + b"\n")
+        # TEST: Protect local changes, then retry with an exact copy.
+        with self.assertRaisesRegex(SystemExit, "Refusing to replace"):
+            setup.setup(self.home, "home-fedora")
+        self.assertEqual(config.read_bytes(), template + b"\n")
+
+        config.write_bytes(template)
+        setup.setup(self.home, "home-fedora")
+        setup.setup(self.home, "home-fedora")
+        # VERIFY: Reinstall keeps the host link and a single original backup.
+        state = self.state.parent / "home-fedora"
+        self.assertEqual(config.readlink(), state / setup.CONFIG)
+        backups = list(state.glob(f"backup-*/{setup.CONFIG}"))
+        self.assertEqual([p.read_bytes() for p in backups], [template])
+
     def test_busy_store(self):
         self.legacy()
         with (self.root / "sessions.db").open("rb"), self.assertRaisesRegex(SystemExit, "idle"):

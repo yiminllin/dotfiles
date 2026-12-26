@@ -11,12 +11,17 @@ use std::{
 
 #[derive(Default)]
 struct Report {
+    verbose: bool,
+    details: Vec<String>,
     counts: Vec<(&'static str, usize, usize)>,
 }
 
 impl Report {
     fn section(&mut self, name: &'static str) {
-        println!("\n{name}");
+        if self.verbose {
+            crate::progress::current(name);
+            self.details.push(format!("\n{name}"));
+        }
         self.counts.push((name, 0, 0));
     }
 
@@ -24,10 +29,17 @@ impl Report {
         let (_, passed, total) = self.counts.last_mut().unwrap();
         *total += 1;
         *passed += usize::from(ok);
-        println!("  {} {detail}", if ok { "✓" } else { "✗" });
+        if self.verbose {
+            self.details
+                .push(format!("  {} {detail}", if ok { "✓" } else { "✗" }));
+        }
     }
 
     fn summary(self) -> ExitCode {
+        crate::progress::clear();
+        for line in self.details {
+            println!("{line}");
+        }
         println!("\nSummary");
         let mut errors = 0;
         for (name, passed, total) in self.counts {
@@ -151,7 +163,7 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
     let config = home.join(".config/dotfiles");
     let enabled = fs::read_to_string(config.join("notes-sync")).unwrap_or_default();
     if matches!(enabled.trim(), "" | "disabled") {
-        println!("Notes sync: disabled");
+        report.details.push("Notes sync: disabled".into());
         return;
     }
     report.section("Notes sync");
@@ -180,7 +192,7 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
     if let Some(copies) = status["conflicts"].as_array() {
         for copy in copies.iter().filter_map(|v| v.as_str()) {
             if home.join("notes").join(copy).is_file() {
-                println!("  Preserved conflict: {copy}");
+                report.details.push(format!("  Preserved conflict: {copy}"));
             }
         }
     }
@@ -193,7 +205,12 @@ fn check_notes(report: &mut Report, home: &Path, host: &str) {
     }
 }
 
-pub fn run(platform: &Platform, setup: Setup, manifest: &Manifest) -> Result<ExitCode> {
+pub fn run(
+    platform: &Platform,
+    setup: Setup,
+    manifest: &Manifest,
+    verbose: bool,
+) -> Result<ExitCode> {
     let Platform { home, repo, .. } = platform;
     let minimal = setup == Setup::Minimal;
     let config_root = if minimal {
@@ -201,15 +218,23 @@ pub fn run(platform: &Platform, setup: Setup, manifest: &Manifest) -> Result<Exi
     } else {
         repo.to_owned()
     };
-    println!("Setup: {}", if minimal { "minimal" } else { "full" });
-    let mut report = Report::default();
+    let mut report = Report {
+        verbose,
+        ..Report::default()
+    };
+    report.details.push(format!(
+        "Setup: {}",
+        if minimal { "minimal" } else { "full" }
+    ));
     match crate::host::current(home) {
         Ok(Some(name)) => {
-            println!("Host: {name}");
+            report.details.push(format!("Host: {name}"));
             check_notes(&mut report, home, &name);
         }
-        Ok(None) => println!("Host: not configured (~/.config/dotfiles/host)"),
-        Err(err) => println!("Host: invalid ({err})"),
+        Ok(None) => report
+            .details
+            .push("Host: not configured (~/.config/dotfiles/host)".into()),
+        Err(err) => report.details.push(format!("Host: invalid ({err})")),
     }
     check_commands(&mut report, home, minimal, manifest);
     check_links(&mut report, home, repo, &config_root, minimal);

@@ -4,6 +4,7 @@ import os
 import pty
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,16 @@ URL = "https://github.com/yiminllin/notes.git"
 
 
 class Bootstrap(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        target = ROOT / "dotfiles-cli/target"
+        subprocess.run(
+            ["cargo", "build", "--offline", "--locked", "--target-dir", target],
+            cwd=ROOT / "dotfiles-cli",
+            check=True,
+        )
+        cls.install = (target / "debug/dotfiles", "install", "notes")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -21,7 +32,7 @@ class Bootstrap(unittest.TestCase):
         (self.home / "dotfiles").symlink_to(ROOT)
         self.env = dict(
             HOME=tmp.name,
-            DOTFILES_HOST="work-fs",
+            DOTFILES_HOST="home-mac" if sys.platform == "darwin" else "work-fs",
             PATH=f'{tmp.name}:{os.environ["PATH"]}',
             GIT_CONFIG_NOSYSTEM="1",
             GIT_ALLOW_PROTOCOL="file",
@@ -32,7 +43,12 @@ class Bootstrap(unittest.TestCase):
         master, self.terminal = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, self.terminal)
-        self.stub("uname", "echo Linux")
+        for tool in ("tmux", "launchctl", "systemctl", "loginctl"):
+            self.stub(
+                tool,
+                'echo "${0##*/} $*" >> "$HOME/calls"\n'
+                "case $1 in print) exit 1;; show-user) echo no;; esac",
+            )
         self.stub(
             "gh",
             """
@@ -74,7 +90,7 @@ fi""",
 
     def run_setup(self, *args, terminal=True):
         return subprocess.call(
-            ["bash", *args],
+            args,
             cwd=ROOT,
             env=self.env,
             timeout=10,
@@ -99,13 +115,19 @@ fi""",
         doc.write_text("first")
         git("add", ".")
         git("commit", "-m", "seed")
-        setup = ("scripts/setup_notes_sync.sh", "--prepare")
+        setup = self.install
         # TEST: Bootstrap first without a terminal, then with interactive login.
         self.assertNotEqual(self.run_setup(*setup, terminal=False), 0)
         self.assertFalse(self.notes.exists())
         self.assertEqual(self.run_setup(*setup), 0)
         # VERIFY: Only the private clone uses the personal GitHub config.
         self.assertIn("gh-notes", (self.notes / ".git/config").read_text())
+        marker = self.home / ".config/dotfiles/notes-sync"
+        self.assertEqual(marker.read_text().strip(), self.env["DOTFILES_HOST"])
+        scheduler = (
+            "launchctl bootstrap" if sys.platform == "darwin" else "tmux run-shell"
+        )
+        self.assertIn(scheduler, (self.home / "calls").read_text())
         # TEST: Reinstall after an upstream change, then with local edits.
         doc.write_text("second")
         git("commit", "-am", "new")
@@ -120,25 +142,23 @@ fi""",
         # SETUP: An existing non-repository directory belongs to the user.
         self.notes.mkdir()
         # TEST: Refuse the checkout.
-        self.assertNotEqual(
-            self.run_setup("scripts/setup_notes_sync.sh", "--prepare"), 0
-        )
+        self.assertNotEqual(self.run_setup(*self.install), 0)
         # VERIFY: No login was attempted.
         self.assertFalse((self.home / "signed-in").exists())
 
     def test_pi_login(self):
         # SETUP: Pi starts without a login.
-        setup = "scripts/setup_pi_login.sh"
+        setup = ("bash", "scripts/setup_pi_login.sh")
         marker = self.home / "pi-ready"
         # TEST: Defer headless sign-in and never replace invalid credentials.
-        self.assertEqual(self.run_setup(setup, terminal=False), 0)
+        self.assertEqual(self.run_setup(*setup, terminal=False), 0)
         self.assertFalse(marker.exists())
         self.env["CHECK_CODE"] = "2"
-        self.assertNotEqual(self.run_setup(setup), 0)
+        self.assertNotEqual(self.run_setup(*setup), 0)
         self.assertFalse(marker.exists())
         self.env["CHECK_CODE"] = "1"
-        self.assertEqual(self.run_setup(setup), 0)
-        repeat = self.run_setup(setup)
+        self.assertEqual(self.run_setup(*setup), 0)
+        repeat = self.run_setup(*setup)
         # VERIFY: Sign in once. The stub rejects a second login.
         self.assertTrue(marker.exists())
         self.assertEqual(repeat, 0)

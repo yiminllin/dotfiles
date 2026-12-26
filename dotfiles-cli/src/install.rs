@@ -1,5 +1,6 @@
 use crate::manifest::{Manifest, System};
-use crate::packages::{check, cmd, find, pi, Os, Package, Platform};
+use crate::packages::{self, cmd, find, pi, Os, Package, Platform};
+use crate::progress::{self, check};
 use crate::{stow, Result, Setup};
 use std::{
     env, fs,
@@ -28,14 +29,20 @@ fn download(url: &str) -> Result<Vec<u8>> {
 fn upstream(url: &str, shell: &mut Command) -> Result<()> {
     use std::io::Write;
     let script = download(url)?;
-    let mut child = shell.stdin(Stdio::piped()).spawn()?;
-    let written = child.stdin.take().unwrap().write_all(&script);
-    let status = child.wait()?;
-    written?;
-    if !status.success() {
-        return Err(format!("{url}: {status}").into());
-    }
-    Ok(())
+    progress::run(
+        shell,
+        |shell| {
+            let mut child = shell.stdin(Stdio::piped()).spawn()?;
+            let written = child.stdin.take().unwrap().write_all(&script);
+            let status = child.wait()?;
+            written?;
+            if !status.success() {
+                return Err(format!("{url}: {status}").into());
+            }
+            Ok(())
+        },
+        |_| false,
+    )
 }
 
 fn debian_nvim(home: &Path, build: &Path, minimal: bool) -> Result<()> {
@@ -92,7 +99,7 @@ fn install_group(platform: &Platform, packages: &System) -> Result<()> {
                 .install(Package::System(std::slice::from_ref(name)))
                 .is_err()
             {
-                eprintln!("Skipping optional {name}");
+                progress::warning(format_args!("Skipped optional {name}"));
             }
         }
     }
@@ -126,7 +133,8 @@ fn system(platform: &Platform, build: &Path, setup: Setup, manifest: &Manifest) 
             if find("brew").is_none() {
                 let script =
                     download("https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")?;
-                check(cmd("/bin/bash -c").arg(String::from_utf8(script)?))?;
+                progress::clear();
+                packages::check(cmd("/bin/bash -c").arg(String::from_utf8(script)?))?;
             }
             prepend("/usr/local/bin")?;
             prepend("/opt/homebrew/bin")?;
@@ -212,7 +220,8 @@ fn desktop(home: &Path, os: Os, build: &Path) -> Result<()> {
         fs::create_dir_all(&fonts)?;
         let zip = build.join("CommitMono.zip");
         check(cmd("curl -fL https://github.com/ryanoasis/nerd-fonts/releases/latest/download/CommitMono.zip -o").arg(&zip))?;
-        check(
+        progress::clear();
+        packages::check(
             cmd("unzip")
                 .arg(zip)
                 .arg("-d")
@@ -224,10 +233,16 @@ fn desktop(home: &Path, os: Os, build: &Path) -> Result<()> {
 }
 
 fn languages(home: &Path, os: Os, build: &Path) -> Result<()> {
-    upstream(
-        "https://install.julialang.org",
-        &mut cmd("sh -s -- --yes --add-to-path=no"),
-    )?;
+    let juliaup = home.join(".juliaup/bin/juliaup");
+    if juliaup.is_file() {
+        check(Command::new(&juliaup).args(["self", "update"]))?;
+        check(Command::new(juliaup).arg("update"))?;
+    } else {
+        upstream(
+            "https://install.julialang.org",
+            &mut cmd("sh -s -- --yes --add-to-path=no"),
+        )?;
+    }
     upstream(
         "https://fnm.vercel.app/install",
         &mut cmd("bash -s -- --skip-shell"),
@@ -271,16 +286,18 @@ pub fn local_tools(platform: &Platform, manifest: &Manifest) -> Result<()> {
 }
 
 pub fn language_servers() -> Result<()> {
-    println!("Installing Neovim language servers");
     check(cmd("nvim --headless -u NONE -i NONE -l").arg("scripts/install_nvim_lsp.lua"))
 }
 
 fn full(platform: &Platform, build: &Path, manifest: &Manifest) -> Result<()> {
     let home = &platform.home;
     let os = platform.os;
+    progress::step(2, 9, "Terminal tools");
     desktop(home, os, build)?;
     fzf(home)?;
+    progress::step(3, 9, "Runtimes");
     languages(home, os, build)?;
+    progress::step(4, 9, "CLI tools");
     let tools = &manifest.tools;
     for tool in &tools.go {
         platform.install(Package::Go(tool))?;
@@ -294,9 +311,12 @@ fn full(platform: &Platform, build: &Path, manifest: &Manifest) -> Result<()> {
         check(cmd("sudo make -C").arg(keyd).arg("install"))?;
     }
     local_tools(platform, manifest)?;
-    check(&mut cmd("bash scripts/setup_notes_sync.sh --prepare"))?;
+    progress::step(5, 9, "GitHub & notes");
+    let notes_host = crate::notes::prepare(platform)?;
+    progress::step(6, 9, "Pi & config");
     check(&mut pi()?)?;
     stow::install_full(home, manifest)?;
+    progress::step(7, 9, "Editor & tmux");
     language_servers()?;
     if os == Os::Fedora {
         check(
@@ -310,11 +330,17 @@ fn full(platform: &Platform, build: &Path, manifest: &Manifest) -> Result<()> {
         check(cmd("git clone https://github.com/tmux-plugins/tpm").arg(&tpm))?;
         check(&mut Command::new(tpm.join("bin/install_plugins")))?;
     }
-    check(&mut cmd("bash scripts/setup_pi_login.sh"))?;
-    check(&mut cmd("bash scripts/setup_notes_sync.sh"))
+    progress::step(8, 9, "Pi login & sync");
+    progress::clear();
+    packages::check(&mut cmd("bash scripts/setup_pi_login.sh"))?;
+    if let Some(name) = notes_host {
+        crate::notes::enable(home, &name)?;
+    }
+    Ok(())
 }
 
 fn minimal(home: &Path, manifest: &Manifest) -> Result<()> {
+    progress::step(2, 2, "fzf & config");
     fzf(home)?;
     stow::install_minimal(home, manifest)?;
     if find("delta").is_some() {
@@ -330,6 +356,8 @@ pub fn install(platform: &Platform, setup: Setup, manifest: &Manifest) -> Result
     fs::create_dir_all(home.join(".config"))?;
     let build = env::temp_dir().join(format!("dotfiles-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&build)?;
+    let steps = if setup == Setup::Minimal { 2 } else { 9 };
+    progress::step(1, steps, "System packages");
     let result = system(platform, &build, setup, manifest).and_then(|()| match setup {
         Setup::Minimal => minimal(home, manifest),
         Setup::Full => full(platform, &build, manifest),

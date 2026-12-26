@@ -1,11 +1,6 @@
 use crate::manifest::Manifest;
-use crate::Result;
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use crate::{progress, Result};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Os {
@@ -62,6 +57,7 @@ impl Platform {
     }
 
     pub fn install(&self, package: Package) -> Result<()> {
+        use crate::progress::check;
         match package {
             Package::System(names) => {
                 let mut installer = match self.os {
@@ -71,7 +67,7 @@ impl Platform {
                 };
                 check(installer.args(names))
             }
-            Package::Cask(names) => check(cmd("brew install --cask").args(names)),
+            Package::Cask(names) => install_casks(names),
             Package::Cargo(name) => check(cmd("cargo install").arg(name)),
             Package::CargoLocal(path) => check(
                 cmd("cargo install --locked --path")
@@ -80,7 +76,7 @@ impl Platform {
                     .arg(self.home.join(".cargo")),
             ),
             Package::Go(name) => check(cmd("go install").arg(name)),
-            Package::Uv(name) => check(cmd("uv tool install").arg(name)),
+            Package::Uv(name) => check(cmd("uv tool install --upgrade").arg(name)),
         }
     }
 
@@ -111,12 +107,74 @@ impl Platform {
     }
 }
 
+fn install_casks(names: &[String]) -> Result<()> {
+    let installed = output(&mut cmd("brew list --cask -1"))?;
+    for name in names {
+        let upgrade = installed.lines().any(|cask| cask == name);
+        let action = if upgrade { "upgrade" } else { "install" };
+        progress::current(format_args!("brew {action} {name}"));
+        let mut brew = cmd("brew");
+        brew.args([action, "--cask", name]);
+        progress::run(&mut brew, check, |tail| {
+            if upgrade || !existing_font(name, tail) {
+                return false;
+            }
+            progress::warning(format_args!("Skipped {name}: font already exists"));
+            true
+        })?;
+    }
+    Ok(())
+}
+
+// Only ignore a collision for the requested font, never a download or permission failure.
+fn existing_font(name: &str, tail: &str) -> bool {
+    name.starts_with("font-")
+        && tail
+            .lines()
+            .rev()
+            .find(|line| line.starts_with("Error:"))
+            .is_some_and(|line| {
+                line.starts_with(&format!(
+                    "Error: {name}: It seems there is already a Font at "
+                ))
+            })
+}
+
+#[test]
+fn only_skip_the_conflicting_font() {
+    // SETUP: Homebrew found a manually installed font.
+    let name = "font-ioskeley-mono-term-nerd-font";
+    let collision =
+        format!("Error: {name}: It seems there is already a Font at '/Library/Fonts/Bold.ttf'.");
+    // TEST: Recognize the exact cask collision.
+    assert!(existing_font(name, &collision));
+    // VERIFY: Other casks and later failures still stop the install.
+    assert!(!existing_font("font-commit-mono-nerd-font", &collision));
+    assert!(!existing_font(name, "Error: download failed"));
+    assert!(!existing_font(
+        name,
+        &format!("{collision}\nError: permission denied")
+    ));
+}
+
 // Only split fixed command words. Pass paths and other values with .arg().
 pub fn cmd(words: &'static str) -> Command {
     let mut words = words.split_whitespace();
     let mut command = Command::new(words.next().unwrap());
     command.args(words);
     command
+}
+
+pub fn output(command: &mut Command) -> Result<String> {
+    let result = command.output()?;
+    if !result.status.success() {
+        return Err(format!(
+            "{command:?} failed: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        )
+        .into());
+    }
+    Ok(String::from_utf8(result.stdout)?.trim_end().to_owned())
 }
 
 pub fn check(command: &mut Command) -> Result<()> {
@@ -148,9 +206,8 @@ pub fn pi() -> Result<Command> {
 }
 
 fn update_one(label: &str, command: &mut Command) -> Result<()> {
-    check(command.stdout(Stdio::null()))?;
-    println!("Updated {label}");
-    Ok(())
+    progress::current(label);
+    progress::check(command)
 }
 
 pub fn update(platform: &Platform, manifest: &Manifest) -> Result<()> {

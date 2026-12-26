@@ -16,6 +16,10 @@ cd ~/dotfiles
 ./bootstrap  # or ./bootstrap --minimal
 ```
 
+The CLI updates one progress line in a terminal. Only running steps and errors use Paper icons. Set `NO_COLOR=1` to hide icons and colors. Install, sync and update logs are private under `~/.local/state/dotfiles/`.
+
+Bootstrap upgrades installed Homebrew casks and installs missing ones. If a font file already exists outside Homebrew, bootstrap skips that cask without replacing the file.
+
 On first install, enter a unique host name or pass `--host home-mac` after any
 `--minimal` flag. Use lowercase letters and digits separated by single hyphens.
 Reinstalls keep the name in `~/.config/dotfiles/host`. To rename it, edit that
@@ -97,18 +101,18 @@ then run `dotfiles restow pi` from `~/dotfiles`.
 Clone notes first. Each host writes Hermes Markdown and project skills in
 `~/notes/pi-memory/hosts/<host>/`. Global skills stay in `~/notes/pi-memory/skills/`.
 The SQLite index and generated config stay under `~/.local/state/pi-memory/hosts/<host>/`.
+If an existing Pi config matches the template exactly and no legacy data is present, setup backs it up there and links the host config. Customized files are not replaced.
 For the original notes-backed setup, close all Pi sessions and run
 `python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow never migrates data.
 See [shared knowledge](pi/.pi/agent/extensions/shared-knowledge/README.md) for the proposal process.
 Check Pi offline with `pi --offline --version`.
 The pre-push hook requires Pi and blocks if inventory verification fails or `PLUGINS.md` needs a commit.
 
-## Keyboard setup
 ## Notes sync
 
 Full bootstrap enables automatic commits and pushes to `yiminllin/notes` on the four named hosts. Use Git 2.39 or newer and noninteractive access to `main`. Minimal installs skip sync.
 
-- To enable sync separately, run `bash ~/dotfiles/scripts/setup_notes_sync.sh`.
+- From `~/dotfiles`, run `dotfiles install notes` to prepare `~/notes` and enable sync without reinstalling other tools.
 - To stop sync across reinstalls, put `disabled` in `~/.config/dotfiles/notes-sync`.
 
 macOS uses launchd. Keep tmux running on `work-fs`. On `home-fedora`, bootstrap enables a systemd timer and lingering so all user services can run without login. Stopping sync does not disable lingering.
@@ -119,6 +123,7 @@ Each host publishes its own task log, scratchpad, Pi history and `projects/<repo
 
 Sync skips generated reports and artifacts. Staged changes, unpublished manual commits, eligible deletions, suspected credentials and conflicting host histories stop sync. Screening cannot detect every secret. Keep private data outside synced paths.
 
+## Keyboard setup
 
 Map Caps Lock to Escape on tap and Control on hold.
 On Fedora, after installing keyd:
@@ -144,6 +149,7 @@ Run these commands from `~/dotfiles`. To rebuild only the CLI, run
 | `dotfiles doctor` | Check commands, links and plugins without changes. Print details and totals. |
 | `dotfiles restow` | Reapply the active setup. Use `dotfiles restow pi` for Pi config and memory only. |
 | `dotfiles install` | Install the full setup. Add `--minimal` for the lightweight setup. |
+| `dotfiles install notes` | Prepare the private notes checkout and enable [automatic sync](#notes-sync). |
 | `dotfiles update` | Update OS packages, Rust, Cargo tools, uv tools, Node, Pi and tmux plugins (full only). |
 | `dotfiles sync` | Pull and restow the active setup, restore pinned Neovim plugins and reload running tmux. |
 

@@ -110,6 +110,22 @@ def replace_link(link, target):
         pending.replace(link)
 
 
+def backup_template(config, root, state):
+    """Only adopt an unmodified template with no legacy store to migrate."""
+    require(config.read_bytes() == TEMPLATE.read_bytes(), f"Refusing to replace {config}")
+    require(
+        not any(present(root / name) for name in (*GLOBAL, "projects", *DATABASE)),
+        "Legacy Pi data found. Inspect it before switching to host storage.",
+    )
+    backup = Path(tempfile.mkdtemp(prefix="backup-", dir=state)) / CONFIG
+    shutil.copy2(config, backup, follow_symlinks=False)
+    require(
+        not backup.is_symlink() and backup.read_bytes() == TEMPLATE.read_bytes(),
+        "Config changed during setup",
+    )
+    print(f"Backed up Pi config: {backup}")
+
+
 def setup(home, host, migrate_legacy=False):
     require(host != "events" and re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", host), "Invalid host")
     root = home / "notes/pi-memory"
@@ -149,13 +165,17 @@ def setup(home, host, migrate_legacy=False):
             (store / "sessions.db", state / "sessions.db"),
             (store / "skills", root / "skills"),
             (projects, store / "projects"),
-            (config, generated),
         ]
+        adopt_config = not config.is_symlink() and config.is_file()
+        if not adopt_config:
+            links.append((config, generated))
         for link, target in links:
             require(
                 not present(link) or (link.is_symlink() and link.readlink() == target),
                 f"Refusing to replace {link}",
             )
+        if adopt_config:
+            backup_template(config, root, state)
     settings = json.loads(TEMPLATE.read_text())
     settings["memoryDir"] = str(store)
     with tempfile.NamedTemporaryFile(mode="w", dir=state, delete=False) as output:
@@ -168,6 +188,8 @@ def setup(home, host, migrate_legacy=False):
         for link, target in links:
             if not link.is_symlink():
                 link.symlink_to(target)
+        if adopt_config:
+            replace_link(config, generated)
 
 
 if __name__ == "__main__":
