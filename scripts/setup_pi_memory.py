@@ -11,7 +11,9 @@ import shutil
 import subprocess
 import tempfile
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "pi/.pi/agent/hermes-memory-config.json"
+from setup_pi_settings import REPO, agent_dir, setup_settings
+
+TEMPLATE = REPO / "pi/.pi/agent/hermes-memory-config.json"
 CONFIG = TEMPLATE.name
 GLOBAL = ("USER.md", "MEMORY.md", "failures.md")
 DATABASE = ("sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal")
@@ -28,7 +30,7 @@ class Paths:
         self.root = home / "notes/pi-memory"
         self.store = self.root / "hosts" / host
         self.state = home / ".local/state/pi-memory/hosts" / host
-        self.agent = Path(os.getenv("PI_CODING_AGENT_DIR") or home / ".pi/agent").expanduser().absolute()
+        self.agent = agent_dir(home)
         self.config = self.agent / CONFIG
         self.projects = self.agent / "projects-memory"
         self.generated = self.state / CONFIG
@@ -234,6 +236,26 @@ def prepare_directories(paths):
     require(not store.is_symlink(), f"Unexpected store link: {store}")
 
 
+def repair_template(paths):
+    # Only repair the known inversion: the checkout points at this host's generated config.
+    if not TEMPLATE.is_symlink():
+        return
+    error = f"Unexpected Hermes template link: {TEMPLATE}. Inspect before setup."
+    require(TEMPLATE.readlink() == paths.generated and not paths.generated.is_symlink()
+            and paths.generated.is_file(), error)
+    source = TEMPLATE.relative_to(REPO)
+    original = subprocess.check_output(["git", "show", f"HEAD:{source}"], cwd=REPO)
+    expected = json.loads(original)
+    expected["memoryDir"] = str(paths.store)
+    require(json.loads(paths.generated.read_bytes()) == expected, error)
+    with tempfile.TemporaryDirectory(dir=TEMPLATE.parent) as folder:
+        pending = Path(folder) / CONFIG
+        pending.write_bytes(original)
+        require(TEMPLATE.is_symlink() and TEMPLATE.readlink() == paths.generated, error)
+        pending.replace(TEMPLATE)
+    print(f"Restored Hermes template: {source}")
+
+
 def write_config(paths):
     settings = json.loads(TEMPLATE.read_text())
     settings["memoryDir"] = str(paths.store)
@@ -271,6 +293,7 @@ def link_store(links):
 def setup(home, host, migrate_legacy=False, import_local=False):
     require(host != "events" and re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", host), "Invalid host")
     paths = Paths(home, host)
+    setup_settings(paths.agent)
     legacy = legacy_store(paths)
     if legacy and not migrate_legacy:
         print("Legacy Pi store unchanged. Close Pi before running scripts/setup_pi_memory.py --migrate.")
@@ -279,6 +302,7 @@ def setup(home, host, migrate_legacy=False, import_local=False):
         require(legacy, "Expected both legacy Pi links. Nothing moved.")
         check_closed(paths.root)
         prepare_directories(paths)
+        require(not TEMPLATE.is_symlink(), f"Unexpected Hermes template link: {TEMPLATE}")
         write_config(paths)
         migrate(paths)
         return
@@ -287,6 +311,7 @@ def setup(home, host, migrate_legacy=False, import_local=False):
     importing = import_local and not paths.projects.is_symlink() and paths.projects.is_dir()
     adopt_config = not paths.config.is_symlink() and paths.config.is_file()
     links = validate_links(paths, importing, adopt_config)
+    repair_template(paths)
     if adopt_config:
         backup_template(paths.config, paths.root, paths.state)
     write_config(paths)

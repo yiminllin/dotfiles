@@ -133,7 +133,11 @@ fn backup_package(
     for file in files.split_terminator('\0').map(Path::new) {
         if file == Path::new(".stow-local-ignore")
             || (package == "paper" && !file.starts_with(".config"))
-            || (package == "pi" && file == Path::new(".pi/agent/hermes-memory-config.json"))
+            || (package == "pi"
+                && matches!(
+                    file.to_str(),
+                    Some(".pi/agent/settings.json" | ".pi/agent/hermes-memory-config.json")
+                ))
             || (mounted && file == Path::new(".gitconfig"))
             || !Path::new(package).join(file).try_exists()?
         {

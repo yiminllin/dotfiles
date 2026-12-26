@@ -39,16 +39,11 @@ fn check_commands(report: &mut Report, home: &Path, minimal: bool, manifest: &Ma
     );
 }
 
-fn check_pi(report: &mut Report, repo: &Path) -> Result<()> {
+fn check_pi(report: &mut Report, provider: &str) -> Result<()> {
     // Test a new Fish process, not the PATH that fnm gave bootstrap.
     let temp = env::var_os("FNM_MULTISHELL_PATH").map(|dir| PathBuf::from(dir).join("bin"));
     let path = env::var_os("PATH").unwrap_or_default();
     let clean = env::split_paths(&path).filter(|dir| Some(dir) != temp.as_ref());
-    let settings: serde_json::Value =
-        serde_json::from_slice(&fs::read(repo.join("pi/.pi/agent/settings.json"))?)?;
-    let provider = settings["defaultProvider"]
-        .as_str()
-        .ok_or("Missing Pi default provider")?;
     let result = Command::new("fish")
         .args([
             "-c",
@@ -315,7 +310,9 @@ fn workspace(report: &mut Report, platform: &Platform, host: &str) -> Result<()>
         }
     }
     report.section("workspace", "desk", "Pi & memory");
-    check_pi(report, &platform.repo)?;
+    if let Some(provider) = data["provider"].as_str() {
+        check_pi(report, provider)?;
+    }
     if let Some(memory) = data["memory"].as_object() {
         for (label, error) in memory {
             if let Some(reason) = error.as_str() {
@@ -365,9 +362,6 @@ pub fn run(
     } else {
         report.check("Host", false, "Missing or invalid");
         report.detail("→ Check DOTFILES_HOST and ~/.config/dotfiles/host");
-        if !minimal {
-            check_pi(&mut report, repo)?;
-        }
     }
     report.section("workspace", "shell", "Environment");
     check_commands(&mut report, home, minimal, manifest);

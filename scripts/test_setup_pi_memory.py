@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import setup_pi_memory as setup
+import setup_pi_settings as settings
 import workspace_health
 
 
@@ -40,6 +41,54 @@ class MemorySetupTest(unittest.TestCase):
             path.write_text(name)
         (self.agent / setup.CONFIG).symlink_to(setup.TEMPLATE)
         (self.agent / "projects-memory").symlink_to(self.root / "projects")
+
+    def test_detach_pi_settings_and_preserve_local_changes(self):
+        defaults = self.home / "defaults.json"
+        local = self.agent / "settings.json"
+        defaults.write_text(json.dumps({"theme": "paper", "model": "one", "deviceId": "local"}))
+        local.symlink_to(defaults)
+        with patch.object(settings, "DEFAULTS", defaults):
+            settings.setup_settings(self.agent)
+            self.assertFalse(local.is_symlink())
+            self.assertEqual(local.stat().st_mode & 0o777, 0o600)
+            data = json.loads(local.read_text())
+            self.assertEqual(data["deviceId"], "local")
+            data.update(theme="custom", extensionChangelogVersions={"example": "2"})
+            local.write_text(json.dumps(data))
+            defaults.write_text(json.dumps({"theme": "new", "model": "two"}))
+            settings.setup_settings(self.agent)
+            self.assertEqual(json.loads(local.read_text()), dict(data, model="two"))
+            self.assertFalse(settings.RUNTIME.intersection(json.loads(defaults.read_text())))
+            local.unlink()
+            local.symlink_to(self.home / "unrelated")
+            with self.assertRaisesRegex(SystemExit, "Unexpected Pi settings link"):
+                settings.setup_settings(self.agent)
+
+    def test_refuse_agent_inside_checkout(self):
+        with self.assertRaisesRegex(SystemExit, "Refusing to write"):
+            settings.setup_settings(settings.DEFAULTS.parent)
+
+    def test_repair_misplaced_hermes_link(self):
+        paths = setup.Paths(self.home, "work-mac")
+        setup.setup(self.home, "work-mac")
+        paths.config.unlink()
+        template = self.home / "dotfiles" / setup.CONFIG
+        template.parent.mkdir()
+        template.symlink_to(paths.generated)
+        original = setup.TEMPLATE.read_bytes()
+        generated = paths.generated.read_bytes()
+        with patch.object(setup, "TEMPLATE", template), patch.object(setup, "REPO", template.parent), \
+                patch.object(setup.subprocess, "check_output", return_value=original):
+            paths.generated.write_text("{}")
+            with self.assertRaisesRegex(SystemExit, "Unexpected Hermes template link"):
+                setup.setup(self.home, "work-mac")
+            self.assertTrue(template.is_symlink())
+            self.assertEqual(paths.generated.read_text(), "{}")
+            paths.generated.write_bytes(generated)
+            setup.setup(self.home, "work-mac")
+            self.assertEqual(paths.config.readlink(), paths.generated)
+            self.assertFalse(template.is_symlink())
+            self.assertEqual(template.read_bytes(), original)
 
     def test_fresh_and_restow(self):
         setup.setup(self.home, "work-fs")

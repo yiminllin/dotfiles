@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import notes_sync as sync
-from setup_pi_memory import Paths
+from setup_pi_memory import Paths, TEMPLATE
+from setup_pi_settings import DEFAULTS, RUNTIME
 
 
 def read_json(path):
@@ -26,6 +27,11 @@ def memory(paths):
     projects = paths.store / "projects"
     skills = paths.root / "skills"
     issues = {"Global memory": None, "Shared knowledge": None}
+
+    issues["Pi templates"] = None
+    defaults = {} if DEFAULTS.is_symlink() else read_json(DEFAULTS)
+    if TEMPLATE.is_symlink() or not read_json(TEMPLATE) or not defaults or RUNTIME.intersection(defaults):
+        issues["Pi templates"] = "Expected regular templates without runtime fields in pi/.pi/agent"
 
     def check_link(label, link, target, valid):
         ok = link.is_symlink() and os.readlink(link) == str(target) and not target.is_symlink()
@@ -89,7 +95,15 @@ def notes(home, host):
 
 if __name__ == "__main__":
     home, host = Path.home(), sys.argv[1]
-    result = {"memory": memory(Paths(home, host))}
+    paths = Paths(home, host)
+    result = {"memory": memory(paths)}
+    local = paths.agent / "settings.json"
+    provider = None if local.is_symlink() else read_json(local).get("defaultProvider")
+    result["memory"]["Pi settings"] = None
+    if isinstance(provider, str) and provider:
+        result["provider"] = provider
+    else:
+        result["memory"]["Pi settings"] = f"Expected local settings with a default provider: {local}"
     if sys.argv[2:] == ["notes"]:
         result["notes"] = notes(home, host)
     print(json.dumps(result))

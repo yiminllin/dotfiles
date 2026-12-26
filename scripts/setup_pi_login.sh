@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 
-provider=$(python3 -c 'import json; print(json.load(open("pi/.pi/agent/settings.json"))["defaultProvider"])')
+provider=$(python3 -B scripts/setup_pi_settings.py)
 check=(pi auth check --provider "$provider" --no-refresh --json)
 # A missing provider also returns 1. Only missing credentials require login.
 if result=$("${check[@]}"); then

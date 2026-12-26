@@ -99,7 +99,7 @@ Start `tmux`. Prefix is Ctrl-Space.
 | Open or prompt the Pi pane           | Neovim `<leader>cp`                          |
 | Review a branch or PR                | `review [PR-number-or-URL]`                  |
 
-Pi configuration lives in `pi/.pi/agent/`, linked to `~/.pi/agent/`; credentials and sessions stay private.
+Stow links Pi resources from `pi/.pi/agent/` into `~/.pi/agent/`. Bootstrap and restow generate a private `settings.json` there. They update top-level defaults that still match the previous template and preserve local edits. Device IDs, changelog versions, credentials and sessions stay local.
 For Pi-only setup: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`,
 then run `dotfiles restow pi` from `~/dotfiles`.
 Clone notes first. Each host writes Hermes Markdown and project skills in
@@ -109,7 +109,7 @@ If you have a local `~/.pi/agent/projects-memory/` directory, close Pi before fu
 Bootstrap updates notes, copies project memories and skills into the host store, verifies them,
 and links the original path to the store. It keeps the original directory under
 `~/.pi/agent/.pi-memory-backup-*/`. Identical files are reused. Conflicts stop the import.
-Setup backs up and links an unchanged config template only if no legacy data is present. It preserves customized configs.
+Setup backs up an unchanged Hermes template only if no legacy data is present. If the tracked template links to this host's generated configuration, setup verifies it against the committed template before restoring the file and linking the agent configuration.
 For the original notes-backed setup, close all Pi sessions and run
 `python3 ~/dotfiles/scripts/setup_pi_memory.py --migrate` once. Restow never migrates data.
 See [shared knowledge](pi/.pi/agent/extensions/shared-knowledge/README.md) for the proposal process.

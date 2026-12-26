@@ -105,8 +105,12 @@ import json
 from pathlib import Path
 
 root = Path("pi/.pi/agent")
-for name in ("settings.json", "keybindings.json"):
+for name in ("settings.json", "keybindings.json", "hermes-memory-config.json"):
+    if (root / name).is_symlink():
+        raise SystemExit(f"{root / name} must be a regular file")
     value = json.loads((root / name).read_text())
+    if name == "settings.json" and {"deviceId", "extensionChangelogVersions", "lastChangelogVersion"}.intersection(value):
+        raise SystemExit("Keep Pi runtime fields out of the settings template")
     if not isinstance(value, dict):
         raise SystemExit(f"{root / name} must contain a JSON object")
 
