@@ -80,6 +80,9 @@ class MemorySetupTest(unittest.TestCase):
                      target / "demo/MEMORY.md", target / "remote/MEMORY.md"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"original\r\n")
+        locks = [".pi-hermes-locks.sqlite" + suffix for suffix in ("", "-wal", "-shm", "-journal")]
+        for name in locks:
+            (source / name).write_bytes(b"local lock")
         before = setup.fingerprint(source)
         with self.assertRaisesRegex(SystemExit, "Refusing to replace"):
             setup.setup(self.home, "work-mac")  # Restow must not migrate.
@@ -98,8 +101,16 @@ class MemorySetupTest(unittest.TestCase):
         self.assertEqual(json.loads(config.read_text())["memoryDir"], str(target.parent))
         backup, = self.agent.glob(".pi-memory-backup-*/projects-memory")
         self.assertEqual(setup.fingerprint(backup), before)
+        for name in locks:
+            self.assertEqual((backup / name).read_bytes(), b"local lock")
+            self.assertFalse((target / name).exists())
         self.assertEqual((target / "remote/MEMORY.md").read_bytes(), b"original\r\n")
         self.assertEqual((target / "demo/skills/test/SKILL.md").read_bytes(), b"original\r\n")
+
+    def test_unknown_database_is_not_a_lock(self):
+        (self.agent / ".pi-hermes-locks.sqlite.backup").touch()
+        with self.assertRaisesRegex(SystemExit, "Unexpected project file"):
+            dict(setup.project_files(self.agent))
 
     def test_local_import_guards(self):
         source = self.agent / "projects-memory"

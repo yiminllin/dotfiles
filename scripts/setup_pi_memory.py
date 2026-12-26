@@ -158,6 +158,9 @@ def project_files(folder, prefix=Path()):
         name = prefix / path.name
         if path.is_dir():
             yield from project_files(path, name)
+        elif path.is_file() and re.fullmatch(r"\.pi-hermes-locks\.sqlite(?:-wal|-shm|-journal)?", path.name):
+            # Hermes recreates its locks. Keep the originals only in the local backup.
+            continue
         elif path.name != ".DS_Store":
             require(
                 path.is_file()
