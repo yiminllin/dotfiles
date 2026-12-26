@@ -1,16 +1,11 @@
 use crate::command::{self, cmd, output, Runner};
 use crate::packages::{Os, Platform};
 use crate::{
+    github::{self, git},
     host::{self, Scheduler},
     Result,
 };
-use std::{
-    env, fs,
-    io::{self, IsTerminal, Write},
-    os::unix::fs::symlink,
-    path::Path,
-    process::Command,
-};
+use std::{env, fs, io::Write, os::unix::fs::symlink, path::Path};
 
 pub fn setup_pi_memory(runner: &Runner, home: &Path, import_local: bool) -> Result<()> {
     let host = host::current(home)?.ok_or("Set the dotfiles host before Pi setup")?;
@@ -22,74 +17,36 @@ pub fn setup_pi_memory(runner: &Runner, home: &Path, import_local: bool) -> Resu
     runner.check(&mut setup)
 }
 
-fn clone_notes(runner: &Runner, home: &Path) -> Result<()> {
-    let config = home.join(".config/dotfiles");
-    let gh_config = env::var_os("GH_CONFIG_DIR")
-        .map(Into::into)
-        .unwrap_or_else(|| {
-            env::var_os("XDG_CONFIG_HOME")
-                .map(Into::into)
-                .unwrap_or_else(|| home.join(".config"))
-                .join("gh")
-        });
-    // Do not switch the work account or use its environment tokens for notes.
-    let gh = |args, personal: bool| {
-        let mut gh = cmd(args);
-        for key in ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST"] {
-            gh.env_remove(key);
-        }
-        if personal {
-            gh.env("GH_CONFIG_DIR", home.join(".config/gh-notes"));
-        }
-        gh
-    };
-    let user = |personal| output(&mut gh("gh api user --jq .login", personal)).unwrap_or_default();
-    let mut account = user(false);
-    let separate =
-        account != "yiminllin" && (!account.is_empty() || gh_config.join("hosts.yml").exists());
-    if separate {
-        account = user(true);
-    }
-    if account != "yiminllin" {
-        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-            return Err(
-                "Private notes require a personal GitHub login. Run setup in a terminal.".into(),
-            );
-        }
-        fs::create_dir_all(&config)?;
-        runner.progress.prompt(|| {
-            println!("Sign in to GitHub as yiminllin for private notes.");
-            command::inherited(
-                gh(
-                    "gh auth login --hostname github.com --web --git-protocol https",
-                    separate,
-                )
-                .env("GIT_CONFIG_GLOBAL", config.join("gh-gitconfig")),
-            )
-        })?;
-        if user(separate) != "yiminllin" {
-            return Err("Expected yiminllin. Notes were not cloned.".into());
-        }
-    }
-    let prefix = if separate {
-        r#"GH_CONFIG_DIR="$HOME/.config/gh-notes" "#
+fn access_notes(runner: &Runner, platform: &Platform, fetch: bool) -> Result<()> {
+    let notes = platform.home.join("notes");
+    let args = if fetch {
+        "git fetch --no-tags origin refs/heads/main"
     } else {
-        ""
+        "git ls-remote --exit-code origin refs/heads/main"
     };
-    let helper = format!("credential.https://github.com.helper=!unset GH_TOKEN GITHUB_TOKEN GH_HOST; {prefix}gh auth git-credential");
-    runner.check(
-        cmd("git clone --branch main -c credential.https://github.com.helper= -c")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .arg(helper)
-            .arg("https://github.com/yiminllin/notes.git")
-            .arg(home.join("notes")),
-    )
-}
-
-fn git(notes: &Path, args: &'static str) -> Command {
-    let mut git = cmd(args);
-    git.current_dir(notes).env("GIT_TERMINAL_PROMPT", "0");
-    git
+    let mut access = git(&notes, args);
+    access
+        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+        .env("LC_ALL", "C");
+    let result = access.output()?;
+    if result.status.success() {
+        return Ok(());
+    }
+    let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+    if ![
+        "repository not found",
+        "permission denied (publickey",
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+    ]
+    .iter()
+    .any(|msg| error.contains(msg))
+    {
+        return Err("Could not reach notes on origin/main. Check the network and Git remote. No login attempted.".into());
+    }
+    github::connect(runner, platform, false)?;
+    runner.check(&mut access)
 }
 
 fn validate(notes: &Path) -> Result<()> {
@@ -98,21 +55,8 @@ fn validate(notes: &Path) -> Result<()> {
     {
         return Err("Expected a ~/notes checkout on main. Nothing moved.".into());
     }
-    for args in [
-        "git remote get-url --all origin",
-        "git remote get-url --push --all origin",
-    ] {
-        let url = output(&mut git(notes, args))?;
-        let url = url.strip_suffix(".git").unwrap_or(&url);
-        if !matches!(
-            url,
-            "git@github.com:yiminllin/notes"
-                | "git@github-personal:yiminllin/notes"
-                | "ssh://git@github.com/yiminllin/notes"
-                | "https://github.com/yiminllin/notes"
-        ) {
-            return Err("Expected yiminllin/notes as the only origin destination.".into());
-        }
+    if !github::expected_origin(notes, "notes")? {
+        return Err("Expected yiminllin/notes as the only origin destination.".into());
     }
     Ok(())
 }
@@ -137,7 +81,7 @@ pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Optio
     }
     let notes = home.join("notes");
     if !notes.try_exists()? && !notes.is_symlink() {
-        clone_notes(runner, home)?;
+        github::connect(runner, platform, true)?;
         runner.progress.record("GitHub: notes cloned");
         return Ok(Some(name));
     }
@@ -152,19 +96,15 @@ pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Optio
         if importing && !output(&mut git(&notes, "git diff --cached --name-only"))?.is_empty() {
             return Err("Resolve staged changes in ~/notes before importing Pi memory.".into());
         }
-        runner.check(
-            git(&notes, "git fetch --no-tags origin refs/heads/main")
-                .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
-        )?;
+        access_notes(runner, platform, true)?;
         runner.check(&mut git(
             &notes,
             "git merge --ff-only --no-autostash --no-overwrite-ignore FETCH_HEAD",
         ))?;
         runner.progress.record("GitHub: notes fetched");
     } else {
-        runner
-            .progress
-            .record("GitHub: not checked (local changes)");
+        access_notes(runner, platform, false)?;
+        runner.progress.record("GitHub: notes access verified");
         runner
             .progress
             .warning("Local changes in ~/notes. Skipping pull.");

@@ -29,7 +29,10 @@ class Bootstrap(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.notes = self.home / "notes"
-        (self.home / "dotfiles").symlink_to(ROOT)
+        self.repo = self.home / "dotfiles"
+        self.repo.mkdir()
+        for name in ("dotfiles-cli", "scripts", "setup.toml"):
+            (self.repo / name).symlink_to(ROOT / name)
         self.env = dict(
             HOME=tmp.name,
             DOTFILES_HOST="home-mac" if sys.platform == "darwin" else "work-fs",
@@ -40,6 +43,8 @@ class Bootstrap(unittest.TestCase):
             URL=URL,
             EMAIL="test@example.invalid",
         )
+        self.git(self.repo, "init", "-b", "main")
+        self.git(self.repo, "remote", "add", "origin", "git@github.com:yiminllin/dotfiles.git")
         master, self.terminal = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, self.terminal)
@@ -49,23 +54,43 @@ class Bootstrap(unittest.TestCase):
                 'echo "${0##*/} $*" >> "$HOME/calls"\n'
                 "case $1 in print) exit 1;; show-user) echo no;; esac",
             )
+        self.stub("curl", '[[ -z ${OFFLINE:-} ]]')
         self.stub(
             "gh",
             """
-if [[ -z ${GH_CONFIG_DIR:-} ]]; then
-    echo work
-elif [[ $1 == api ]]; then
-    [[ -f $HOME/signed-in ]] && echo yiminllin
-else
-    [[ $1 == auth && $2 == login && $GH_CONFIG_DIR == "$HOME/.config/gh-notes" ]]
-    touch "$HOME/signed-in"
-fi""",
+[[ -z ${GH_TOKEN:-}${GITHUB_TOKEN:-}${GH_HOST:-} ]] || exit 2
+case "$1 $2" in
+    "api user")
+        if [[ -z ${GH_CONFIG_DIR:-} ]]; then echo "${DEFAULT_USER:-work}"
+        elif [[ $GH_CONFIG_DIR == "$HOME/.config/gh-personal" && -f $HOME/signed-in ]]; then
+            echo "${PERSONAL_USER:-yiminllin}"
+        elif [[ $GH_CONFIG_DIR == "$HOME/.config/gh-notes" && -f $HOME/legacy ]]; then
+            echo yiminllin
+        else exit 1; fi ;;
+    "api repos/yiminllin/"*) echo "${ACCESS:-true}" ;;
+    "auth git-credential")
+        [[ $GH_CONFIG_DIR == "$HOME/.config/gh-personal" && $3 == get ]] || exit 2
+        echo username=yiminllin
+        echo password=fixture-only ;;
+    "auth login")
+        [[ $GH_CONFIG_DIR == "$HOME/.config/gh-personal" && ! -f $HOME/signed-in ]] || exit 2
+        [[ $GIT_CONFIG_GLOBAL == "$GH_CONFIG_DIR/gitconfig" ]] || exit 2
+        echo private-login-code
+        touch "$HOME/signed-in" ;;
+    *) exit 2 ;;
+esac""",
         )
         self.stub(
             "git",
             """
 case " $* " in
-    *" clone "*|*" fetch "*) set -- -c "url.$HOME/seed.insteadOf=$URL" "$@" ;;
+    *" fetch "*|*" ls-remote "*)
+        if [[ $("$REAL_GIT" remote get-url origin) == git@* ]]; then
+            echo "${SSH_FAILURE:-ERROR: Repository not found.}" >&2; exit 128
+        fi ;;
+esac
+case " $* " in
+    *" clone "*|*" fetch "*|*" ls-remote "*) set -- -c "url.$HOME/seed.insteadOf=$URL" "$@" ;;
 esac
 exec "$REAL_GIT" "$@"
 """,
@@ -85,6 +110,11 @@ else
 fi""",
         )
 
+    def git(self, repo, *args):
+        return subprocess.check_output(
+            [self.env["REAL_GIT"], *args], cwd=repo, env=self.env, text=True
+        ).strip()
+
     def stub(self, name, body):
         path = self.home / name
         path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
@@ -93,7 +123,7 @@ fi""",
     def run_setup(self, *args, terminal=True):
         return subprocess.call(
             args,
-            cwd=ROOT,
+            cwd=self.repo if args[0] == self.install[0] else ROOT,
             env=self.env,
             timeout=10,
             stdin=self.terminal if terminal else subprocess.DEVNULL,
@@ -101,8 +131,7 @@ fi""",
             stderr=subprocess.DEVNULL,
         )
 
-    def test_private_clone_and_update(self):
-        # SETUP: A work account is active and only the local seed can be cloned.
+    def seed(self):
         seed = self.home / "seed"
         seed.mkdir()
 
@@ -117,13 +146,16 @@ fi""",
         doc.write_text("first")
         git("add", ".")
         git("commit", "-m", "seed")
+        return doc, git
+
+    def test_private_clone_and_update(self):
+        doc, git = self.seed()
         setup = self.install
         # TEST: Bootstrap first without a terminal, then with interactive login.
         self.assertNotEqual(self.run_setup(*setup, terminal=False), 0)
         self.assertFalse(self.notes.exists())
         self.assertEqual(self.run_setup(*setup), 0)
-        # VERIFY: Only the private clone uses the personal GitHub config.
-        self.assertIn("gh-notes", (self.notes / ".git/config").read_text())
+        self.assertIn("gh-personal", (self.notes / ".git/config").read_text())
         marker = self.home / ".config/dotfiles/notes-sync"
         self.assertEqual(marker.read_text().strip(), self.env["DOTFILES_HOST"])
         scheduler = (
@@ -139,6 +171,70 @@ fi""",
         self.assertEqual(self.run_setup(*setup), 0)
         # VERIFY: Dirty files survive bootstrap.
         self.assertEqual((self.notes / "doc.md").read_text(), "local")
+
+    def existing_notes(self):
+        self.seed()
+        self.git(self.home, "clone", "-q", str(self.home / "seed"), "notes")
+        self.git(self.notes, "remote", "set-url", "origin", "git@github.com:yiminllin/notes.git")
+
+    def test_work_ssh_fallback(self):
+        self.existing_notes()
+        self.git(self.notes, "remote", "set-url", "--push", "origin", "git@github.com:yiminllin/notes.git")
+        self.env.update(GH_TOKEN="work-only", GITHUB_TOKEN="work-only", GH_HOST="work", GIT_TERMINAL_PROMPT="0")
+        self.assertEqual(self.run_setup(*self.install), 0)
+        self.assertTrue((self.home / "signed-in").exists())
+        self.assertFalse((self.home / ".gitconfig").exists())
+        for repo in (self.notes, self.repo):
+            url = URL.replace("notes", repo.name)
+            self.assertEqual(self.git(repo, "remote", "get-url", "origin"), url)
+            self.assertEqual(self.git(repo, "remote", "get-url", "--push", "origin"), url)
+            result = subprocess.run(
+                [self.env["REAL_GIT"], "credential", "fill"], cwd=repo, env=self.env,
+                input=f"url={url}\n\n", text=True, capture_output=True, check=True,
+            )
+            self.assertIn("password=fixture-only", result.stdout)
+            config = (repo / ".git/config").read_text()
+            self.assertIn("gh-personal", config)
+            self.assertNotIn("work-only", config)
+        for log in (self.home / ".local/state/dotfiles").glob("*.log"):
+            self.assertNotIn("private-login-code", log.read_text())
+            self.assertNotIn("work-only", log.read_text())
+        self.assertEqual(self.run_setup(*self.install, terminal=False), 0)
+
+    def test_reuse_personal_access(self):
+        self.existing_notes()
+        (self.home / "legacy").touch()
+        self.assertEqual(self.run_setup(*self.install, terminal=False), 0)
+        self.assertIn("gh-notes", (self.notes / ".git/config").read_text())
+        self.assertFalse((self.home / "signed-in").exists())
+
+    def test_personal_default_and_unrelated_dotfiles(self):
+        self.existing_notes()
+        self.env["DEFAULT_USER"] = "yiminllin"
+        self.git(self.repo, "remote", "set-url", "origin", "git@github.com:other/dotfiles.git")
+        original = (self.repo / ".git/config").read_bytes()
+        self.assertEqual(self.run_setup(*self.install, terminal=False), 0)
+        self.assertEqual((self.repo / ".git/config").read_bytes(), original)
+        self.assertFalse((self.home / "signed-in").exists())
+
+    def test_no_login_on_network_failure(self):
+        self.existing_notes()
+        self.env["SSH_FAILURE"] = "Could not resolve hostname github.com"
+        self.assertNotEqual(self.run_setup(*self.install), 0)
+        self.assertFalse((self.home / "signed-in").exists())
+        del self.env["SSH_FAILURE"]
+        self.env["OFFLINE"] = "1"
+        self.assertNotEqual(self.run_setup(*self.install), 0)
+        self.assertFalse((self.home / "signed-in").exists())
+
+    def test_reject_wrong_account_or_missing_access(self):
+        self.existing_notes()
+        self.env["PERSONAL_USER"] = "work"
+        before = [(repo / ".git/config").read_bytes() for repo in (self.repo, self.notes)]
+        self.assertNotEqual(self.run_setup(*self.install), 0)
+        self.env.update(PERSONAL_USER="yiminllin", ACCESS="false")
+        self.assertNotEqual(self.run_setup(*self.install), 0)
+        self.assertEqual(before, [(repo / ".git/config").read_bytes() for repo in (self.repo, self.notes)])
 
     def test_protect_existing_directory(self):
         # SETUP: An existing non-repository directory belongs to the user.

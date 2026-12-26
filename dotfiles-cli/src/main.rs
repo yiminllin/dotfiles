@@ -1,5 +1,6 @@
 mod command;
 mod doctor;
+mod github;
 mod host;
 mod install;
 mod manifest;

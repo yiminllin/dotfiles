@@ -28,7 +28,9 @@ file and start a fresh login session. Fish exports `DOTFILES_HOST` unless alread
 set. The `fs` launcher sets `work-fs` inside the container. Run `dotfiles doctor`
 to see the effective name.
 
-Full bootstrap clones `~/notes` or fast-forwards a clean checkout on the four named hosts. Sign in as `yiminllin` if prompted. With another GitHub account configured, bootstrap uses `~/.config/gh-notes` for the new clone.
+On the four named hosts, bootstrap tries the existing `~/notes` remote first. It fast-forwards a clean checkout. During the first Pi project import, it also tries to fast-forward with unrelated local edits. Git stops on overlapping edits.
+
+For a new clone or an access failure, bootstrap reuses a `yiminllin` GitHub CLI login (including `~/.config/gh-notes`) or prompts you to sign in with `~/.config/gh-personal`. It verifies write access before setting up HTTPS for `~/notes` and the matching `~/dotfiles` checkout. Git uses a local credential helper, not a token in the remote URL. Your default GitHub login and global Git and SSH settings stay unchanged.
 
 After system packages and Node, bootstrap installs Pi. It reuses configured credentials. If credentials are missing, open the device link in any browser and enter the code. Unattended installs require GitHub access and defer Pi login. To sign in later, run `pi auth login openai-codex --no-browser`.
 
