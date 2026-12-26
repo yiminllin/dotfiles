@@ -1,124 +1,118 @@
-# Review with Diffview
+# Neovim Review
 
-Full setup and `dotfiles sync` install `review-tui`. Run `review` for a committed local branch or `review <PR-number-or-URL>` for a remote PR. The command starts in Scrollview with code focused and Guide tracking the current change. For `review <PR>`, the launcher fetches the PR and base, then opens a clean worktree at the exact PR head. It prefers your current checkout if it matches. If no worktree matches, it creates a detached one under `~/.pi/review-worktrees/` without switching or resetting any existing checkout. These worktrees are kept for reuse. Completing a linked PR-review task in td can remove one if it is unchanged and unused by other reviews. Use `review --no-agent` to review without Pi. Pi requires tmux; the dock does not.
+Read a change in context, compare both sides and ask Pi about a specific line.
 
-For a review without guide generation, run `review --quick <PR-number-or-URL>` (`qr` in Fish) from a checkout inside tmux. It opens the same pinned patch as `review` in native Diffview and starts a fresh Pi session without sending a prompt. Press `Ctrl-j` to switch to Pi. In td, press `R` on a single-PR review task to open the same mode in a new tmux window and link Pi to the task. td asks before replacing an existing link. Standalone quick reviews use Pi names such as `quick_review:dotfiles/main` or `quick_review:dotfiles#42`. Pi can read the pinned diff and repository, and query the selected PR on GitHub with existing authentication. Quick review does not grant permission to edit files or post to GitHub.
+## 1. How to use
 
-## Guide and Threads
+```sh
+tmux attach
+td
+```
 
-`Tab` switches Guide and Threads. Both Guides show the list and details together. Press `Z` to zoom and focus details, or `Ctrl-j` to focus details without zooming. Scroll with `j`/`k` or `Ctrl-d`/`Ctrl-u`, pan with `←`/`→`, and press `Esc` to return to the list. Press `Z` again to unzoom. `Ctrl-h` from the wide list or balanced dock returns to code. Press `?` for shortcuts.
-
-Previews use an indigo background and a solid bar on the target side. A lighter background and muted bar show the corresponding lines opposite it. Guide previews show the selected hunk, or the first hunk of a file in Scrollview. Returning to code clears the preview.
-
-- **Scrollview Guide:** The index groups changes by section, or by file without a guide. `j`/`k` preview code without marking it viewed. `Space` toggles folders in the file browser. `Esc` in the list restores your original code position. `Enter` jumps to the change. `Shift-Tab` cycles All → Unviewed → Viewed. `/` searches sections, paths and explanations.
-- **Diffview Guide:** Guide expands the selected section and collapses the others. Amber ● marks the active section. Indigo ● marks the current unviewed hunk. `j`/`k` preview the selected section, hunk, or file in code without leaving Guide. Overview and folder rows do not move the code cursor. `Enter` moves focus into pinned code. In code, only changed lines select a specific hunk. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff.
-- **Guide conversations:** Press `a` on an item and save with `:wq`. Guide items use the same message count, unread dot, and Done check as code comments. Press `C` on the item to open its conversation over the Guide. If the item has several threads, the picker shows each thread’s badge and lists unread threads first. `Esc` closes the picker without marking anything read. In side-by-side zoom, the draft or reader fills the details pane. The item list stays visible. A reply uses the bottom third of the pane. Scroll with `j`/`k`, the arrows, or `Ctrl-d`/`Ctrl-u`. Press `r` to reply below the conversation. Press `C` or `Esc` to return to the same item. You can also open the conversation from Threads. Ask from **Overview** to update the whole guide, or from another item to update only that item. Discussion alone does not change the guide, and the diff stays pinned.
-- **Threads:** The index groups code threads by file and line. The counts above the list cover the whole review, even when filtered. Read `−L42` as Before line 42 and `+L42–48` as After lines 42–48. Summaries wrap to two lines. ` 3` on the right means three messages, including the original comment. Bold summaries need attention. Done threads are muted. On entry, Threads selects the nearest matching thread in the current file. `j`/`k` preview its range in code without moving keyboard focus, marking messages read or marking hunks viewed. `Enter` jumps to the selected thread. `C` opens the conversation inline. `Esc` restores the original code position.
-- **Filters:** `Shift-Tab` cycles Open → Unread → Done → All → Open. Press `C` to read the selected conversation. Type `/` to search paths and summaries. `Enter` applies the search and `Esc` cancels it. Use `/` then `Enter` to clear it.
-- **State:** `d` toggles Open and Done. Reading clears the unread badge without closing the thread. If the new state falls outside the filter, the thread stays selected until you move or change the filter or search. Old private notes stay local and can be marked Done.
-- **Replies:** Press `r` in the index or inline conversation to reply. The editor opens beside the conversation. Use `Esc` then `:wq` to save or `:q!` to discard.
-
-The middle header shows a blue **Diffview** or teal **Scrollview** label beside the current file. An underlined header and indigo separators mark the focused pane. Both separators light up when the middle pane has focus. The section number and its bar segment are amber. The section title and both bars stay at the top while you scroll. In Diffview, the upper dot starts at the left edge of each section and moves evenly across it in Guide order. A single hunk stays at the left edge. In Scrollview or without a guide, it tracks diff rows across files. Aligned Before and After lines count as one row. In the lower bar, thick lines show viewed hunks and thin lines show unviewed hunks. Thread counts hide zeros. Teal ● means unread, blue  open and green  Done. Unread threads are a subset of open threads.
-
-Each bracket points toward the code and covers one thread's range. The number beside  counts messages. A dot marks unread activity; its number counts unread messages.  means Pi is working. A faint check marks Done threads. Focus Before for stronger deletion colors.
-
-Focus the middle pane to see Guide, Threads and shortcuts. From Before press `Ctrl-l` to enter it; from After press `Ctrl-h`. In the stacked dock, `Ctrl-l` moves to After and `Ctrl-h` moves to Before. The dock follows the code cursor and moves with you between Diffview and Scrollview. `:DiffviewClose` stops the dock client but leaves Pi running. `:q` closes only the current Neovim window.
-
-## Diffview and Scrollview
-
-In code, press `Space` then `Tab` to switch between Diffview and the full patch in Scrollview. Both views share viewed marks. The switch keeps the source line, column and side when available. For lines outside the patch, Scrollview shows nearby context. If scope excludes the file, switch to All with `<leader>gdf` first.
-
-In Diffview Guide, select Overview and press `Enter` to open the full pinned patch. In the Scrollview file tree, `Enter` opens a file or folds a folder. `q` does nothing in Scrollview. Press `Space gdx` in either code pane to close the whole review. Both views start in All scope. Switching views keeps your scope; Scrollview still shows the full patch. An excluded section can open in Scrollview without changing scope.
-
-| Keys | Diffview code | Scrollview code | Review TUI |
-| --- | --- | --- | --- |
-| `Ctrl-d` / `Ctrl-u` | Scroll half a page without animation | Same | Scroll half a page |
-| `Space Tab` | Switch to Scrollview | Switch to Diffview | — |
-| `]r` / `[r` | Cycle in-scope sections without switching views | Same | Same |
-| `]c` / `[c` | Move across all hunks in the active section without marking them; regular diff jumps outside section focus | Move across all hunks | Select the hunk in Guide and show its group details |
-| `]t` / `[t` | Open threads in the active section, or visible files without a section | Open threads across the patch | Open threads |
-| `]T` / `[T` | Same scope, including Done | Same | Same |
-| `]u` / `[u` | Same scope, unread only | Same | Same |
-| `Tab` / `Shift-Tab` | Cycle hunks in code or files in the Files panel | Cycle hunks | `Tab` switches Guide and Threads. `Shift-Tab` cycles filters in Threads or Scrollview Guide. |
-
-The Scrollview file tree opens fully expanded. Folder folds last until you close the review.
-
-Native section focus folds unrelated lines. Blank space around folds does not change the source buffers. Without a dock, code panes show file badges and comment signs. Wider progress segments represent more changed lines. Focus Guide for exact fractions on partially viewed sections.
-
-| Key in code | Action |
+| In [Desk](../../../td/README.md#task-agents) | Where to start |
 | --- | --- |
-| `<leader>gde` | Toggle the native Diffview Files panel |
-| `<leader>gdo` | Toggle After-only in either view. Deletion-only hunks show a marker instead of removed text. |
-| `<leader>gdf` | Toggle All/Phoenix scope |
-| `Space .` / `Space >` | Toggle viewed for the current hunk in either view / the active section in native Diffview |
-| `<leader>gda` | Start a Pi conversation on a line or range, or a file header in Scrollview |
-| `<leader>gdr` | Refresh the diff and saved review data without regenerating |
-| `C` | Read the conversation in the middle pane without leaving code. The icons identify your messages (󰀄) and agent replies (󰚩). Press `C` again or move to another line to dismiss it. For overlapping threads, press the number shown in the middle pane (unread first). `Esc` cancels, `e` switches to editing old private notes, `n` starts a Pi conversation, and `Ctrl-d`/`Ctrl-u` change pages. Without a comment, `C` changes to end of line. |
+| Development task | Save your edits, then open the Review window. |
+| Review task with a PR link | Open the task. Review starts on a detached checkout. |
 
-Long conversations show the opening message and the two latest replies. `za` shows or hides earlier replies. Hidden replies stay unread. `]m`/`[m` jump between messages and expand hidden replies when needed. `Ctrl-d`/`Ctrl-u` scroll the conversation without moving code. Press `a` to answer a waiting Pi question. `d` toggles Done. `Esc` closes the conversation and restores the normal keys.
+## 2. Daily workflow
 
-A message becomes read when its last line appears in an expanded conversation. Jumping over messages leaves them unread. The inline card returns to the first unread message or your saved position. A new Pi reply reopens a Done thread.
+Start with the **Guide**. Select a change to preview the code on both sides.
 
-Diffview restores the last code position in each section. Scrollview restores its last patch position when you return. Code-pane `]t`/`[t` leave focus in code.
+```text
+╭─ Review  /  file.rs ───────────────────────────────────────────────────╮
+│ Before              │ Guide     Threads       │ After                  │
+│─────────────────────┼─────────────────────────┼────────────────────────│
+│ 10  fn run() {      │ Overview                │ 10  fn run() {         │
+│ 11      setup();    │ ● Change 1              │ 11      setup();       │
+│ 12      old();      │   ├ file.rs             │ 12      new();         │
+│ 13  }               │   └ tests.rs            │ 13  }                  │
+│                     │   Change 2              │                        │
+│                     │─────────────────────────│                        │
+│                     │ Motivation              │                        │
+│                     │ <reason for change>     │                        │
+│────────────────────────────────────────────────────────────────────────│
+│              0 › shell      1 › agent-1      2* › Review               │
+╰────────────────────────────────────────────────────────────────────────╯
+             │
+             │  Ask about file.rs, line 12
+             ▼
+╭─ Review  /  Threads ───────────────────────────────────────────────────╮
+│ file.rs                                                                │
+│ ❯ +L12     <question about the new call>                  2 messages   │
+│   +L18     <follow-up question>                           1 message    │
+│ tests.rs                                                               │
+│   +L30     <question about coverage>                      3 messages   │
+│────────────────────────────────────────────────────────────────────────│
+│ file.rs  +L12                                                          │
+│                                                                        │
+│ You    <question about the new call>                                   │
+│ Pi     <answer based on the pinned code>                               │
+│                                                                        │
+│ ────────────────────────────────────────────────────────────────────── │
+│ > <reply>                                                              │
+╰────────────────────────────────────────────────────────────────────────╯
+```
 
-In the conversation editor, press `Esc` then `:wq` to save or `:q!` to discard. If Pi is unavailable, the message stays in Threads. Press `r` to send a new prompt when Pi is available. From a commit-only view, open the full patch before starting a new conversation. Use `:DiffviewReviewReanchor` to relocate a stale comment, with a range for a multi-line anchor. `K` remains available for LSP. Use `:DiffviewReviewAllChanges` to leave native section focus. Normal Diffview commands remain available.
+Mark the thread done when the answer resolves your question. Use **Diffview** to review one section at a time or **Scrollview** to read the whole patch.
 
-## Main Pi and guide updates
+Treat review files as private. Review can import GitHub comments but never posts them. Automatic Guide updates use model credits.
 
-Pi runs in a separate tmux window. Press `Ctrl-j` from code or the bottom of the dock to switch to Pi. Press `Ctrl-k` in Pi to return. In either stacked Guide, the first `Ctrl-j` moves from the list to details. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
+## 3. Architecture
 
-Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code flow. Its sections partition the exact pinned hunks from Neovim's `review-hunks.json`. Invalid updates keep the last valid plan. Regrouping does not change hunk progress. Guide shows update status and errors without taking focus. Regeneration updates the existing guide. Sections lead with the schema and flow, then use concrete examples to explain structures and review comments. You can also ask Pi directly to refine the guide.
+### Data model
 
-## Ownership and safety
+Rust pseudocode · [Review TUI](../../../review-tui/src/main.rs)
 
-- Children inherit the main session's most recent complete turn at first launch.
-  Initial questions wait for that context. Workers do not mirror the main conversation.
-- The main session receives questions and completed replies as background
-  context. These updates do not interrupt it or start an extra model turn.
-- Workers use `review_source` for pinned Git source. They can read the current
-  worktree and the shared guide under `~/notes/`. Each request includes recent
-  replies from its own thread and a summary from the matching guide, when available.
-  Workers use `ask_user_question` to ask for clarification. If you explicitly ask for a file change, workers can edit tracked files or create a new file in an existing directory of the matching checkout. Creation cannot overwrite a file. Ask the main session for commands or external research.
-- Workers have no tmux panes. Only the main review agent
-  remains visible on the board.
-- Closing Diffview leaves work running in the main Pi session. Closing or
-  reloading that Pi session stops its workers. Reopen the review and reply to resume
-  a thread. Do not resume the same child manually while it is running.
-- The host owns reply artifacts; Neovim owns comments; only the main agent owns
-  guide updates. Diffview imports existing GitHub comments but does not post to GitHub.
+```rust
+struct Snapshot {
+    guide: Vec<Row>,
+    thread_tree: Vec<Row>,
+    scrollview: bool,
+}
 
-The service stores requests, replies, controls, and child histories beside
-`guide.json`. This includes inherited main-session context. Treat these files as
-private review data. They persist until you remove the review directory.
+struct Row {
+    path: Option<String>,
+    viewed: Option<bool>,  // Code review progress
+    unread: usize,         // Unread messages
+}
 
-Without a guide, Diffview stores live state in Neovim's private state directory. It migrates a readable legacy `diffview-review.json` from the worktree root when no current state file exists.
+enum Filter { Open, Unread, Done, All }  // Threads only
+```
 
-Diffview automatically saves comments, questions, replies, and source anchors in
-`review-history.json`. Stage it with the guide. The archive does not restore live
-UI state or worker sessions.
+### Data flow
 
-## Local edits and re-review
+**Build the Guide.** Neovim identifies the changes. Pi groups them into sections.
 
-Use the LSP inspection keys in pinned code, including Scrollview opened by `review`. The checkout must be clean and match the selected side. These keys query the real file without attaching Rust Analyzer to the pinned buffer:
+```text
++---------------+  Neovim   +-------------------+ Pi groups  +-------------+
+| Pinned diff   +---------->+ Hunk IDs          +----------->+ Guide       |
+| file.rs       |           | review-hunks.json |            | guide.json  |
++---------------+           +-------------------+            +-------------+
+```
 
-| Keys | Action |
-| --- | --- |
-| `K` | Show hover in the pinned pane |
-| `gd`, `gD`, `gt` | Go to definition, declaration, or type definition |
-| `gr`, `gI` | Find references or implementations |
-| `gai`, `gao` | Find incoming or outgoing calls |
-| `Space s s`, `Space s S` | List document symbols or search workspace symbols |
+**Ask about line 12.** The reply stays attached to the line you selected.
 
-Navigation opens a source tab. If there are multiple results, use its location list. Close that tab with `:tabclose` to return to the exact review layout, including the Guide if it was open. `Space g d O` (`:DiffviewReviewOpenSource`) opens the selected line in a source tab from native Diffview. Use a normal source buffer for rename, code actions, and formatting.
+```text
++---------------+  request  +-------------------+   answer   +-------------+
+| Question      +---------->+ Thread worker     +----------->+ Threads     |
+| Line 12       |           | Reads pinned code |            | Line 12     |
++---------------+           +-------------------+            +-------------+
+```
 
-After amending, press `Space g d R` in pinned code (`:DiffviewReviewAdvance`). This advances the open local branch review to HEAD without changing its base. Unchanged hunks stay read. New or changed hunks start unread, and changed files lose any legacy viewed flag. With Pi connected, the advance queues a focused Guide update. Run `:DiffviewReviewTui` to reopen the dock.
+Regrouping hunks preserves review progress. Closing a thread does not mark the code viewed.
 
-Threads keep their replies and original anchors. If a comment's text is missing or ambiguous, select the new source and use `:DiffviewReviewReanchor`.
+### Software architecture
 
-In FlightSystems, `review` and `review <PR>` prepare `rust-project.json` automatically when the checkout is clean and matches the reviewed head. If the graph is missing, does not cover the changed Rust files, or is older than the relevant build files, the launcher runs `rust_analyzer_json` for the changed files' Bazel packages before starting Neovim. Ordinary Rust edits do not invalidate a graph that still covers the files. `review --quick` skips this setup unless you pass `--rust-target`.
+```text
+Review
++-- Review TUI (Rust)    Display Guide and Threads
++-- Neovim (Lua)         Manage the diff, anchors and comments
++-- Pi review service    Route requests and collect replies
+|   +-- Guide worker     Group development changes into sections
+|   \-- Thread worker    Answer a question using pinned source
+\-- Main Pi agent        Write the Guide for a pull request
+```
 
-Put `rust_analyzer_json` on `PATH` to enable generation. If generation fails, the review still opens. Use `--rust-target //package:target` only to force generation for a specific target. Close any older review session to avoid running two analyzers.
+The TUI sends actions to [Neovim](lua/utils/diffview_review_tui.lua) and receives snapshots over a local socket. Neovim exchanges [request and reply files](lua/utils/diffview_review_agent.lua) with the [Pi service](../../../pi/.pi/agent/extensions/review-service/service.mjs).
 
-## Verification
-
-Run `bash nvim/.config/nvim/tests/review.sh` and `cargo test --locked --manifest-path review-tui/Cargo.toml`. These tests do not call a model provider or GitHub.
+[Full reference](REVIEW_REFERENCE.md) · [Guide and Threads](REVIEW_REFERENCE.md#guide-and-threads) · [Re-review](REVIEW_REFERENCE.md#local-edits-and-re-review)
