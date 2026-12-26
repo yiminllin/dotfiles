@@ -6,16 +6,16 @@ For a review without guide generation, run `review --quick <PR-number-or-URL>` (
 
 ## Guide and Threads
 
-`Tab` switches Guide and Threads. Move with `j`/`k`, `gg`/`G`, or `Ctrl-d`/`Ctrl-u`. Press `?` for shortcuts. `Z` toggles full screen. In Diffview Guide, use `Ctrl-j`/`Ctrl-k` for stacked details/list, or `Ctrl-h`/`Ctrl-l` side by side in full screen. `Ctrl-h` from the wide list or balanced dock returns to code. In Diffview, `z` expands Guide details; use `←`/`→` to pan and `Esc` to return.
+`Tab` switches Guide and Threads. Both Guides show the list and details together. Press `Z` to zoom and focus details, or `Ctrl-j` to focus details without zooming. Scroll with `j`/`k` or `Ctrl-d`/`Ctrl-u`, pan with `←`/`→`, and press `Esc` to return to the list. Press `Z` again to unzoom. `Ctrl-h` from the wide list or balanced dock returns to code. Press `?` for shortcuts.
 
 Previews use an indigo background and a solid bar on the target side. A lighter background and muted bar show the corresponding lines opposite it. Guide previews show the selected hunk, or the first hunk of a file in Scrollview. Returning to code clears the preview.
 
-- **Scrollview Guide:** The index groups changes by section, or by file without a guide. `j`/`k` preview code without marking it viewed. `C` opens details in the middle pane. `Esc` returns to the index; `Esc` in the index restores your original code position. `Enter` jumps to the change. `Shift-Tab` cycles All → Unviewed → Viewed. `/` searches sections, paths and explanations. `z` switches to the file tree and back.
-- **Diffview Guide:** `go` selects Overview; `gs` selects the current section; `=` selects the current hunk. Guide expands the selected section and collapses the others. Amber ● marks the active section. Indigo ● marks the current unviewed hunk. `Space` toggles a section or group. `j`/`k` preview the selected section, hunk, or file in code without leaving Guide. Overview and folder rows do not move the code cursor. `Enter` moves focus into pinned code. In code, only changed lines select a specific hunk. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff. Press `r` to update the guide or `gu` to give Pi feedback.
-- **Threads:** The index groups open threads by file and line. The counts above the list cover the whole review, even when filtered. Read `−L42` as Before line 42 and `+L42–48` as After lines 42–48. Summaries wrap to two lines. ` 3` on the right means three messages, including the original comment. Bold summaries need attention. Done threads are muted. On entry, Threads selects the nearest matching thread in the current file. `j`/`k` preview its range in code without moving keyboard focus, marking messages read or marking hunks viewed. `Enter` jumps to the selected thread. `C` opens the conversation inline. `Esc` restores the original code position.
+- **Scrollview Guide:** The index groups changes by section, or by file without a guide. `j`/`k` preview code without marking it viewed. `Space` toggles folders in the file browser. `Esc` in the list restores your original code position. `Enter` jumps to the change. `Shift-Tab` cycles All → Unviewed → Viewed. `/` searches sections, paths and explanations.
+- **Diffview Guide:** Guide expands the selected section and collapses the others. Amber ● marks the active section. Indigo ● marks the current unviewed hunk. `j`/`k` preview the selected section, hunk, or file in code without leaving Guide. Overview and folder rows do not move the code cursor. `Enter` moves focus into pinned code. In code, only changed lines select a specific hunk. Group details show **Motivation**, **Core code change**, then **Line-by-line explanation**. The explanation uses code fragments as labels. Exact source locations stay in individual hunk details and in the diff.
+- **Guide conversations:** Press `a` on an item and save with `:wq`. Guide items use the same message count, unread dot, and Done check as code comments. Press `C` on the item to open its conversation over the Guide. If the item has several threads, the picker shows each thread’s badge and lists unread threads first. `Esc` closes the picker without marking anything read. In side-by-side zoom, the draft or reader fills the details pane. The item list stays visible. A reply uses the bottom third of the pane. Scroll with `j`/`k`, the arrows, or `Ctrl-d`/`Ctrl-u`. Press `r` to reply below the conversation. Press `C` or `Esc` to return to the same item. You can also open the conversation from Threads. Ask from **Overview** to update the whole guide, or from another item to update only that item. Discussion alone does not change the guide, and the diff stays pinned.
+- **Threads:** The index groups code threads by file and line. The counts above the list cover the whole review, even when filtered. Read `−L42` as Before line 42 and `+L42–48` as After lines 42–48. Summaries wrap to two lines. ` 3` on the right means three messages, including the original comment. Bold summaries need attention. Done threads are muted. On entry, Threads selects the nearest matching thread in the current file. `j`/`k` preview its range in code without moving keyboard focus, marking messages read or marking hunks viewed. `Enter` jumps to the selected thread. `C` opens the conversation inline. `Esc` restores the original code position.
 - **Filters:** `Shift-Tab` cycles Open → Unread → Done → All → Open. Press `C` to read the selected conversation. Type `/` to search paths and summaries. `Enter` applies the search and `Esc` cancels it. Use `/` then `Enter` to clear it.
-- **State:** `s` cycles Unread → Pending (read but open) → Done → Unread. `d` marks Done or reopens as Pending. If the new state falls outside the filter, the thread stays selected until you move or change the filter or search. Press `A` to answer a waiting Pi question.
-- **Thread actions:** `gm` opens **Review thread**. Edit a private note, answer a waiting Pi prompt, or queue all open unreplied private notes in one Pi session. The menu shows the note count before you start.
+- **State:** `d` toggles Open and Done. Reading clears the unread badge without closing the thread. If the new state falls outside the filter, the thread stays selected until you move or change the filter or search. Old private notes stay local and can be marked Done.
 - **Replies:** Press `r` in the index or inline conversation to reply. The editor opens beside the conversation. Use `Esc` then `:wq` to save or `:q!` to discard.
 
 The middle header shows a blue **Diffview** or teal **Scrollview** label beside the current file. An underlined header and indigo separators mark the focused pane. Both separators light up when the middle pane has focus. The section number and its bar segment are amber. The section title and both bars stay at the top while you scroll. In Diffview, the upper dot starts at the left edge of each section and moves evenly across it in Guide order. A single hunk stays at the left edge. In Scrollview or without a guide, it tracks diff rows across files. Aligned Before and After lines count as one row. In the lower bar, thick lines show viewed hunks and thin lines show unviewed hunks. Thread counts hide zeros. Teal ● means unread, blue  open and green  Done. Unread threads are a subset of open threads.
@@ -28,7 +28,7 @@ Focus the middle pane to see Guide, Threads and shortcuts. From Before press `Ct
 
 In code, press `Space` then `Tab` to switch between Diffview and the full patch in Scrollview. Both views share viewed marks. The switch keeps the source line, column and side when available. For lines outside the patch, Scrollview shows nearby context. If scope excludes the file, switch to All with `<leader>gdf` first.
 
-In Diffview Guide, select Overview and press `Enter` to open the full pinned patch. In the Scrollview file tree, `Enter` opens a file or folds a folder; `n` adds a file note. `q` does nothing in Scrollview. Press `Space gdx` in either code pane to close the whole review. Both views start in All scope. Switching views keeps your scope; Scrollview still shows the full patch. An excluded section can open in Scrollview without changing scope.
+In Diffview Guide, select Overview and press `Enter` to open the full pinned patch. In the Scrollview file tree, `Enter` opens a file or folds a folder. `q` does nothing in Scrollview. Press `Space gdx` in either code pane to close the whole review. Both views start in All scope. Switching views keeps your scope; Scrollview still shows the full patch. An excluded section can open in Scrollview without changing scope.
 
 | Keys | Diffview code | Scrollview code | Review TUI |
 | --- | --- | --- | --- |
@@ -50,11 +50,10 @@ Native section focus folds unrelated lines. Blank space around folds does not ch
 | `<leader>gde` | Toggle the native Diffview Files panel |
 | `<leader>gdo` | Toggle After-only in either view. Deletion-only hunks show a marker instead of removed text. |
 | `<leader>gdf` | Toggle All/Phoenix scope |
-| `<leader>gdv` / `<leader>gdV` | Toggle the current hunk viewed in either view / toggle the whole active section in native Diffview |
-| `<leader>gda` / `<leader>gdA` | Add a private note / ask Pi about a line or range |
+| `Space .` / `Space >` | Toggle viewed for the current hunk in either view / the active section in native Diffview |
+| `<leader>gda` | Start a Pi conversation on a line or range, or a file header in Scrollview |
 | `<leader>gdr` | Refresh the diff and saved review data without regenerating |
-| `<leader>gds` | Open **Review & Submit** for a GitHub PR; use a line or visual range to add an inline draft |
-| `C` | Read the conversation in the middle pane without leaving code. The icons identify your messages (󰀄) and agent replies (󰚩). Press `C` again or move to another line to dismiss it. For overlapping threads, press the number shown in the middle pane (unread first). `Esc` cancels, `e` switches to editing, `n` starts a note, and `Ctrl-d`/`Ctrl-u` change pages. Without a comment, `C` changes to end of line. |
+| `C` | Read the conversation in the middle pane without leaving code. The icons identify your messages (󰀄) and agent replies (󰚩). Press `C` again or move to another line to dismiss it. For overlapping threads, press the number shown in the middle pane (unread first). `Esc` cancels, `e` switches to editing old private notes, `n` starts a Pi conversation, and `Ctrl-d`/`Ctrl-u` change pages. Without a comment, `C` changes to end of line. |
 
 Long conversations show the opening message and the two latest replies. `za` shows or hides earlier replies. Hidden replies stay unread. `]m`/`[m` jump between messages and expand hidden replies when needed. `Ctrl-d`/`Ctrl-u` scroll the conversation without moving code. Press `a` to answer a waiting Pi question. `d` toggles Done. `Esc` closes the conversation and restores the normal keys.
 
@@ -62,23 +61,18 @@ A message becomes read when its last line appears in an expanded conversation. J
 
 Diffview restores the last code position in each section. Scrollview restores its last patch position when you return. Code-pane `]t`/`[t` leave focus in code.
 
-In the note editor, press `Esc` then `:wq` to save or `:q!` to discard. Use `:DiffviewReviewReanchor` to relocate a stale comment, with a range for a multi-line anchor. `K` remains available for LSP. Use `:DiffviewReviewAllChanges` to leave native section focus. Normal Diffview commands remain available.
-
-## Submit a GitHub review
-
-Open a GitHub PR review, then press `<leader>gds` in code. The menu lists all queued inline drafts and lets you edit the top-level review message. Choose **Preview and submit**, select **Comment**, **Approve**, or **Request changes**, then confirm the exact batch. A failed or stale submission keeps the draft. If GitHub did not confirm submission, check the PR before retrying. Private notes and Pi conversations are never included.
+In the conversation editor, press `Esc` then `:wq` to save or `:q!` to discard. If Pi is unavailable, the message stays in Threads. Press `r` to send a new prompt when Pi is available. From a commit-only view, open the full patch before starting a new conversation. Use `:DiffviewReviewReanchor` to relocate a stale comment, with a range for a multi-line anchor. `K` remains available for LSP. Use `:DiffviewReviewAllChanges` to leave native section focus. Normal Diffview commands remain available.
 
 ## Main Pi and guide updates
 
-Pi runs in a separate tmux window. Press `Ctrl-j` from code or the bottom of the dock to switch to Pi. Press `Ctrl-k` in Pi to return. In the stacked Diffview Guide, the first `Ctrl-j` moves from the list to details. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
+Pi runs in a separate tmux window. Press `Ctrl-j` from code or the bottom of the dock to switch to Pi. Press `Ctrl-k` in Pi to return. In either stacked Guide, the first `Ctrl-j` moves from the list to details. Reopening the same review resumes its saved Pi session if the pane is closed. After updating the integration, run `/reload` in any existing review agent and reopen `review`.
 
 Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code flow. Its sections partition the exact pinned hunks from Neovim's `review-hunks.json`. Invalid updates keep the last valid plan. Regrouping does not change hunk progress. Guide shows update status and errors without taking focus. Regeneration updates the existing guide. Sections lead with the schema and flow, then use concrete examples to explain structures and review comments. You can also ask Pi directly to refine the guide.
 
 ## Ownership and safety
 
 - Children inherit the main session's most recent complete turn at first launch.
-  Initial questions wait for that context. A batch processes its notes in order in one
-  session and saves each answer in its own thread. Workers do not mirror the main conversation.
+  Initial questions wait for that context. Workers do not mirror the main conversation.
 - The main session receives questions and completed replies as background
   context. These updates do not interrupt it or start an extra model turn.
 - Workers use `review_source` for pinned Git source. They can read the current
@@ -88,10 +82,10 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
 - Workers have no tmux panes. Only the main review agent
   remains visible on the board.
 - Closing Diffview leaves work running in the main Pi session. Closing or
-  reloading that Pi session stops its workers. Reopen review and retry to resume
+  reloading that Pi session stops its workers. Reopen the review and reply to resume
   a thread. Do not resume the same child manually while it is running.
 - The host owns reply artifacts; Neovim owns comments; only the main agent owns
-  guide updates. Only the user-confirmed **Review & Submit** action writes to GitHub.
+  guide updates. Diffview imports existing GitHub comments but does not post to GitHub.
 
 The service stores requests, replies, controls, and child histories beside
 `guide.json`. This includes inherited main-session context. Treat these files as

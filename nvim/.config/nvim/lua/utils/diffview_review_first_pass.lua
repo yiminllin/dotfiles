@@ -703,7 +703,7 @@ end
 
 M.focus = focus
 
-function M.open(view, workspace, patch, row, side, add_comment, load_marks, github_review)
+function M.open(view, workspace, patch, row, side, add_comment, load_marks)
   local owner = view.tabpage
   if
     workspace
@@ -832,7 +832,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
         if #vim.api.nvim_list_tabpages() == 1 then vim.cmd.tabnew() end
         M.close(workspace)
       end, { buffer = buf, desc = "Close review" })
-      for key, action in pairs({ gdf = "scope", gdv = "viewed", gdo = "after_only" }) do
+      for key, action in pairs({ gdf = "scope", ["."] = "viewed", gdo = "after_only" }) do
         vim.keymap.set("n", "<leader>" .. key, function()
           workspace.review_action(action)
         end, { buffer = buf, desc = "Change review " .. action })
@@ -884,7 +884,10 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
             add_comment(workspace, "RIGHT", active_file(workspace, row))
           end
         end, function(comment, check)
-          if check then return not format.is_guide_comment(comment) and not format.is_imported_github_comment(comment) end
+          if check then
+            return not comment.agent_request_id and not format.is_guide_comment(comment)
+              and not format.is_imported_github_comment(comment)
+          end
           add_comment(workspace, half, { path = comment.file, line = comment.line }, comment.end_line, comment)
         end)
       end, { buffer = buf, desc = "Focus review conversation or change to end of line" })
@@ -904,15 +907,6 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
         end
         return math.min(current, other), math.max(current, other)
       end
-      if github_review then
-        vim.keymap.set({ "n", "x" }, "<leader>gds", function()
-          local first, last = selection()
-          local item = rows[first]
-          local anchored = patch.commit.key == "range" and item.hunk and item.hunk == rows[last].hunk and rows[last].line
-          if not anchored then return github_review() end
-          github_review(item, half, rows[last].line)
-        end, { buffer = buf, desc = "GitHub Review & Submit" })
-      end
       vim.keymap.set({ "n", "x" }, "<leader>gda", function()
         local first, last = selection()
         local item = rows[first]
@@ -927,7 +921,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks, gith
           end
         end
         add_comment(workspace, half, item, rows[last].line)
-      end, { buffer = buf, desc = "Add a private file or line note" })
+      end, { buffer = buf, desc = "Ask Pi about this change" })
     end
     highlight_words(wins, patch)
     M.mark(workspace, load_marks())

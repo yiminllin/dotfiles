@@ -436,13 +436,14 @@ for _, comment in ipairs(state().comments) do
     draft = comment
   end
 end
-assert(draft and draft.anchor_status == "anchored")
+assert(draft and draft.anchor_status == "anchored" and draft.agent_request_id)
+local _, _, draft_icon = format.thread_badge(draft)
 assert(draft.anchor.original.line == 2 and draft.anchor.original.end_line == 3)
 local draft_signs = vim.api.nvim_buf_get_extmarks(
   vim.api.nvim_win_get_buf(right), vim.api.nvim_create_namespace("diffview_review"), 0, -1, { details = true }
 )
 assert(vim.iter(draft_signs):any(function(mark)
-  return mark[2] == 1 and vim.trim(mark[4].sign_text or "") == "╭󰌾"
+  return mark[2] == 1 and vim.trim(mark[4].sign_text or "") == "╭" .. draft_icon
 end), "native Diffview starts the rounded comment range")
 assert(vim.iter(draft_signs):any(function(mark)
   return mark[2] == 2 and vim.trim(mark[4].sign_text or "") == "╰"

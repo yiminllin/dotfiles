@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     env, fs,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
@@ -183,9 +182,15 @@ struct Row {
     #[serde(default)]
     scroll_jump: bool,
     parent: Option<String>,
-    fold_key: Option<String>,
     #[serde(default)]
     replyable: bool,
+    #[serde(default)]
+    noteable: bool,
+    #[serde(default)]
+    note_count: usize,
+    note_badge: Option<String>,
+    #[serde(default)]
+    guide_note: bool,
     #[serde(default)]
     current: bool,
 }
@@ -207,7 +212,16 @@ impl Row {
             .map_or(&self.label, |(_, title)| title)
     }
 
+    fn label_with_notes(&self, label: &str) -> String {
+        self.note_badge
+            .as_deref()
+            .map_or_else(|| label.to_owned(), |badge| format!("{badge}  {label}"))
+    }
+
     fn location(&self) -> String {
+        if self.guide_note {
+            return "guide".into();
+        }
         let Some(start) = self.line else {
             return "file".into();
         };
@@ -276,7 +290,7 @@ fn request(path: &Path, op: &str, id: Option<&str>, viewed: Option<bool>) -> Res
     send(path, Request { op, id, viewed })
 }
 
-fn send<T: serde::de::DeserializeOwned>(path: &Path, request: Request<'_>) -> Result<T> {
+fn send<T: serde::de::DeserializeOwned>(path: &Path, request: impl Serialize) -> Result<T> {
     let mut socket = UnixStream::connect(path).context("Diffview disconnected")?;
     socket.set_read_timeout(Some(Duration::from_secs(10)))?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -311,15 +325,13 @@ struct App {
     search_before: Option<String>,
     tab: usize,
     lists: [ListState; 2],
-    folds: HashMap<String, bool>,
     scroll: u16,
     horizontal: usize,
     status: String,
     list_area: Rect,
+    guide_box: Option<Rect>,
     theme: Theme,
     detail: bool,
-    wide: bool,
-    file_tree: bool,
     guide_viewed: Option<bool>,
     other_query: String,
     help: Option<u16>,
@@ -338,21 +350,6 @@ impl App {
 
     fn selected(&self) -> Option<&Row> {
         self.rows(self.tab).get(self.lists[self.tab].selected()?)
-    }
-
-    fn fold_override(&self, row: &Row) -> Option<bool> {
-        self.folds.get(row.fold_key.as_ref()?).copied()
-    }
-
-    fn is_open(&self, row: &Row, revealed: &[&str]) -> bool {
-        if row.id.starts_with("section:") {
-            return revealed.contains(&row.id.as_str())
-                || (self
-                    .selected()
-                    .is_some_and(|selected| selected.id == row.id)
-                    && self.fold_override(row) != Some(false));
-        }
-        self.fold_override(row).unwrap_or(true) || revealed.contains(&row.id.as_str())
     }
 
     fn revealed(&self) -> Vec<&str> {
@@ -381,6 +378,7 @@ impl App {
             return self.index_rows();
         }
         let revealed = self.revealed();
+        let selected = self.selected().map(|row| row.id.as_str());
         let mut open = std::collections::HashSet::new();
         rows.iter()
             .enumerate()
@@ -392,7 +390,9 @@ impl App {
                 {
                     return None;
                 }
-                if (row.fold_key.is_some() || row.id == "overview") && self.is_open(row, &revealed)
+                if !row.id.starts_with("section:")
+                    || selected == Some(row.id.as_str())
+                    || revealed.contains(&row.id.as_str())
                 {
                     open.insert(row.id.as_str());
                 }
@@ -416,14 +416,6 @@ impl App {
             .as_ref()
             .and_then(|id| self.rows(0).iter().position(|row| &row.id == id));
         if let Some(index) = index {
-            let rows = self.rows(0);
-            let folded = self
-                .guide_parents(&rows[index])
-                .filter(|row| self.fold_override(row) == Some(false))
-                .last();
-            let index = folded
-                .and_then(|row| rows.iter().position(|item| item.id == row.id))
-                .unwrap_or(index);
             self.select(index);
         }
     }
@@ -441,9 +433,10 @@ impl App {
                 .get(self.lists[tab].selected()?)
                 .map(|row| row.id.clone())
         });
-        if self.snapshot.scrollview != snapshot.scrollview {
+        if self.snapshot.dock_wide != snapshot.dock_wide {
+            self.detail = self.tab == 0 && snapshot.dock_wide;
+        } else if self.snapshot.scrollview != snapshot.scrollview {
             self.detail = false;
-            self.wide = false;
         }
         let moved = self.snapshot.guide_cursor != snapshot.guide_cursor
             || self.snapshot.scrollview != snapshot.scrollview
@@ -545,7 +538,7 @@ impl App {
         let query = self.query.to_lowercase();
         let source = self.rows(self.tab);
         let files = self.tab == 0
-            && (self.file_tree
+            && (self.snapshot.section_rail.is_empty()
                 || !source
                     .iter()
                     .any(|r| r.id.starts_with("hunk:") && r.distance.is_some()));
@@ -573,7 +566,7 @@ impl App {
                     Filter::Open => row.state.as_deref() != Some("Done"),
                     Filter::All => true,
                     Filter::Done => row.state.as_deref() == Some("Done"),
-                    Filter::Unread => row.unread > 0 || row.state.as_deref() == Some("Unread"),
+                    Filter::Unread => row.unread > 0,
                 }
             };
             if !matches && self.retained_thread.as_ref() != Some(&row.id) {
@@ -642,6 +635,16 @@ impl App {
 
     fn vertical(&self) -> bool {
         !self.snapshot.dock_wide
+    }
+
+    fn guide_request(&mut self, path: &Path, op: &str, id: &str) {
+        let guide_box = self
+            .guide_box
+            .map(|rect| [rect.x, rect.y, rect.width, rect.height]);
+        self.update(send(
+            path,
+            serde_json::json!({ "op": op, "id": id, "guide_box": guide_box }),
+        ));
     }
 
     fn jump(&mut self, path: &Path) {
@@ -716,21 +719,12 @@ impl App {
         }
         self.tab = tab;
         self.detail = false;
-        self.wide = false;
         self.scroll = 0;
         self.horizontal = 0;
         if !self.indexed() {
             self.follow_diffview();
         }
         self.sync_index(true);
-    }
-
-    fn toggle_fold(&mut self, index: usize) {
-        let row = &self.rows(0)[index];
-        if let Some(key) = &row.fold_key {
-            self.folds
-                .insert(key.clone(), !self.is_open(row, &self.revealed()));
-        }
     }
 
     fn step(&mut self, kind: char, forward: bool) {
@@ -892,18 +886,17 @@ impl App {
         ])
         .areas(frame.area());
         let sizes = [Constraint::Percentage(32), Constraint::Percentage(68)];
-        let side_by_side = !self.indexed() && !self.vertical() && body.width >= 56 && !self.wide;
-        let [list, detail] = if self.indexed() && !self.detail {
-            [body, Rect::default()]
-        } else if self.wide || self.indexed() {
-            [Rect::default(), body]
-        } else if side_by_side {
+        let side_by_side = self.tab == 0 && !self.vertical() && body.width >= 56;
+        let [list, detail] = if side_by_side {
             Layout::horizontal(sizes).areas(body)
+        } else if self.tab == 1 {
+            [body, Rect::default()]
         } else {
             let rows = self.rows(0).len();
             let height = (usize::from(body.height) * 32 / 100).min(rows + 2);
             Layout::vertical([Constraint::Length(height as u16), Constraint::Min(0)]).areas(body)
         };
+        self.guide_box = None;
         let mut bar = TABS
             .iter()
             .enumerate()
@@ -1019,7 +1012,7 @@ impl App {
                             .map(|s| format!("{}/{}", s.done, s.total))
                             .unwrap_or_default();
                         let (title, rest) = summary_lines(
-                            row.section_title(),
+                            &row.label_with_notes(row.section_title()),
                             width.saturating_sub(6 + count.width()),
                             width.saturating_sub(4),
                         );
@@ -1044,7 +1037,7 @@ impl App {
                         let label = format!(
                             "{}{}",
                             " ".repeat(row.indent.unwrap_or_default()),
-                            row.label
+                            row.label_with_notes(&row.label)
                         );
                         return ListItem::new(Line::styled(label, style));
                     }
@@ -1062,7 +1055,6 @@ impl App {
                         Some("Needs input") => (icon("status", "needs_input"), amber.patch(bold)),
                         Some("Replying") => (icon("activity", "running"), blue),
                         Some("Queued") => (icon("activity", "queued"), amber),
-                        Some("Unread") => (icon("progress", "unread"), accent),
                         _ if row.unread > 0 => (icon("progress", "unread"), accent),
                         _ if row.done() => (icon("progress", "done"), check(i)),
                         _ if row.current => (icon("progress", "current"), blue),
@@ -1071,7 +1063,7 @@ impl App {
                     let preview = if self.tab == 1 {
                         notes::preview(row.preview.as_deref().unwrap_or_default())
                     } else {
-                        row.label.clone()
+                        row.label_with_notes(&row.label)
                     };
                     let mut line = Line::default();
                     let file = row.id.starts_with("file:");
@@ -1127,7 +1119,6 @@ impl App {
             self.index_offsets = offsets;
             (rows, offset)
         } else {
-            let revealed = self.revealed();
             let current = self.rows(0).iter().find(|row| row.current).and_then(|row| {
                 std::iter::once(row)
                     .chain(self.guide_parents(row))
@@ -1146,19 +1137,8 @@ impl App {
                         Span::styled(format!("{} ", icon("progress", "viewed")), check(index))
                     } else if here {
                         Span::styled(format!("{} ", icon("progress", "current")), blue)
-                    } else if section || row.viewed.is_some() && row.fold_key.is_none() {
+                    } else if section || row.viewed.is_some() {
                         Span::styled(format!("{} ", icon("progress", "unviewed")), dim)
-                    } else if row.fold_key.is_some() {
-                        Span::styled(
-                            if self.is_open(row, &revealed) {
-                                icon("navigation", "expanded")
-                            } else {
-                                icon("navigation", "folded")
-                            }
-                            .to_owned()
-                                + " ",
-                            muted,
-                        )
                     } else {
                         Span::raw("  ")
                     };
@@ -1176,7 +1156,10 @@ impl App {
                             label = title;
                         }
                     }
-                    line.push_span(Span::styled(label, title_style(index)));
+                    line.push_span(Span::styled(
+                        row.label_with_notes(label),
+                        title_style(index),
+                    ));
                     ListItem::new(line)
                 })
                 .collect();
@@ -1255,9 +1238,7 @@ impl App {
                     .fg(self.color("code"))
                     .bg(self.color("code_background")),
             };
-            let separator = if self.indexed() {
-                ratatui::widgets::Borders::NONE
-            } else if side_by_side {
+            let separator = if side_by_side {
                 ratatui::widgets::Borders::LEFT
             } else {
                 ratatui::widgets::Borders::TOP
@@ -1271,6 +1252,15 @@ impl App {
                 })
                 .padding(Padding::new(1, 1, 1, 0));
             let inner = block.inner(detail);
+            if side_by_side {
+                // Keep the separator visible, but give the conversation the rest of the pane.
+                self.guide_box = Some(Rect::new(
+                    detail.x + 1,
+                    detail.y,
+                    detail.width - 1,
+                    detail.height,
+                ));
+            }
             let (mut lines, horizontal_limit) = notes::render(
                 &context,
                 &styles,
@@ -1356,6 +1346,9 @@ impl App {
                 accent,
             )
         } else {
+            if self.tab == 0 && self.selected().is_some_and(|row| row.noteable) {
+                guide_filter.spans.insert(0, Span::raw("  [a] Ask Pi"));
+            }
             guide_filter
         };
         frame.render_widget(Paragraph::new(footer_line).style(base), footer);
@@ -1454,9 +1447,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         if app.tab == 1 && !app.rows(1)[index].id.starts_with("thread:") {
                             continue;
                         }
-                        if !app.indexed() {
-                            app.toggle_fold(index);
-                        }
                         app.select(index);
                         app.preview(&path);
                         app.detail = false;
@@ -1510,13 +1500,11 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                     app.half_page(key.code == KeyCode::Char('d')),
                                 );
                             }
-                            KeyCode::Char('l') if app.vertical() || app.indexed() => {
+                            KeyCode::Char('l') if app.vertical() || app.tab != 0 => {
                                 app.update(request(&path, "focus_right", None, None));
                             }
                             KeyCode::Char('l') => app.detail = true,
-                            KeyCode::Char('j')
-                                if !app.indexed() && app.vertical() && !app.detail =>
-                            {
+                            KeyCode::Char('j') if app.tab == 0 && app.vertical() && !app.detail => {
                                 app.detail = true
                             }
                             KeyCode::Char('j') => {
@@ -1530,7 +1518,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                     || (ch == 'h' && !app.vertical()) =>
                             {
                                 app.detail = false;
-                                app.wide = false;
                             }
                             _ => {}
                         }
@@ -1552,7 +1539,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         }
                         if matches!((app.tab, kind), (0, 'c') | (1, 't' | 'T' | 'u')) {
                             app.detail = false;
-                            app.wide = false;
                             app.step(kind, bracket == ']');
                             app.preview(&path);
                             continue;
@@ -1561,7 +1547,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                     match key.code {
                         KeyCode::Esc if app.detail => {
                             app.detail = false;
-                            app.wide = false;
                             app.scroll = 0;
                         }
                         KeyCode::Char('?') => app.help = Some(0),
@@ -1582,12 +1567,10 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                             app.cycle_filter();
                             app.preview(&path);
                         }
-                        KeyCode::Char('A') if app.tab == 1 => {
-                            if let Some(row) = app
-                                .selected()
-                                .filter(|row| row.state.as_deref() == Some("Needs input"))
-                            {
-                                app.update(request(&path, "answer", Some(&row.id), None));
+                        KeyCode::Char('a') if app.tab == 0 && prefix.is_none() => {
+                            if let Some(row) = app.selected().filter(|row| row.noteable) {
+                                let id = row.id.clone();
+                                app.guide_request(&path, "guide_ask", &id);
                             }
                         }
                         KeyCode::Left if app.detail => {
@@ -1598,34 +1581,20 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         }
                         KeyCode::Char('0') if app.detail => app.horizontal = 0,
                         KeyCode::Char('$') if app.detail => app.horizontal = usize::MAX,
-                        KeyCode::Char('C') if app.tab == 0 && app.snapshot.scrollview => {
-                            if app
-                                .selected()
-                                .is_some_and(|row| row.path.is_some() || !row.detail.is_empty())
-                            {
-                                app.detail = !app.detail;
-                                app.scroll = 0;
-                                app.horizontal = 0;
+                        KeyCode::Char('C') if app.tab == 0 => {
+                            if let Some(row) = app.selected().filter(|row| row.note_count > 0) {
+                                let id = row.id.clone();
+                                app.guide_request(&path, "guide_inline", &id);
                             }
-                        }
-                        KeyCode::Char('z') if app.tab == 0 && app.snapshot.scrollview => {
-                            app.file_tree = !app.file_tree;
-                            app.detail = false;
-                            app.sync_index(true);
-                            app.preview(&path);
                         }
                         KeyCode::Char(' ')
                             if app.tab == 0
-                                && app.snapshot.scrollview
+                                && !app.detail
                                 && app
                                     .selected()
                                     .is_some_and(|row| row.id.starts_with("folder:")) =>
                         {
                             app.jump(&path);
-                        }
-                        KeyCode::Char('z') if app.tab == 0 => {
-                            app.wide = !app.wide;
-                            app.detail = true;
                         }
                         KeyCode::Char(ch @ ('C' | 'r')) if app.tab == 1 => {
                             if let Some(row) =
@@ -1637,22 +1606,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         }
                         KeyCode::Down | KeyCode::Char('j') => app.move_and_preview(&path, 1),
                         KeyCode::Up | KeyCode::Char('k') => app.move_and_preview(&path, -1),
-                        KeyCode::Char('o' | 's') if app.tab == 0 && prefix == Some('g') => {
-                            let id = if key.code == KeyCode::Char('o') {
-                                "overview"
-                            } else {
-                                app.snapshot.section_cursor.as_deref().unwrap_or("overview")
-                            };
-                            if let Some(index) = app.rows(0).iter().position(|row| row.id == id) {
-                                app.detail = false;
-                                app.wide = false;
-                                if app.snapshot.scrollview && !app.visible_rows().contains(&index) {
-                                    continue;
-                                }
-                                app.select(index);
-                                app.preview(&path);
-                            }
-                        }
                         KeyCode::Char(ch @ ('g' | 'G')) if ch == 'G' || prefix == Some('g') => {
                             let first = ch == 'g';
                             if app.detail {
@@ -1670,24 +1623,12 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         KeyCode::Enter => {
                             app.jump(&path);
                         }
-                        KeyCode::Char('n') if app.tab == 0 && app.snapshot.scrollview => {
-                            if let Some(row) = app.selected().filter(|row| {
-                                row.id.starts_with("file:") || row.id.starts_with("file-group:")
-                            }) {
-                                app.update(request(&path, "file_note", Some(&row.id), None));
-                            }
-                        }
                         KeyCode::Char('Z') => {
                             app.update(request(&path, "zoom", None, None));
                         }
-                        KeyCode::Char(ch @ ('s' | 'd')) if app.tab == 1 => {
+                        KeyCode::Char('d') if app.tab == 1 => {
                             if let Some(row) = app.selected().filter(|row| row.state.is_some()) {
-                                let op = if ch == 'd' {
-                                    "toggle_done"
-                                } else {
-                                    "cycle_thread"
-                                };
-                                let result = request(&path, op, Some(&row.id), None);
+                                let result = request(&path, "toggle_done", Some(&row.id), None);
                                 if result.is_ok() {
                                     // Keep the row even if its new state no longer matches the filter.
                                     app.retained_thread = Some(row.id.clone());
@@ -1695,30 +1636,6 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                                 app.update(result);
                                 app.preview(&path);
                             }
-                        }
-                        KeyCode::Char(' ') if !app.indexed() => {
-                            if let Some(index) = app.lists[0].selected() {
-                                app.toggle_fold(index);
-                            }
-                        }
-                        KeyCode::Char('=') if app.tab == 0 => {
-                            if app.snapshot.scrollview {
-                                app.sync_index(true);
-                            } else {
-                                app.follow_diffview();
-                            }
-                            app.preview(&path);
-                        }
-                        KeyCode::Char('r') if app.tab == 0 => {
-                            app.update(request(&path, "generate", None, None));
-                        }
-                        KeyCode::Char('m') if app.tab == 1 && prefix == Some('g') => {
-                            if let Some(row) = app.selected().filter(|row| row.replyable) {
-                                app.update(request(&path, "thread_actions", Some(&row.id), None));
-                            }
-                        }
-                        KeyCode::Char('u') if app.tab == 0 && prefix == Some('g') => {
-                            app.update(request(&path, "refine", None, None));
                         }
                         _ => {}
                     }
@@ -1814,9 +1731,9 @@ mod tests {
     fn guide_follows_code_cursor_updates() {
         let snapshot = |cursor: &str| {
             let guide = serde_json::json!([
-                {"id":"section:a","fold_key":"a","label":"1. A","detail":[],"jumpable":true},
+                {"id":"section:a","label":"1. A","detail":[],"jumpable":true},
                 {"id":"hunk:first","parent":"section:a","label":"First","detail":[],"jumpable":true},
-                {"id":"section:b","fold_key":"b","label":"2. B","detail":[],"jumpable":true},
+                {"id":"section:b","label":"2. B","detail":[],"jumpable":true},
                 {"id":"hunk:second","parent":"section:b","label":"Second","detail":[],"jumpable":true, "current":cursor=="hunk:second"}
             ]);
             serde_json::from_value(serde_json::json!({
@@ -1839,11 +1756,46 @@ mod tests {
         assert_eq!(frame.buffer[(1, 3)].symbol(), "");
         assert_eq!(frame.buffer[(1, 4)].symbol(), "");
         assert_eq!(frame.buffer[(1, 5)].symbol(), "");
-        // TEST: Explicitly fold the second section.
+        // Selecting a section heading keeps its hunks visible.
         app.move_by(-1);
-        app.toggle_fold(2);
-        // VERIFY: Only the two section headings remain.
-        assert_eq!(app.visible_rows(), [0, 2]);
+        assert_eq!(app.selected().unwrap().id, "section:b");
+        assert_eq!(app.visible_rows(), [0, 2, 3]);
+    }
+
+    #[test]
+    fn guide_half_pages_reach_the_last_detail_line() {
+        for scrollview in [false, true] {
+            let detail: Vec<_> = (0..24)
+                .map(|_| "A long Guide line that wraps in the details pane.")
+                .chain(["Last Guide line"])
+                .collect();
+            let mut app = App::default();
+            app.update(Ok(serde_json::from_value(serde_json::json!({
+                "label": "Fixture", "scrollview": scrollview, "thread_tree": [],
+                "guide": [{"id":"overview", "label":"Overview", "detail":detail, "jumpable":true}]
+            }))
+            .unwrap()));
+            app.select(0);
+            app.detail = true;
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(36, 20)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            loop {
+                let before = app.scroll;
+                app.move_by(app.half_page(true));
+                let frame = terminal.draw(|frame| app.draw(frame)).unwrap();
+                if app.scroll == before {
+                    let text: String = frame
+                        .buffer
+                        .content()
+                        .iter()
+                        .map(|cell| cell.symbol())
+                        .collect();
+                    assert!(text.contains("Last Guide line"), "Scrollview: {scrollview}");
+                    break;
+                }
+            }
+        }
     }
 
     #[test]
@@ -1860,7 +1812,8 @@ mod tests {
             "id":id, "label":id, "detail":[], "jumpable":true, "viewed":viewed, "distance":distance
         }));
         app.update(Ok(serde_json::from_value(serde_json::json!({
-            "label":"Review", "scrollview":true, "guide":guide, "thread_tree":[]
+            "label":"Review", "scrollview":true, "guide":guide, "thread_tree":[],
+            "section_rail":[{"done":0,"total":1,"weight":1,"active":true,"title":"A"}]
         }))
         .unwrap()));
         assert_eq!(app.selected().unwrap().id, "hunk:b");
@@ -1872,8 +1825,12 @@ mod tests {
         app.query = "section:b".into();
         assert_eq!(app.visible_rows(), [3, 4]);
         app.query.clear();
-        app.file_tree = true;
-        assert_eq!(app.visible_rows(), [0, 5]);
+        app.snapshot.section_rail.clear();
+        assert_eq!(
+            app.visible_rows(),
+            [0, 5],
+            "Scrollview falls back to files without a Guide"
+        );
     }
 
     #[test]
@@ -1919,13 +1876,13 @@ mod tests {
     fn thread_filters_skip_empty_files_and_preserve_selection() {
         // SETUP: The closest thread is Done, between two unread threads.
         let rows = [
-            ("thread-tree:a.rs", None),
-            ("thread:1", Some("Unread")),
-            ("thread-tree:b.rs", None),
-            ("thread:2", Some("Done")),
-            ("thread:3", Some("Unread")),
+            ("thread-tree:a.rs", None, 0),
+            ("thread:1", Some("Open"), 1),
+            ("thread-tree:b.rs", None, 0),
+            ("thread:2", Some("Done"), 0),
+            ("thread:3", Some("Open"), 1),
         ]
-        .map(|(id, state)| serde_json::json!({"id": id, "label": id, "detail": [], "jumpable": false, "state": state}));
+        .map(|(id, state, unread)| serde_json::json!({"id": id, "label": id, "detail": [], "jumpable": false, "state": state, "unread": unread}));
         let snapshot = |focused, distance| {
             let mut snapshot: Snapshot = serde_json::from_value(serde_json::json!({
                 "label": "Fixture", "guide": [], "thread_tree": rows, "dock_focused": focused
@@ -1949,6 +1906,7 @@ mod tests {
         // Marking Done keeps the preview and file heading until the user moves.
         let mut done = snapshot(true, 4);
         done.thread_tree[1].state = Some("Done".into());
+        done.thread_tree[1].unread = 0;
         app.retained_thread = Some(app.selected().unwrap().id.clone());
         app.update(Ok(done));
         assert_eq!(app.selected().unwrap().id, "thread:1");
@@ -1972,7 +1930,7 @@ mod tests {
         assert_eq!(app.selected().unwrap().id, "thread:3");
         app.step('t', true);
         assert_eq!(app.selected().unwrap().id, "thread:1");
-        assert_eq!(app.selected().unwrap().state.as_deref(), Some("Unread"));
+        assert_eq!(app.selected().unwrap().unread, 1);
         app.step('T', true);
         assert_eq!(app.selected().unwrap().id, "thread:2");
         app.step('u', true);

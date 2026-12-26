@@ -567,7 +567,7 @@ require("utils.plugin-keymaps")({
       require("utils.diffview_review").add_comment()
     end,
     mode = "n",
-    desc = "[G]it [D]iffview [A]dd Review Comment",
+    desc = "[G]it [D]iffview [A]sk Pi",
   },
   {
     "<leader>gda",
@@ -575,10 +575,10 @@ require("utils.plugin-keymaps")({
       require("utils.diffview_review").add_comment_visual()
     end,
     mode = "v",
-    desc = "[G]it [D]iffview [A]dd Review Comment",
+    desc = "[G]it [D]iffview [A]sk Pi",
   },
   {
-    "<leader>gdv",
+    "<leader>.",
     function()
       require("utils.diffview_review").chunk_action("read")
     end,

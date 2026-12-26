@@ -271,7 +271,7 @@ for _, entry in ipairs(view.panel:ordered_file_list()) do
 end
 assert(vim.deep_equal(paths, { "b.lua", "a.lua" }), "file panel follows the active chunk, not the full PR")
 local function toggle_hunk()
-  vim.api.nvim_feedkeys((vim.g.mapleader or "\\") .. "gdv", "mx", false)
+  vim.api.nvim_feedkeys((vim.g.mapleader or "\\") .. ".", "mx", false)
 end
 assert(vim.w[win].diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true))
 toggle_hunk()

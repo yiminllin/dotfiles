@@ -68,7 +68,7 @@ bridge.open = function(tab, handler, dispose, selected)
   end
   return bridge.reopen(tab, selected)
 end
-local function open(left, right, label, one_section)
+local function open(left, right, label, one_section, assistant_name)
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, "p")
   local path = dir .. "/guide.json"
@@ -139,6 +139,7 @@ local function open(left, right, label, one_section)
     head_oid = right,
     diffview_rev_arg = left .. ".." .. right,
     review_label = label,
+    assistant_name = assistant_name,
   })
   vim.cmd("DiffviewOpen --imply-local=false " .. left .. ".." .. right)
   assert(vim.wait(4000, function()
@@ -186,7 +187,7 @@ local function comment(body, selection)
   local source_win = api.nvim_get_current_win()
   local source_width, source_height = api.nvim_win_get_width(source_win), api.nvim_win_get_height(source_win)
   press((selection or "") .. (vim.g.mapleader or "\\") .. "gda")
-  assert(vim.bo.buftype == "acwrite", "gda did not open the private note editor")
+  assert(vim.bo.buftype == "acwrite", "gda did not open the Pi conversation editor")
   local config = api.nvim_win_get_config(0)
   assert(config.relative == "editor" and config.border and not config.footer, "The draft is a rounded float without hints")
   assert(not vim.wo.diff and not vim.wo.cursorbind and not vim.wo.scrollbind, "The draft cannot move the code panes")
@@ -277,7 +278,7 @@ assert(result(server, "jump", guide[3].id))
 assert(vim.wait(2000, function() return api.nvim_get_current_line():find("return 'two'", 1, true) end))
 comment("Whole-review note")
 local whole = result(server, "snapshot").threads[1]
-assert(whole and whole.replyable and whole.state == "Unread" and whole.kind == "note")
+assert(whole and whole.replyable and whole.state == "Open" and whole.unread == 1 and whole.kind == "ask")
 for _, key in ipairs({ "]t", "[t" }) do
   api.nvim_win_set_cursor(0, { 3, 0 })
   press(key)
@@ -286,16 +287,17 @@ for _, key in ipairs({ "]t", "[t" }) do
   end, 20), key .. " returns to the review thread in native Diffview")
   assert(route.mode == "threads" and route.id == whole.id and route.stay_in_code)
 end
-assert(result(server, "read", whole.id).threads[1].state == "Pending")
+local acknowledged = result(server, "read", whole.id).threads[1]
+assert(acknowledged.state == "Open" and acknowledged.unread == 0)
 api.nvim_win_set_cursor(0, { 3, 0 })
 press("]u")
 assert(api.nvim_win_get_cursor(0)[1] == 3, "Unread jumps skip acknowledged threads")
 press("]t")
 assert(vim.wait(2000, function() return api.nvim_win_get_cursor(0)[1] == 2 end))
-assert(result(server, "cycle_thread", whole.id).threads[1].state == "Done")
+assert(result(server, "toggle_done", whole.id).threads[1].state == "Done")
 assert(result(server, "read", whole.id).threads[1].state == "Done")
-assert(result(server, "cycle_thread", whole.id).threads[1].state == "Unread")
-assert(result(server, "cycle_thread", whole.id).threads[1].state == "Pending")
+local reopened = result(server, "toggle_done", whole.id).threads[1]
+assert(reopened.state == "Open" and reopened.unread == 0)
 vim.cmd.DiffviewReviewTui("threads")
 assert(route.mode == "threads" and route.id == whole.id, "Threads route selects the note under the cursor")
 vim.cmd.DiffviewReviewTui("guide")
@@ -303,14 +305,6 @@ assert(route.mode == "guide" and not route.id)
 local empty_reply = request(server, "submit_reply", whole.id, nil, "  ")
 assert(empty_reply.error == "Reply is empty")
 local select = vim.ui.select
-local picked = false
-vim.ui.select = function(items, opts, done)
-  picked = opts.prompt == "Review thread" and items[1].label == "Edit private note"
-  done(nil)
-end
-result(server, "thread_actions", whole.id)
-assert(vim.wait(1000, function() return picked end))
-vim.ui.select = select
 
 local range = result(server, "continuous")
 assert(range.current == "All changes")
@@ -388,7 +382,7 @@ do
         { title = "Behavior", active = true, total = 1, done = 1, weight = 2 },
         { title = "Tests", total = 1, done = 0, weight = 1 },
       },
-      threads = { { state = "Unread", unread = 1 }, { state = "Done", unread = 0 } },
+      threads = { { state = "Open", unread = 1 }, { state = "Done", unread = 0 } },
     })
   host.progress.position = { 3, 5 }
   indicators.attach(host, group)
@@ -505,6 +499,75 @@ do
   api.nvim_set_current_win(after)
   assert(vim.wait(1000, function() return not highlighted(before) and highlighted(dock) end))
   assert(not vim.wo[before].winhighlight:find("DiffviewReviewBeforeWord", 1, true))
+
+  api.nvim_set_current_win(dock)
+  local dock_buf = api.nvim_win_get_buf(dock)
+  api.nvim_buf_set_lines(dock_buf, 0, -1, false, { "Guide", "Selected item", "Another item" })
+  api.nvim_win_set_cursor(dock, { 2, 0 })
+  local editor = require("utils.diffview_review_editor")
+  host.guide_draft = editor.open("Guide draft", "", function() end, true)
+  host.refresh_indicators(true)
+  assert(not overlay(), "A draft opened from Guide must not cover the Guide with code indicators")
+  vim.cmd.stopinsert()
+  vim.cmd("q!")
+  local restored = false
+  vim.schedule(function() restored = true end)
+  assert(vim.wait(1000, function() return restored and api.nvim_get_current_win() == dock end))
+
+  local lines = {}
+  for i = 1, 45 do lines[i] = "Guide line " .. i end
+  local guide_threads = {
+    { id = "guide-thread", guide_row = "item", preview = "Guide question", unread = 0, replyable = true,
+      messages = { { role = "user", author = "Reviewer", body = table.concat(lines, "\n") } } },
+    { id = "other-thread", guide_row = "other", preview = "Other item", unread = 0, messages = messages },
+  }
+  local reply
+  function host.handle(request)
+    assert(request.op == "submit_reply" and request.id == "guide-thread")
+    reply = request.body
+    return {}
+  end
+  assert(inline.open_guide(host, guide_threads, "item"))
+  local floating = host.inline.win
+  assert(vim.wait(1000, function() return overlay_text()["Guide line 1"] end))
+  assert(overlay() == floating and api.nvim_get_current_win() == floating)
+  assert(api.nvim_win_get_height(floating) < api.nvim_win_get_height(dock))
+  assert(api.nvim_buf_get_lines(dock_buf, 1, 2, false)[1] == "Selected item")
+  press("3j")
+  assert(vim.wait(1000, function() return not overlay_text()["Guide line 1"] end))
+  press("gg")
+  assert(vim.wait(1000, function() return overlay_text()["Guide line 1"] end))
+  local reader_height = api.nvim_win_get_height(floating)
+  press("r")
+  assert(vim.bo.buftype == "acwrite")
+  local reply_win = api.nvim_get_current_win()
+  assert(vim.wait(1000, function() return api.nvim_win_get_height(floating) < reader_height end))
+  local reader, editor = api.nvim_win_get_config(floating), api.nvim_win_get_config(reply_win)
+  assert(reader.win == dock and editor.win == dock and editor.col == reader.col)
+  assert(editor.row == reader.row + reader.height, "Guide replies must sit below the conversation")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "Follow up from Guide" })
+  vim.cmd.stopinsert()
+  vim.cmd.wq()
+  assert(vim.wait(1000, function() return reply and api.nvim_get_current_win() == floating end))
+  assert(reply == "Follow up from Guide")
+  assert(vim.wait(1000, function() return api.nvim_win_get_height(floating) == reader_height end))
+  press("C")
+  assert(not host.inline and api.nvim_get_current_win() == dock)
+  assert(vim.deep_equal(api.nvim_win_get_cursor(dock), { 2, 0 }))
+
+  local read_badge = indicators.thread_badge({ count = 1, unread = 0 })
+  local unread_badge = indicators.thread_badge({ count = 2, unread = 1 })
+  guide_threads[1].badge = read_badge
+  table.insert(guide_threads, {
+    id = "unread-guide-thread", guide_row = "item", preview = "New reply", badge = unread_badge, unread = 1,
+  })
+  assert(inline.open_guide(host, guide_threads, "item"))
+  assert(vim.wait(1000, function()
+    local shown = overlay_text()
+    return shown["[1] " .. unread_badge .. "  New reply"] and shown["[2] " .. read_badge .. "  Guide question"]
+  end), "Picker shows badges and puts unread threads first")
+  press("<Esc>")
+  assert(not host.inline and api.nvim_get_current_win() == dock and guide_threads[3].unread == 1)
   api.nvim_win_close(dock, true)
   assert(vim.wait(1000, function() return not vim.w[after].review_indicators end))
   api.nvim_del_augroup_by_id(group)
@@ -584,7 +647,7 @@ local tab_enters = 0
 local count_enters = api.nvim_create_autocmd("TabEnter", {
   callback = function() tab_enters = tab_enters + 1 end,
 })
-press((vim.g.mapleader or "\\") .. "gdv")
+press("<leader>.")
 api.nvim_del_autocmd(count_enters)
 assert(tab_enters == 0, "Marking a hunk in Scrollview never switches tabs")
 local rail = result(server, "snapshot").section_rail
@@ -592,9 +655,13 @@ assert(rail[1].done + rail[2].done == 1, "Scrollview updates Guide progress")
 press("<leader><Tab>")
 assert_native_section("behavior", "return 'two'")
 assert(result(server, "snapshot").guide[3].viewed)
+press("<leader>>")
+assert(not result(server, "snapshot").guide[3].viewed, "The section shortcut clears viewed marks")
+press("<leader>>")
+assert(result(server, "snapshot").guide[3].viewed, "The section shortcut marks the active section")
 press("<leader><Tab>")
 assert(vim.w.diffview_review_code_bar.text:find("", 1, true), "The viewed file is marked in the header")
-press((vim.g.mapleader or "\\") .. "gdv")
+press("<leader>.")
 assert(result(server, "jump", "file:a.lua"))
 assert_banner("a.lua")
 local namespace = api.nvim_get_namespaces().DiffviewReviewFirstPassSyntax
@@ -654,7 +721,17 @@ assert(
   ("Both panes must scroll together: %d / %d"):format(topline(left), topline(right))
 )
 api.nvim_win_set_cursor(right, { change, 0 })
-comment("First commit, after", "Vj")
+press((vim.g.mapleader or "\\") .. "gda")
+assert(vim.bo.buftype ~= "acwrite", "Commit-only positions cannot start a full-patch conversation")
+local legacy_state = vim.json.decode(vim.fn.readfile(state_path)[1])
+legacy_state.first_pass_comments = { [base .. ".." .. two] = {
+  { local_id = "legacy-one", commit = one, parent = base, file = "a.lua", side = "RIGHT",
+    line = 2, end_line = 3, body = "First commit, after" },
+  { local_id = "legacy-two", commit = one, parent = base, file = "old.lua", side = "LEFT",
+    line = 2, body = "Old path, before" },
+} }
+vim.fn.writefile({ vim.json.encode(legacy_state) }, state_path)
+result(server, "snapshot")
 local note_marks =
   api.nvim_buf_get_extmarks(0, api.nvim_get_namespaces().DiffviewReviewFirstPassComments, 0, -1, { details = true })
 assert(#note_marks == 2 and note_marks[1][2] == change - 1)
@@ -664,12 +741,11 @@ assert(vim.trim(note_marks[1][4].sign_text) == "╭󰌾" and vim.trim(note_marks
 assert(note_marks[1][4].sign_hl_group == "DiffviewReviewPatchNote" and not note_marks[1][4].virt_lines)
 api.nvim_set_current_win(left)
 api.nvim_win_set_cursor(left, { rename, 0 })
-comment("Old path, before")
 local notes = result(server, "snapshot").threads
 local thread = assert(vim.iter(notes):find(function(row)
   return row.preview == "Old path, before"
 end))
-assert(#notes == 3 and not thread.replyable and thread.kind == "note" and thread.state == "Unread")
+assert(#notes == 3 and not thread.replyable and thread.kind == "note" and thread.state == "Open" and thread.unread == 1)
 press("C")
 assert(route.mode == "read_thread" and route.id == thread.id and route.stay_in_code, "First Pass routes to the commit note under the cursor")
 local function count_rename_markers()
@@ -677,8 +753,8 @@ local function count_rename_markers()
     { rename - 1, 0 }, { rename - 1, -1 }, {})
 end
 assert(result(server, "read", thread.id))
-assert(count_rename_markers() == 1, "Pending comments keep their gutter marker")
-assert(result(server, "cycle_thread", thread.id))
+assert(count_rename_markers() == 1, "Read comments stay open and keep their gutter marker")
+assert(result(server, "toggle_done", thread.id))
 assert(count_rename_markers() == 0, "Done comments have no gutter marker")
 assert(result(server, "jump", "commit:" .. two))
 local last_error = vim.v.errmsg
@@ -847,7 +923,8 @@ assert(result(tree, "jump", folder_id))
 assert(result(tree, "jump", file_id))
 assert_banner("A   a.lua")
 comment("Inspect this whole file")
-assert(file_row(file_id).label:find("󰌾 a.lua", 1, true))
+local _, _, ask_icon = require("utils.diffview_review_format").thread_badge({ agent_status = "unavailable" })
+assert(file_row(file_id).label:find(ask_icon .. " a.lua", 1, true))
 local file_note_namespace = api.nvim_get_namespaces().DiffviewReviewFirstPassComments
 for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
   if vim.wo[win].scrollbind then
@@ -867,7 +944,7 @@ assert_banner("A   a.lua")
 assert(result(tree, "jump", "file:src/shared/d/B.lua"))
 assert_banner("A   B.lua")
 local review_lsp = require("utils.diffview_review_lsp")
-local request = review_lsp.request
+local lsp_request = review_lsp.request
 local calls = {}
 review_lsp.request = function(target, method, query)
   calls[#calls + 1] = { target = target, method = method, query = query }
@@ -900,7 +977,7 @@ for index, mapping in ipairs({
   }), "Scrollview must route the pinned revision and column without the patch prefix")
 end
 vim.ui.input = input
-review_lsp.request = request
+review_lsp.request = lsp_request
 
 local scroll_tab = api.nvim_get_current_tabpage()
 local scroll_win = api.nvim_get_current_win()
@@ -933,7 +1010,7 @@ assert(not preview, "inline comment previews stay disabled")
 assert(result(tree, "jump", file_note.id))
 assert_banner("A   a.lua")
 press((vim.g.mapleader or "\\") .. "gda")
-assert(vim.api.nvim_get_current_line() == "", "The file banner opens a new private note")
+assert(vim.api.nvim_get_current_line() == "", "The file banner opens a new conversation")
 vim.cmd("q!")
 local saved_file_note =
   vim.json.decode(table.concat(vim.fn.readfile(tree_state), "\n")).comments[1]
@@ -973,6 +1050,7 @@ assert(vim.wait(3000, function()
   return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "return 2"
 end, 20), "Switching back to All restores the native diff")
 local overlap = vim.deepcopy(saved_file_note)
+overlap.agent_request_id, overlap.agent_requests, overlap.agent_status = nil, nil, nil
 overlap.local_id, overlap.body, overlap.review_status = "overlap-unread", "Unread overlap", "Unread"
 local overlap_state = vim.json.decode(table.concat(vim.fn.readfile(tree_state), "\n"))
 overlap_state.comments[1].review_status = "Done"
@@ -1012,6 +1090,8 @@ vim.ui.select = function(items, _, done) done(items[#items]) end
 press("C")
 assert(api.nvim_get_current_line() == "", "New comment opens an empty draft even when notes overlap")
 vim.cmd("q!")
+local legacy_id = "thread:" .. overlap.local_id
+assert(request(tree, "submit_reply", legacy_id, nil, "Do not send this").error == "This thread does not accept replies")
 local blocked = overlap_state.comments[2]
 blocked.agent_status, blocked.agent_request_id = "blocked", "waiting-fixture"
 blocked.agent_input = { method = "select", id = "prompt-1", title = "Which file?", options = { "A.lua", "B.lua" } }
@@ -1043,8 +1123,30 @@ local before_deletion = git("rev-parse", "HEAD")
 local content = vim.fn.readfile(root .. "/a.lua")
 vim.fn.writefile(vim.list_slice(content, 1, #content - 1), root .. "/a.lua")
 local deletion = commit("Remove one line")
-local _, removal = open(before_deletion, deletion, "Deletion-only")
-local deletion_hunk = result(removal, "snapshot").guide[3].id
+local _, removal, removal_state = open(before_deletion, deletion, "Deletion-only")
+local removal_guide = result(removal, "snapshot").guide
+local guide_section = removal_guide[2]
+assert(removal_guide[1].noteable and guide_section.noteable)
+assert(request(removal, "guide_note", guide_section.id).error)
+local legacy_guide = vim.fn.filereadable(removal_state) == 1
+  and vim.json.decode(vim.fn.readfile(removal_state)[1]) or { comments = {}, read_hunks = {} }
+legacy_guide.guide_notes = { {
+  local_id = "legacy-guide-note", guide_row = guide_section.id, guide_title = guide_section.label,
+  body = "Explain the removed line.\nKeep the example short.",
+} }
+vim.fn.writefile({ vim.json.encode(legacy_guide) }, removal_state)
+local guide_snapshot = result(removal, "snapshot")
+assert(guide_snapshot.guide[2].note_count == 1 and guide_snapshot.guide[1].note_count == nil)
+assert(vim.tbl_contains(guide_snapshot.guide[2].detail, "Keep the example short."))
+local guide_note = assert(guide_snapshot.threads[1])
+assert(guide_note.guide_note and not guide_note.jumpable and not guide_note.replyable)
+assert(guide_snapshot.thread_tree[1].label == "Guide")
+local saved = vim.json.decode(vim.fn.readfile(removal_state)[1])
+assert(#saved.comments == 0 and #saved.guide_notes == 1 and next(saved.read_hunks) == nil)
+assert(saved.guide_notes[1].guide_row == guide_section.id)
+assert(result(removal, "toggle_done", guide_note.id).threads[1].state == "Done")
+assert(result(removal, "snapshot").threads[1].state == "Done")
+local deletion_hunk = removal_guide[3].id
 assert(result(removal, "jump", deletion_hunk))
 assert(vim.wait(2000, function()
   local view = lib.get_current_view()
@@ -1058,7 +1160,7 @@ local marks = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("DiffviewRe
 assert(vim.iter(marks):any(function(mark)
   return mark[4].virt_text and mark[4].virt_text[1][1]:find("Removed lines", 1, true)
 end), "A deletion-only hunk is visible as a marker on After")
-press((vim.g.mapleader or "\\") .. "gdv")
+press("<leader>.")
 assert(result(removal, "snapshot").guide[3].viewed, "The deletion marker is a navigable hunk")
 assert(result(removal, "continuous"))
 local scroll_tab = api.nvim_get_current_tabpage()
@@ -1068,4 +1170,105 @@ assert(not api.nvim_tabpage_is_valid(scroll_tab) and not api.nvim_tabpage_is_val
 assert(api.nvim_tabpage_is_valid(tab) and api.nvim_tabpage_is_valid(other_tab))
 removal.dispose()
 removal.close()
+
+local _, discussion, discussion_state = open(before_deletion, deletion, "Guide conversation", nil, "fixture-pi")
+local discussion_dir = vim.fs.dirname(discussion_state)
+local discussion_guide = discussion_dir .. "/guide.json"
+local original_guide = vim.fn.readfile(discussion_guide)[1]
+vim.fn.writefile({ vim.json.encode({ cwd = root, updated_at = vim.fn.localtime() * 1000 }) },
+  discussion_dir .. "/review-service.json")
+local selected = result(discussion, "snapshot").guide[2]
+assert(result(discussion, "continuous"))
+local function write_draft(text)
+  local draft
+  assert(vim.wait(1000, function()
+    draft = vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
+      return vim.bo[api.nvim_win_get_buf(win)].buftype == "acwrite"
+    end)
+    return draft ~= nil
+  end))
+  api.nvim_set_current_win(draft)
+  api.nvim_buf_set_lines(0, 0, -1, false, { text })
+  vim.cmd.stopinsert()
+  vim.cmd.wq()
+  local restored = false
+  vim.schedule(function() restored = true end)
+  assert(vim.wait(1000, function() return restored end))
+end
+assert(result(discussion, "guide_ask", selected.id))
+write_draft("Why does this work without the last line?")
+local discussion_snapshot = result(discussion, "snapshot")
+local thread = discussion_snapshot.threads[1]
+assert(thread.guide_note and thread.guide_row == selected.id and thread.replyable and not thread.jumpable)
+do
+  local icon = require("utils.paper_icons")
+  local guide_row = discussion_snapshot.guide[2]
+  local badge = table.concat({ icon("progress", "unread"), icon("activity", "running"), icon("links", "conversation"), "1" }, " ")
+  assert(guide_row.note_count == 1 and guide_row.note_badge == badge)
+  assert(guide_row.unread == nil, "Guide rows should not draw a second unread dot")
+end
+assert(result(discussion, "guide_inline", selected.id).threads[1].id == thread.id)
+local function queued_discussion()
+  local document = vim.json.decode(vim.fn.readfile(discussion_state)[1])
+  local note = document.guide_notes[1]
+  assert(#document.comments == 0 and note.guide_row == selected.id)
+  local queued = vim.json.decode(vim.fn.readfile(discussion_dir .. "/agent-requests/" .. note.agent_request_id .. ".json")[1])
+  assert(queued.guide_thread and queued.base_oid == before_deletion and queued.head_oid == deletion)
+  assert(queued.prompt:find(selected.id, 1, true) and not queued.prompt:find("Diff side:", 1, true))
+  return queued
+end
+local function complete(queued, text)
+  assert(require("utils.diffview_review_agent").enqueue(discussion_state, {
+    request_id = queued.request_id, comment_id = queued.comment_id, status = "completed", body = text,
+  }, "agent-replies"))
+  review.process_agent_reply_artifacts()
+end
+complete(queued_discussion(), "The last line was unused.")
+local answered = result(discussion, "snapshot").threads[1]
+assert(answered.messages[2] and answered.messages[2].body == "The last line was unused.",
+  "The reply is available while Scrollview is open")
+assert(request(discussion, "submit_reply", thread.id, nil, "Explain how to check that.").result)
+complete(queued_discussion(), "Check the return statement above it.")
+assert(vim.fn.readfile(discussion_guide)[1] == original_guide)
+assert(#vim.fn.glob(discussion_dir .. "/guide-requests/*.json", false, true) == 0)
+local instruction = "Update the guide with that explanation."
+assert(request(discussion, "submit_reply", thread.id, nil, instruction).result)
+local queued = queued_discussion()
+assert(queued.guide_instruction == instruction and queued.prompt:find(instruction, 1, true))
+assert(#vim.fn.glob(discussion_dir .. "/guide-requests/*.json", false, true) == 0, "The main Pi service decides whether to queue a revision")
+complete(queued, "Guide update queued in the main Pi session.")
+assert(vim.fn.readfile(discussion_guide)[1] == original_guide, "Only the main Pi session writes the guide")
+local updated = vim.json.decode(original_guide)
+updated.chunks[1].summary = "The last line was unused. Check the return statement above it."
+vim.fn.writefile({ vim.json.encode(updated) }, discussion_guide)
+assert(vim.tbl_contains(result(discussion, "snapshot").guide[2].detail, updated.chunks[1].summary))
+assert(result(discussion, "snapshot").threads[1].id == thread.id)
+assert(result(discussion, "guide_ask", "overview"))
+local overview_instruction = "Update the whole guide to explain the unchanged return value."
+write_draft(overview_instruction)
+local overview = vim.json.decode(vim.fn.readfile(discussion_state)[1]).guide_notes[2]
+assert(overview.guide_row == "overview" and overview.guide_section == nil)
+local overview_request = vim.json.decode(vim.fn.readfile(discussion_dir .. "/agent-requests/" .. overview.agent_request_id .. ".json")[1])
+assert(overview_request.guide_thread and overview_request.guide_instruction == overview_instruction)
+complete(overview_request, "Guide update queued in the main Pi session.")
+local service_file = discussion_dir .. "/review-service.json"
+vim.fn.writefile({ vim.json.encode({ cwd = root, updated_at = 0 }) }, service_file)
+local discussion_hunk = result(discussion, "snapshot").guide[3]
+assert(result(discussion, "jump", discussion_hunk.id))
+comment("Does the removed line matter?")
+local code_thread = assert(vim.iter(result(discussion, "snapshot").threads):find(function(row)
+  return not row.guide_note
+end))
+local function code_request_path()
+  local saved_code = vim.json.decode(vim.fn.readfile(discussion_state)[1]).comments[1]
+  return discussion_dir .. "/agent-requests/" .. saved_code.agent_request_id .. ".json"
+end
+assert(vim.fn.filereadable(code_request_path()) == 0, "Offline conversations are not queued")
+vim.fn.writefile({ vim.json.encode({ cwd = root, updated_at = vim.fn.localtime() * 1000 }) }, service_file)
+local follow_up = "Please check the effect of removing this line."
+assert(request(discussion, "submit_reply", code_thread.id, nil, follow_up).result)
+local code_request = vim.json.decode(vim.fn.readfile(code_request_path())[1])
+assert(not code_request.guide_thread and code_request.prompt:find(follow_up, 1, true))
+discussion.dispose()
+discussion.close()
 print("diffview_review_tui: socket isolation, native guide actions, commit patch and comment round trip passed")

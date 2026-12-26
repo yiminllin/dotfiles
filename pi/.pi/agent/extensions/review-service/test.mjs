@@ -6,21 +6,24 @@ import { PassThrough } from "node:stream";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, parse } from "node:path";
-import { ReviewService, atomicJson, checkEditTarget, createReviewFile, readJson } from "./service.mjs";
+import { ReviewService, atomicJson, checkEditTarget, createReviewFile, guidePrompt, readJson } from "./service.mjs";
 
 const directory = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "review-service-"));
 const children = [];
 const published = [];
+const threadGuidePrompts = [];
 let forks = 0;
 let ready = false;
 const service = new ReviewService({
   directory, cwd: directory, limit: 2, ready: () => ready,
   forkSession: (path) => { forks++; const file = join(path, "session.jsonl"); writeFileSync(file, "{}"); return file; },
   publish: (message) => published.push(message),
+  sendGuide: (prompt) => threadGuidePrompts.push(prompt),
   spawnWorker: (command, args, options) => {
     assert.equal(command, "pi");
     assert(args.includes("--review-worker"));
-    assert.deepEqual(args[args.indexOf("--tools") + 1].split(","), ["read", "grep", "find", "ls", "review_source", "ask_user_question", "edit", "review_create_file"]);
+    const writeTools = options.env.PI_REVIEW_GUIDE_THREAD === "1" ? ["request_guide_update"] : ["edit", "review_create_file"];
+    assert.deepEqual(args[args.indexOf("--tools") + 1].split(","), ["read", "grep", "find", "ls", "review_source", "ask_user_question", ...writeTools]);
     assert.equal(options.env.TMUX_PANE, undefined);
     assert.equal(options.env.TMUX, undefined);
     assert.equal(options.env.PI_PROGRAM_STATUS, undefined);
@@ -29,6 +32,7 @@ const service = new ReviewService({
     child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
     child.commands = [];
     child.session = args[args.indexOf("--session") + 1];
+    child.guideThread = options.env.PI_REVIEW_GUIDE_THREAD === "1";
     child.stdin.on("data", (value) => child.commands.push(JSON.parse(String(value))));
     child.kill = () => {};
     child.event = (event) => child.stdout.write(JSON.stringify(event) + "\n");
@@ -146,6 +150,52 @@ try {
   children.at(-1).done("Second batch answer");
   assert.equal(artifact(batchA).body, "First batch answer");
   assert.equal(artifact(batchB).body, "Second batch answer");
+  const guideDiscussion = { ...request("guide-discussion", "guide-discussion-1"), guide_thread: true };
+  atomicJson(join(directory, "agent-requests", "guide-discussion-1.json"), guideDiscussion);
+  atomicJson(join(directory, "diffview-review.json"), {
+    comments: [{ local_id: "guide-discussion", body: "Wrong conversation" }],
+    guide_notes: [{ local_id: "guide-discussion", body: "Question about the Guide item" }],
+  });
+  service.tick();
+  const guideWorker = children.at(-1);
+  assert(guideWorker.guideThread);
+  assert.match(guideWorker.commands[0].message, /Question about the Guide item/);
+  assert.doesNotMatch(guideWorker.commands[0].message, /Wrong conversation/);
+  guideWorker.done("Guide answer");
+  assert.equal(artifact(guideDiscussion).body, "Guide answer");
+  service.tick();
+  assert.equal(threadGuidePrompts.length, 0, "discussion alone cannot queue a Guide update");
+
+  function guideUpdate(id, quoted, head = a.head_oid) {
+    const instruction = "Can you add the before/after diagram from this thread to the Guide?";
+    const update = {
+      ...guideDiscussion, request_id: id, base_oid: a.base_oid, head_oid: head, guide_instruction: instruction,
+    };
+    atomicJson(join(directory, "diffview-review.json"), { guide_notes: [{
+      local_id: update.comment_id, agent_request_id: id, guide_base_oid: a.base_oid, guide_head_oid: a.head_oid,
+      guide_row: "section:behavior", guide_section: "behavior", body: "Question about the Guide item",
+      replies: [{ request_id: guideDiscussion.request_id, body: "Guide answer" }, { body: instruction }],
+    }] });
+    atomicJson(join(directory, "agent-requests", `${id}.json`), update);
+    service.tick();
+    const child = children.at(-1);
+    child.event({ type: "tool_execution_end", toolName: "request_guide_update", result: { details: { instruction: quoted ?? instruction } } });
+    assert(!existsSync(join(directory, "guide-requests", `guide-thread-${id}.json`)), "wait for the worker to finish");
+    child.done("The change should explain why the condition is sufficient.");
+    service.tick();
+    return update;
+  }
+  assert.match(artifact(guideUpdate("guide-discussion-2", "Invented authorization")).body, /not queued/);
+  assert.match(artifact(guideUpdate("guide-discussion-3", undefined, "c".repeat(40))).body, /not queued/);
+  assert.equal(threadGuidePrompts.length, 0, "wrong text or pins must not start the main session");
+  const update = guideUpdate("guide-discussion-4");
+  assert.match(artifact(update).body, /Guide update queued. No other action is needed/);
+  assert.equal(threadGuidePrompts.length, 1);
+  assert.match(threadGuidePrompts[0], /section:behavior/);
+  assert.match(threadGuidePrompts[0], /Guide answer/);
+  assert(threadGuidePrompts[0].includes(`User feedback:\n${update.guide_instruction}`));
+  service.tick();
+  assert.equal(threadGuidePrompts.length, 1, "do not replay the handoff");
   const closing = [request("g", "request-8"), request("h", "request-9"), request("i", "request-10")];
   service.tick();
   service.close();
@@ -169,6 +219,19 @@ const guideRequest = (id, action = "generate", body) => {
   atomicJson(join(guideDirectory, "guide-requests", `${id}.json`), { request_id: id, root: guideDirectory, base_oid: base, head_oid: head, action, body });
 };
 const guideResult = (id) => readJson(join(guideDirectory, "guide-replies", `${id}.json`));
+const applyPrompt = guidePrompt(guideDirectory, {
+  request_id: "fixture-apply", root: guideDirectory, base_oid: base, head_oid: head, action: "refine",
+  guide_item: { id: "hunk:h-test", conversation: [{ author: "pi", body: "Explain the checked condition." }] },
+});
+for (const text of ["Revise only the selected item", "hunk:h-test", "Explain the checked condition.", base, head]) {
+  assert(applyPrompt.includes(text), text);
+}
+const overviewPrompt = guidePrompt(guideDirectory, {
+  request_id: "fixture-overview", root: guideDirectory, base_oid: base, head_oid: head, action: "refine",
+  guide_item: { id: "overview" }, body: "Update the whole guide.",
+});
+assert.match(overviewPrompt, /Update any part of the guide/);
+assert.doesNotMatch(overviewPrompt, /Revise only the selected item/);
 const validGuide = { context: { base_oid: base, head_oid: head }, summary: "Explain the changed gate", diagram: ["before -> after"], core_code: [{ code: ["if ready && fresh { dispatch(); }"] }] };
 try {
   guideRequest("guide-01");
@@ -250,8 +313,31 @@ for (const handler of extension.handlers.get("tool_call")) {
   assert.equal((await handler({ toolName: "bash" }, {})).block, true);
   assert.equal((await handler({ toolName: "write" }, {})).block, true);
   assert.equal((await handler({ toolName: "codemode" }, {})).block, true);
+  assert.equal((await handler({ toolName: "request_guide_update" }, {})).block, true);
   assert.equal(await handler({ toolName: "read" }, {}), undefined);
   assert.equal(await handler({ toolName: "ask_user_question" }, {}), undefined);
+}
+const previousGuideThread = process.env.PI_REVIEW_GUIDE_THREAD;
+try {
+  process.env.PI_REVIEW_GUIDE_THREAD = "1";
+  const guideLoaded = await loadExtensions([fileURLToPath(new URL("index.ts", import.meta.url))], process.cwd());
+  assert.deepEqual(guideLoaded.errors, []);
+  const guideExtension = guideLoaded.extensions[0];
+  guideLoaded.runtime.flagValues.set("review-worker", true);
+  guideLoaded.runtime.setActiveTools = (names) => { activeTools = names; };
+  for (const handler of guideExtension.handlers.get("session_start")) await handler({}, { mode: "rpc" });
+  assert(activeTools.includes("request_guide_update") && !activeTools.includes("edit"));
+  const tool = guideExtension.tools.get("request_guide_update").definition;
+  const result = await tool.execute("fixture", { instruction: "Update the guide." });
+  assert.deepEqual(result.details, { instruction: "Update the guide." });
+  for (const handler of guideExtension.handlers.get("tool_call")) {
+    assert.equal((await handler({ toolName: "edit" }, {})).block, true);
+    assert.equal((await handler({ toolName: "review_create_file" }, {})).block, true);
+    assert.equal(await handler({ toolName: "review_source" }, {}), undefined);
+  }
+} finally {
+  if (previousGuideThread === undefined) delete process.env.PI_REVIEW_GUIDE_THREAD;
+  else process.env.PI_REVIEW_GUIDE_THREAD = previousGuideThread;
 }
 for (const handler of extension.handlers.get("before_agent_start")) {
   assert.match((await handler({ systemPrompt: "Original" }, {})).systemPrompt, /Answer questions without editing/);

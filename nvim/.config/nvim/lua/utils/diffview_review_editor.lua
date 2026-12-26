@@ -2,7 +2,7 @@ local paper_icon = require("utils.paper_icons")
 local M = {}
 local format = require("utils.diffview_review_format")
 
-function M.open(title, initial, on_save, close_after_save)
+function M.open(title, initial, on_save, close_after_save, placement)
   title = " " .. title .. " "
   local source_win = vim.api.nvim_get_current_win()
   local source_cursor = vim.api.nvim_win_get_cursor(source_win)
@@ -22,7 +22,7 @@ function M.open(title, initial, on_save, close_after_save)
   local below = vim.o.lines - vim.o.cmdheight - 2 - cursor_row - 1
   local above = below < 7 and cursor_row > below
   local height = math.max(1, math.min(5, (above and cursor_row or below) - 2))
-  local winid = vim.api.nvim_open_win(bufnr, false, {
+  local config = {
     relative = "editor",
     row = above and math.max(0, cursor_row - height - 2) or cursor_row + 1,
     col = math.min(origin[2], vim.o.columns - width - 2),
@@ -32,7 +32,9 @@ function M.open(title, initial, on_save, close_after_save)
     border = "rounded",
     zindex = 60,
     title = title,
-  })
+  }
+  if placement then config = vim.tbl_extend("force", config, placement) end
+  local winid = vim.api.nvim_open_win(bufnr, false, config)
   -- A floating editor can inherit window-local options from the diff pane.
   local options = vim.wo[winid]
   options.diff, options.cursorbind, options.scrollbind = false, false, false

@@ -386,22 +386,29 @@ function M.open(tab, handler, dispose, route, balance)
       end
       if request.op == "return_code" then vim.api.nvim_set_current_win(source) end
     end
+    if request.op == "guide_inline" and vim.api.nvim_get_current_win() ~= server.win then
+      return nil, "Focus the Guide first"
+    end
     local data, reason = handler(request)
-    if data and (request.op == "inline" or request.op == "inline_reply") then
+    if data and request.op == "guide_inline" then
+      server.guide_box = request.guide_box
+      if not inline.open_guide(server, data.threads, request.id) then return nil, "No conversation on this Guide item" end
+    elseif data and (request.op == "inline" or request.op == "inline_reply") then
       local thread = inline.find(data, request.id)
       if not thread then return nil, "Thread no longer available" end
       vim.api.nvim_set_current_win(server.source)
       inline.open(server, thread, request.op == "inline_reply")
       server.inline.location = thread.label
     end
-    if data and server.wide and (request.op == "jump" or request.op == "continuous" or request.op == "thread_actions") then
+    if data and server.wide and (request.op == "jump" or request.op == "continuous") then
       server.wide = false
       resize_dock(server)
     end
     if type(data) == "table" then
       data.threads = nil -- Only the inline reader needs full messages.
       data.dock_wide, data.dock_route = server.wide == true, server.route
-      data.dock_focused = vim.api.nvim_get_current_win() == server.win
+      local current = vim.api.nvim_get_current_win()
+      data.dock_focused = current == server.win or inline.over_guide(server, current) or false
       data.dock_resize_generation = server.resize_generation
     end
     return data, reason
@@ -509,6 +516,10 @@ function M.session(ctx, actions)
 
   local function note(ws, side, item, last, original)
     local shared = ws.patch.commit.key == "range"
+    if not shared and not original then
+      vim.notify("Open the full patch to ask Pi about this change", vim.log.levels.WARN)
+      return
+    end
     local function list(state)
       return shared and state.comments or comments(state)
     end
@@ -547,10 +558,69 @@ function M.session(ctx, actions)
         state.first_pass_comments = state.first_pass_comments or {}
         state.first_pass_comments[key] = notes
       end
-      if actions.save(state) then
-        first.mark(ws, patch_comments(state), state.read_hunks)
+      if original then
+        if not actions.save(state) then return end
+      else
+        actions.ask(state, target)
+        state = actions.load()
       end
-    end, target.file_level and "Private file note" or (shared and "Private note" or "Private commit note"))
+      first.mark(ws, patch_comments(state), state.read_hunks)
+    end, original and "Edit private note" or "Ask Pi")
+  end
+
+  local function start_guide_conversation(row, body)
+    local state = actions.load()
+    state.guide_notes = state.guide_notes or {}
+    local note = {
+      local_id = require("utils.diffview_review_agent").new_id("local"),
+      guide_row = row.id,
+      guide_title = row.label,
+      guide_section = row.guide_section,
+      guide_base_oid = ctx.base_oid,
+      guide_head_oid = ctx.head_oid,
+      body = body,
+      created_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    }
+    table.insert(state.guide_notes, note)
+    return actions.ask(state, note)
+  end
+
+  local function run_draft(open)
+    local before = vim.api.nvim_get_current_buf()
+    local from_dock = vim.api.nvim_get_mode().mode == "t"
+    local ok, err = open()
+    if from_dock and vim.api.nvim_get_current_buf() ~= before and vim.bo.buftype == "acwrite" then
+      -- Leaving terminal mode cancels the editor's :startinsert.
+      vim.api.nvim_feedkeys(vim.keycode([[<C-\><C-n>i]]), "n", false)
+    end
+    return ok, err
+  end
+
+  local function open_guide_conversation(row, box)
+    local title = "Ask Pi · " .. row.label
+    local server = running[tab]
+    local in_guide = server and vim.api.nvim_get_current_win() == server.win
+    local placement = in_guide and inline.guide_draft_geometry(server.win, box) or nil
+    local draft = require("utils.diffview_review_editor").open(title, "", function(input)
+      local body = vim.trim(input or "")
+      if body ~= "" then start_guide_conversation(row, body) end
+    end, true, placement)
+    if in_guide then
+      server.guide_draft = draft
+      server.guide_draft_box = placement and box or nil
+      server.guide_draft_geometry = placement
+      server.refresh_indicators()
+    end
+  end
+
+  local function guide_discussion(comment)
+    return comment.guide_row and comment.guide_base_oid == ctx.base_oid and comment.guide_head_oid == ctx.head_oid
+  end
+
+  local function can_reply(comment)
+    if comment.commit then return false end
+    if comment.guide_row then return guide_discussion(comment) end
+    return actions.can_reply(comment)
   end
 
   local function markdown_group(detail, title, lines, code)
@@ -758,7 +828,6 @@ function M.session(ctx, actions)
         read == total
       )
       local section = data.guide[#data.guide]
-      section.fold_key = chunk.id
       section.section_pos = chunk.number
       section.scroll_jump = #hunks == 0
       if active_section == chunk.id then
@@ -799,7 +868,7 @@ function M.session(ctx, actions)
           add("guide", "related:" .. key, summary, detail, 1,
             { chunk_id = chunk.id, hunk_id = first_hunk.id })
           heading = data.guide[#data.guide]
-          heading.parent, heading.fold_key = section_id, chunk.id .. ":group:" .. key
+          heading.parent = section_id
           heading.section_pos = chunk.number
         end
         for index, hunk in ipairs(group.hunks) do
@@ -905,7 +974,34 @@ function M.session(ctx, actions)
       end
       files(workspace.patch.tree, 1)
     end
-    local all = patch_comments(state)
+    local guide_notes = {}
+    for _, note in ipairs(state.guide_notes or {}) do
+      local notes = guide_notes[note.guide_row] or {}
+      table.insert(notes, note)
+      guide_notes[note.guide_row] = notes
+    end
+    for _, row in ipairs(data.guide) do
+      row.guide_section = (targets[row.id] or {}).chunk_id
+      row.noteable = guide ~= nil and (row.id == "overview" or row.guide_section ~= nil)
+      local notes = row.noteable and guide_notes[row.id]
+      if notes then
+        row.note_count = #notes
+        local badge = { count = 0, unread = 0, done = true }
+        for _, note in ipairs(notes) do
+          local marker = format.thread_marker(note)
+          badge.count = badge.count + marker.count
+          badge.unread = badge.unread + marker.unread
+          badge.done = badge.done and marker.done
+          badge.busy = badge.busy or marker.busy
+          if not note.guide_base_oid then
+            table.insert(row.detail, "")
+            vim.list_extend(row.detail, vim.split(note.body, "\n", { plain = true }))
+          end
+        end
+        row.note_badge = indicators.thread_badge(badge)
+      end
+    end
+    local all = vim.list_extend(patch_comments(state), state.guide_notes or {})
     if commit_open then first.mark(workspace, all, state.read_hunks) end
     local distance = {}
     local function score(id, line, start, last, same_side)
@@ -923,6 +1019,7 @@ function M.session(ctx, actions)
     end
     local thread_order = {}
     for index, comment in ipairs(all) do
+      local guide_note = comment.guide_row ~= nil
       local status = format.comment_status_text(comment)
       local detail = status ~= "" and { status } or {}
       local target = {
@@ -939,13 +1036,13 @@ function M.session(ctx, actions)
       if not target.commit then
         target.revision = comment.anchor and comment.anchor.commit_sha or nil
       end
-      local label = (
+      local label = guide_note and ("Guide · " .. comment.guide_title) or (
         comment.comparison and "All changes · " or (target.commit and (target.commit:sub(1, 8) .. " ") or "")
       )
         .. (target.path or "Comment")
         .. (target.file_level and " · file note" or (target.line and (":" .. target.line .. " " .. target.side) or ""))
       local id = "thread:" .. tostring(threads.identity(comment))
-      if not commit_open and not target.commit and ctx.view.cur_entry and ctx.view.cur_layout
+      if not guide_note and not commit_open and not target.commit and ctx.view.cur_entry and ctx.view.cur_layout
         and (target.path == ctx.view.cur_entry.path or target.path == ctx.view.cur_entry.oldpath)
         and target.anchor_status ~= "stale" and target.anchor_status ~= "ambiguous" then
         local pane = ctx.view.cur_layout[target.side == "LEFT" and "a" or "b"]
@@ -964,11 +1061,17 @@ function M.session(ctx, actions)
       end
       row.preview = format.thread_summary(comment, 120)
       row.kind = format.thread_kind(comment)
-      row.path = comment.file
+      row.path = guide_note and "Guide" or comment.file
       row.line, row.end_line = target.line, target.end_line
       row.side = target.side
       row.state = format.thread_state(comment)
-      row.replyable = not comment.commit
+      row.replyable = can_reply(comment) or false
+      row.guide_note = guide_note
+      row.guide_row = comment.guide_row
+      if guide_note then
+        row.badge = indicators.thread_badge(format.thread_marker(comment))
+        row.jumpable = false
+      end
       conversations[id], thread_order[id] = comment, index
     end
     table.sort(data.threads, function(a, b)
@@ -983,12 +1086,12 @@ function M.session(ctx, actions)
         file = row.path
         table.insert(data.thread_tree, {
           id = "thread-tree:" .. file, label = file, detail = {}, jumpable = false,
-          current = active_file and (file == active_file.path or file == active_file.oldpath) or false,
+          current = not row.guide_note and active_file and (file == active_file.path or file == active_file.oldpath) or false,
         })
       end
       table.insert(data.thread_tree, {
         id = row.id, label = row.label, detail = {}, jumpable = row.jumpable, replyable = row.replyable,
-        line = row.line, end_line = row.end_line, side = row.side, preview = row.preview,
+        guide_note = row.guide_note, line = row.line, end_line = row.end_line, side = row.side, preview = row.preview,
         message_count = row.message_count, unread = row.unread, state = row.state, distance = distance[row.id],
       })
     end
@@ -1110,7 +1213,7 @@ function M.session(ctx, actions)
     local key = section and section.id or "overview"
     local saved = not source and range_views[key]
     local side = source and source.side or saved and saved.side
-    workspace = first.open(ctx.view, workspace, range_patch, row, side, note, load_patch_marks, actions.github_review)
+    workspace = first.open(ctx.view, workspace, range_patch, row, side, note, load_patch_marks)
     if exact then vim.api.nvim_win_set_cursor(0, { row, source.col }) end
     workspace.range_section = key
     if saved then
@@ -1383,7 +1486,7 @@ function M.session(ctx, actions)
         local target = targets[request.id]
         if not target then return end
         local current_tab = vim.api.nvim_get_current_tabpage()
-        if conversations[request.id] then
+        if conversations[request.id] and not conversations[request.id].guide_row then
           preview_thread(request.id, target, workspace and current_tab == workspace.tab, ticket)
         elseif target.file_row and workspace and current_tab == workspace.tab then
           save_origin(true)
@@ -1461,9 +1564,9 @@ function M.session(ctx, actions)
       if not ok then return nil, err end
       return snapshot(state, guide)
     end
-    if request.op == "generate" or request.op == "refine" or request.op == "all" or request.op == "scope" then
+    if request.op == "all" or request.op == "scope" then
       if request.op ~= "scope" then vim.api.nvim_set_current_tabpage(tab) end
-      local ok, err = actions[request.op]()
+      local ok, err = run_draft(actions[request.op])
       if ok == false then
         return nil, err or "Review action unavailable; check Diffview"
       end
@@ -1472,6 +1575,16 @@ function M.session(ctx, actions)
 
     -- Refresh the IDs before acting; a guide update may have replaced the selection.
     local data = snapshot(state, guide)
+    if request.op == "guide_ask" or request.op == "guide_inline" then
+      local row = vim.iter(data.guide):find(function(item) return item.id == request.id and item.noteable end)
+      if not row then return nil, "Select a Guide item" end
+      if request.op == "guide_ask" then
+        vim.schedule(function() run_draft(function() open_guide_conversation(row, request.guide_box) end) end)
+      elseif not row.note_count then
+        return nil, "No conversation on this Guide item"
+      end
+      return data
+    end
     local target = type(request.id) == "string" and targets[request.id] or nil
     if not target then
       return nil, "This review item is no longer available"
@@ -1482,8 +1595,6 @@ function M.session(ctx, actions)
     elseif target.file_row and request.op ~= "set_viewed" then
       if request.op == "jump" then
         first.focus(workspace, target.side or workspace.side or "RIGHT", target.file_row)
-      elseif request.op == "file_note" then
-        vim.schedule(function() note(workspace, "RIGHT", target.file) end)
       end
       return snapshot(state, guide)
     end
@@ -1492,18 +1603,11 @@ function M.session(ctx, actions)
       if actions.refresh then actions.refresh() end
       return snapshot(state, guide)
     end
-    if comment and (request.op == "cycle_thread" or request.op == "toggle_done") then
-      if
-        comment.agent_status == "running"
-        or comment.agent_status == "pending"
-        or comment.agent_status == "blocked"
-      then
-        return nil, "Pi is working on this thread or waiting for input"
-      end
-      local current = format.thread_state(comment)
-      local next_state = ({ Pending = "Done", Unread = "Pending", Done = "Unread" })[current] or "Pending"
-      if request.op == "toggle_done" then next_state = current == "Done" and "Pending" or "Done" end
-      format.set_thread_state(comment, next_state)
+    local status = comment and comment.agent_status
+    local busy = status == "running" or status == "pending" or status == "blocked"
+    if comment and request.op == "toggle_done" then
+      if busy then return nil, "Pi is working on this thread or waiting for input" end
+      format.set_thread_state(comment, format.thread_state(comment) == "Done" and "Open" or "Done")
       if not actions.save(state) then
         return nil, "Could not save thread state"
       end
@@ -1518,14 +1622,16 @@ function M.session(ctx, actions)
       if not actions.save(state) then return nil, "Could not save thread state" end
       return refresh_marks()
     end
-    if comment and not comment.commit and request.op == "submit_reply" then
+    if comment and request.op == "submit_reply" then
+      if not can_reply(comment) then return nil, "This thread does not accept replies" end
       local body = type(request.body) == "string" and vim.trim(request.body) or ""
       if body == "" then return nil, "Reply is empty" end
       if not actions.submit_reply(comment, body) then return nil, "Could not save reply" end
       state, guide = actions.load()
       return refresh_marks()
     end
-    if comment and comment.agent_input and request.op == "answer" then
+    if comment and comment.agent_input and (not comment.guide_row or guide_discussion(comment))
+      and request.op == "answer" then
       vim.schedule(function()
         local current = threads.find(actions.load(), threads.identity(comment))
         if current and current.agent_input and current.agent_input.id == comment.agent_input.id then
@@ -1534,10 +1640,7 @@ function M.session(ctx, actions)
       end)
       return data
     end
-    if comment and not comment.commit and request.op == "thread_actions" then
-      vim.schedule(function() actions.thread_actions(comment) end)
-      return snapshot(state, guide)
-    end
+    if comment and comment.guide_row then return nil, "This comment is on the Guide, not the diff" end
     if request.op == "jump" and workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
       and comment and not comment.commit and workspace.patch.commit.key == "range"
       and target.anchor_status ~= "stale" and target.anchor_status ~= "ambiguous"
@@ -1577,7 +1680,7 @@ function M.session(ctx, actions)
         return nil, "The line is not in the commit patch"
       end
       vim.api.nvim_set_current_tabpage(tab)
-      workspace = first.open(ctx.view, workspace, next_patch, row, target.side, note, load_patch_marks, actions.github_review)
+      workspace = first.open(ctx.view, workspace, next_patch, row, target.side, note, load_patch_marks)
       workspace.review_action = review_action
       if not move_dock(tab, workspace.tab, workspace.wins.LEFT) then first.balance(workspace) end
       patch = next_patch

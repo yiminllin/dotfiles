@@ -85,6 +85,17 @@ local function space_folds(buf, first, last)
   end
 end
 
+function M.thread_badge(marker)
+  local badge = marker.done and paper_icon("progress", "done")
+    or paper_icon("links", "conversation") .. " " .. marker.count
+  if marker.busy then badge = paper_icon("activity", "running") .. " " .. badge end
+  if (marker.unread or 0) > 0 then
+    local dot = paper_icon("progress", "unread")
+    badge = (marker.count > 1 and dot .. marker.unread or dot) .. " " .. badge
+  end
+  return badge
+end
+
 local function collect(pane, side, top, height, rows, active)
   local buf = api.nvim_win_get_buf(pane)
   local patch = scroll.rows[buf]
@@ -154,16 +165,8 @@ local function collect(pane, side, top, height, rows, active)
       end
       line = math.max(line, vim.fn.foldclosedend(line)) + 1
     end
-    local count = marker.done and paper_icon("progress", "done")
-      or paper_icon("links", "conversation") .. " " .. marker.count
+    local badge = M.thread_badge(marker)
     local unread = (marker.unread or 0) > 0
-    if marker.busy then
-      count = paper_icon("activity", "running") .. " " .. count
-    end
-    if unread then
-      local unread = paper_icon("progress", "unread")
-      count = (marker.count > 1 and unread .. marker.unread or unread) .. " " .. count
-    end
     local group = marker.done and "NonText" or (unread or marker.attention) and strong or muted
     local left = side == "LEFT"
     for row, edge in pairs(edges) do
@@ -172,7 +175,7 @@ local function collect(pane, side, top, height, rows, active)
         or row == finish and (left and "╯" or "╰")
         or "│"
       if row == start then
-        text = left and (text .. " " .. count) or (count .. " " .. text)
+        text = left and (text .. " " .. badge) or (badge .. " " .. text)
       end
       edge.marks = edge.marks or {}
       table.insert(edge.marks, { text = text, offset = offset, group = group })
@@ -231,7 +234,7 @@ local function choices(card, put, top, height, left, right)
   card.page = math.min(card.page, pages)
   local offset = (card.page - 1) * card.size
   local count = math.min(card.size, #card.items - offset)
-  local anchor = vim.fn.screenpos(card.win, card.line, 1).row - top
+  local anchor = card.guide and 1 or vim.fn.screenpos(card.win, card.line, 1).row - top
   local row = math.max(0, math.min(anchor - 1, height - count - 3))
   local function line(text, group)
     if row >= height or width < 4 then
@@ -253,7 +256,7 @@ local function choices(card, put, top, height, left, right)
     line((enabled and ("[" .. i .. "] ") or "    ") .. item.label, enabled and "Normal" or "NonText")
   end
   local toggle = card.can_edit and (card.editing and "  e open" or "  e edit") or ""
-  line("Esc cancel  n new" .. toggle, muted)
+  line("Esc cancel" .. (card.new and "  n new" or "") .. toggle, muted)
   if pages > 1 then
     line("Ctrl-d/u page", muted)
   end
@@ -342,6 +345,7 @@ local function conversation(inline, put, top, height, left, right)
   end
   local offset = math.max(0, math.min(maximum, position.offset))
   position.offset = offset
+  inline.at_end = offset == maximum
   local seen = {}
   for _, index in ipairs(visible) do
     local finish = ends[index]
@@ -356,7 +360,7 @@ local function conversation(inline, put, top, height, left, right)
   if #seen > 0 then inline.seen(seen) end
   local thumb = math.max(1, math.floor(height * height / #lines))
   local track = maximum > 0 and math.floor(offset * (height - thumb) / maximum) or 0
-  local anchor = vim.fn.screenpos(inline.win, inline.line, 1).row - top
+  local anchor = inline.guide and 0 or vim.fn.screenpos(inline.win, inline.line, 1).row - top
   local first = math.max(0, math.min(anchor, height - #lines))
   for i = 1, math.min(height, #lines) do
     local row, line = first + i - 1, lines[offset + i]
@@ -386,6 +390,27 @@ local function conversation(inline, put, top, height, left, right)
   if framed then
     put(first + math.min(height, #lines), left, "╰" .. string.rep("─", right - left - 2) .. "╯", border)
   end
+end
+
+local function draw_guide_card(card, geometry)
+  if not vim.deep_equal(geometry, card.geometry) then
+    api.nvim_win_set_config(card.win, geometry)
+    card.geometry = geometry
+  end
+  local buf, width, height = card.buf, geometry.width, geometry.height
+  if api.nvim_buf_line_count(buf) ~= height then
+    vim.bo[buf].modifiable = true
+    api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(string.rep("\n", height - 1), "\n"))
+  end
+  vim.bo[buf].modifiable = false
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local function put(row, col, text, group)
+    if row >= 0 and row < height and col >= 0 and col < width and text ~= "" then
+      api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = spans(text, group), virt_text_win_col = col })
+    end
+  end
+  local render = card.items and choices or conversation
+  render(card, put, 0, height, 0, width)
 end
 
 local function draw_title(put, width, space, progress)
@@ -699,7 +724,9 @@ function M.attach(server, group)
     end
     local inline = server.inline
     local current = api.nvim_get_current_win()
-    local source = inline and inline.editor == current and inline.win or current
+    local reader = require("utils.diffview_review_inline")
+    local guide_focused = current == dock or reader.over_guide(server, current)
+    local source = inline and not inline.guide and inline.editor == current and inline.win or current
     local panes = {}
     local mode = tab and vim.t[tab].review_first_pass_owner and "Scrollview" or "Diffview"
     local file, stats
@@ -708,7 +735,7 @@ function M.attach(server, group)
         local bar = vim.w[win].diffview_review_code_bar
         if bar and bar.buf == api.nvim_win_get_buf(win) and not api.nvim_win_get_config(win).hide then
           panes[win] = bar.side
-          if bar.side == "LEFT" then border(win, source == win or current == dock) end
+          if bar.side == "LEFT" then border(win, source == win or guide_focused) end
           if source == win then
             server.source = win
           end
@@ -759,8 +786,28 @@ function M.attach(server, group)
         saved[win] = nil
       end
     end
-    local show = tab == api.nvim_get_current_tabpage() and not server.wide and api.nvim_get_current_win() ~= dock
-    if
+    local show = tab == api.nvim_get_current_tabpage() and not server.wide and not guide_focused
+    if valid and server.guide_draft and api.nvim_win_is_valid(server.guide_draft) and server.guide_draft_box then
+      local geometry = reader.guide_draft_geometry(dock, server.guide_draft_box)
+      if geometry and not vim.deep_equal(geometry, server.guide_draft_geometry) then
+        api.nvim_win_set_config(server.guide_draft, geometry)
+        server.guide_draft_geometry = geometry
+      end
+    end
+    if inline and inline.guide then
+      if not valid or tab ~= api.nvim_get_current_tabpage() or not api.nvim_win_is_valid(inline.win)
+        or not reader.over_guide(server, current) then
+        reader.close(server)
+      else
+        local replying = inline.editor and api.nvim_win_is_valid(inline.editor)
+        local geometry, editor = reader.guide_layout(inline, replying)
+        if editor and not vim.deep_equal(editor, inline.reply_geometry) then
+          api.nvim_win_set_config(inline.editor, editor)
+          inline.reply_geometry = editor
+        end
+        draw_guide_card(inline, geometry)
+      end
+    elseif
       inline
       and (
         not show
@@ -770,7 +817,7 @@ function M.attach(server, group)
         or inline.line ~= api.nvim_win_get_cursor(source)[1]
       )
     then
-      require("utils.diffview_review_inline").close(server)
+      reader.close(server)
     end
     if cover and api.nvim_win_is_valid(cover) and (not show or api.nvim_win_get_tabpage(cover) ~= tab) then
       api.nvim_win_close(cover, true)
@@ -779,8 +826,8 @@ function M.attach(server, group)
     if not valid then
       return
     end
-    border(dock, current == dock or panes[source] == "RIGHT")
-    local bar, overflow = header(current == dock, server.inline and server.inline.location or file, api.nvim_win_get_width(dock), mode)
+    border(dock, guide_focused or panes[source] == "RIGHT")
+    local bar, overflow = header(guide_focused, server.inline and server.inline.location or file, api.nvim_win_get_width(dock), mode)
     if vim.wo[dock].winbar ~= bar then
       vim.wo[dock].winbar = bar
     end

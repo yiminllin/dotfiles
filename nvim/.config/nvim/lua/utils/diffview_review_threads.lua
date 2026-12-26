@@ -48,9 +48,13 @@ function M.pick(comments, open, prompt, new, edit)
     Queued = paper_icon("activity", "queued"),
   }
   local colors = { Unread = "DiagnosticError", ["Needs input"] = "DiagnosticWarn", Done = "DiagnosticOk" }
+  local function badge_state(comment)
+    local state = format.thread_state(comment)
+    return state == "Open" and format.thread_unread(comment) and "Unread" or state
+  end
   for rank = 1, 3 do
     for _, comment in ipairs(comments) do
-      local state = format.thread_state(comment)
+      local state = badge_state(comment)
       local priority = state == "Unread" and 1 or (state == "Needs input" and 2 or 3)
       if priority == rank then ordered[#ordered + 1] = comment end
     end
@@ -60,10 +64,11 @@ function M.pick(comments, open, prompt, new, edit)
     local range = comment.file_level and "file" or tostring(comment.line or "?")
     if comment.end_line and comment.end_line ~= comment.line then range = range .. "–" .. comment.end_line end
     local state = format.thread_state(comment)
+    local icon = icons[badge_state(comment)] or paper_icon("progress", "pending")
     if compact then
-      return ("%s %s · %s"):format(icons[state] or paper_icon("progress", "pending"), range, format.thread_summary(comment, 80))
+      return ("%s %s · %s"):format(icon, range, format.thread_summary(comment, 80))
     end
-    return ("%s  %s · %s · %s"):format(icons[state] or paper_icon("progress", "pending"), state, range, format.thread_summary(comment, 80))
+    return ("%s  %s · %s · %s"):format(icon, state, range, format.thread_summary(comment, 80))
   end
   if new then
     local items = vim.tbl_map(function(comment)
@@ -88,7 +93,7 @@ function M.pick(comments, open, prompt, new, edit)
       items = items,
       layout = { preset = "select" },
       format = function(item)
-        local state = not item.comment.new_comment and format.thread_state(item.comment)
+        local state = not item.comment.new_comment and badge_state(item.comment)
         return { { item.text, colors[state] or "Normal" } }
       end,
       confirm = function(picker, item)

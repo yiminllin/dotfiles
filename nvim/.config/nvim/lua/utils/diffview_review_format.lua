@@ -80,14 +80,19 @@ function M.code_winbar(win)
 	return "%#DiffviewReviewFocusedWinbar#" .. text .. (text:find("%=", 1, true) and "" or "%=")
 end
 
-function M.add_indicator(markers, line, last, comment)
+function M.thread_marker(comment)
 	local status = M.thread_state(comment)
-	table.insert(markers, {
-		line = line, last = last, count = 1 + #(comment.replies or {}),
-		unread = M.unread_count(comment), done = status == "Done",
-		busy = status == "Queued" or status == "Replying",
+	return {
+		count = 1 + #(comment.replies or {}), unread = M.unread_count(comment),
+		done = status == "Done", busy = status == "Queued" or status == "Replying",
 		attention = status == "Needs input",
-	})
+	}
+end
+
+function M.add_indicator(markers, line, last, comment)
+	local marker = M.thread_marker(comment)
+	marker.line, marker.last = line, last
+	table.insert(markers, marker)
 end
 
 function M.comment_sign(row, first, last, icon)
@@ -396,15 +401,18 @@ function M.thread_unread(comment)
 end
 
 function M.set_thread_state(comment, state)
-	comment.review_status, comment.agent_unread = state, nil
-	comment.read_through = state == "Unread" and 0 or 1 + #(comment.replies or {})
-	comment.read_ahead = nil
+	comment.review_status = state
+	if state == "Done" then
+		comment.read_through = 1 + #(comment.replies or {})
+		comment.read_ahead, comment.agent_unread = nil, nil
+	end
 end
 
 function M.mark_thread_read(comment, visible)
 	if not M.thread_unread(comment) then return false end
 	if not visible then
-		M.set_thread_state(comment, "Pending")
+		comment.read_through = 1 + #(comment.replies or {})
+		comment.read_ahead, comment.agent_unread = nil, nil
 		return true
 	end
 	local through, ahead = read_through(comment), comment.read_ahead or {}
@@ -421,7 +429,7 @@ function M.mark_thread_read(comment, visible)
 		ahead[tostring(through)] = nil
 	end
 	comment.read_through, comment.read_ahead = through, next(ahead) and ahead or nil
-	if not M.thread_unread(comment) then M.set_thread_state(comment, "Pending") end
+	if not M.thread_unread(comment) then comment.agent_unread = nil end
 	return true
 end
 
@@ -435,8 +443,7 @@ function M.thread_state(comment)
 	if job == "pending" then return "Queued" end
 	if job == "running" then return "Replying" end
 	if job == "blocked" then return "Needs input" end
-	if M.thread_unread(comment) then return "Unread" end
-	return comment.review_status or "Done"
+	return comment.review_status == "Done" and "Done" or "Open"
 end
 
 function M.thread_summary(comment, width)

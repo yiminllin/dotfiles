@@ -41,7 +41,7 @@ local function append_reply(comment, artifact, request_id)
   elseif comment.read_through == nil then
     comment.read_through = 1 + #comment.replies - require("utils.diffview_review_format").unread_count(comment)
   end
-  comment.review_status = "Unread"
+  comment.review_status = "Open"
   table.insert(comment.replies, {
     author = type(artifact.author) == "string" and vim.trim(artifact.author) ~= "" and artifact.author or "pi",
     body = vim.trim(artifact.body),
@@ -100,10 +100,21 @@ function M.control(state_path, request_id, action)
   return saved
 end
 
+function M.guide_target(item)
+  local section = item.guide_section and ("; section ID: " .. item.guide_section) or ""
+  return ("Guide item: %s (item ID: %s%s)"):format(item.guide_title, item.guide_row, section)
+end
+
 function M.build_prompt(opts)
-  local line_label = tostring(opts.line or "file-level")
-  if opts.end_line and opts.end_line ~= opts.line then
-    line_label = line_label .. "-" .. tostring(opts.end_line)
+  local target
+  if opts.guide_item then
+    target = M.guide_target(opts.guide_item) .. "\nDiscuss this Guide item and check claims against pinned source. The worker cannot edit files. Only the main session can revise the guide."
+  else
+    local line_label = tostring(opts.line or "file-level")
+    if opts.end_line and opts.end_line ~= opts.line then
+      line_label = line_label .. "-" .. tostring(opts.end_line)
+    end
+    target = "Diff side: " .. tostring(opts.side or "RIGHT") .. "\nTarget: " .. opts.file .. ":" .. line_label
   end
   local body = tostring(opts.body or "")
 
@@ -113,23 +124,27 @@ function M.build_prompt(opts)
       opts.head_oid or "unknown"
     ),
     "Shared guide (read-only): " .. vim.fs.joinpath(vim.fn.fnamemodify(opts.state_path, ":h"), "guide.json"),
-    "Diff side: " .. tostring(opts.side or "RIGHT"),
     "Comment ID: " .. opts.comment_id,
     "Request ID: " .. opts.request_id,
-    "Target: " .. opts.file .. ":" .. line_label,
+    target,
     "Comment: " .. body,
     "State (read-only): " .. opts.state_path,
     "The host persists and streams your answer; answer normally, without writing artifacts.",
     "You may read the current worktree and shared guide, including under ~/notes/. Use review_source for the pinned comparison and read/grep/find for current files. Use the supplied thread excerpts and your thread session; do not read the entire shared state. Inspect relevant code and give a source-backed answer.",
     "Answer first in plain English. When helpful, show one small example checked against pinned source. Say when the answer applies and who writes or reads unfamiliar data if relevant. Label untested behavior and link to source.",
-    "Edit tracked working-tree files only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
+    opts.guide_item and "This conversation cannot write files or change Git or GitHub."
+      or "Edit tracked working-tree files only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
     "Only the main review agent owns guide updates. Report any changed understanding in your answer.",
   }, "\n")
 end
 
+function M.conversations(state)
+  return vim.list_extend(vim.list_extend({}, state.comments or {}), state.guide_notes or {})
+end
+
 function M.ingest(state, state_path)
   local comments_by_id = {}
-  for _, comment in ipairs(state.comments or {}) do
+  for _, comment in ipairs(M.conversations(state)) do
     local comment_id = string_id(comment.local_id)
     if comment_id then
       comments_by_id[comment_id] = comment

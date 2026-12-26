@@ -232,21 +232,20 @@ local retired = {
   "<leader>gdj",
   "<leader>gdk",
   "<leader>gdS",
+  "<leader>gds",
   "<leader>gdP",
   "<leader>gdG",
+  "<leader>gdA",
 }
 for name, maps in pairs(review.diffview_keymaps()) do
   local refresh = false
-  local comment_modes, question_modes = {}, {}
+  local comment_modes = {}
   -- TEST: Inspect the registered actions and both code-selection modes.
   for _, map in ipairs(maps) do
     refresh = refresh or map[2] == "<leader>gdr"
     assert(map[2] ~= "<leader>gdU")
     if map[2] == "<leader>gda" then
       comment_modes[map[1]] = true
-    end
-    if map[2] == "<leader>gdA" then
-      question_modes[map[1]] = true
     end
     assert(not vim.tbl_contains(retired, map[2]), "retired review shortcuts must stay removed: " .. map[2])
     if map[2] == "<C-d>" or map[2] == "<C-u>" then
@@ -258,7 +257,7 @@ for name, maps in pairs(review.diffview_keymaps()) do
   end
   assert(refresh)
   if name == "view" then
-    assert(comment_modes.n and comment_modes.x and question_modes.n and question_modes.x)
+    assert(comment_modes.n and comment_modes.x)
   end
 end
 local native_refresh = false

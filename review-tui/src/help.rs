@@ -41,36 +41,41 @@ pub fn shortcuts(
             "Scrollview Guide",
             &[
                 ("j/k", "Preview without leaving Guide"),
-                ("C / Esc", "Read details / return to index"),
-                ("Esc in index", "Restore the original code position"),
+                ("C", "Open conversations over the Guide"),
+                ("Space", "Toggle a folder in the file browser"),
+                ("Esc", "Return to list or restore code position"),
                 ("Enter", "Jump to code or toggle folder"),
                 ("Shift-Tab", "Cycle All / Unviewed / Viewed"),
                 ("/", "Search sections, paths and explanations"),
-                ("z", "Switch between changes and the file tree"),
-                ("n on a file", "Add a private file note"),
+                (
+                    "a",
+                    "Start a conversation; ask from Overview to update the whole guide",
+                ),
                 ("←/→ · 0/$", "Pan wide diagrams or code"),
                 ("]c/[c", "Next or previous hunk"),
-                ("r / gu", "Update the guide / refine with feedback"),
             ],
         );
     } else if guide {
         group(
             "Guide",
             &[
+                ("Esc", "Return from details to the list"),
                 (
                     if vertical { "Ctrl-k/j" } else { "Ctrl-h/l" },
                     "Focus list / details",
                 ),
-                ("z", "Expand details"),
                 ("←/→ · 0/$", "Pan wide diagrams or code"),
                 (
                     "Enter",
                     "Scroll diff from Overview, or jump to selected code",
                 ),
                 ("j/k", "Preview code without leaving Guide"),
-                ("Space", "Fold or unfold a section or group"),
+                ("C", "Open conversations over the Guide"),
+                (
+                    "a",
+                    "Start a conversation; ask from Overview to update the whole guide",
+                ),
                 ("]c/[c", "Next or previous hunk"),
-                ("r / gu", "Update the guide / refine with feedback"),
             ],
         );
     } else {
@@ -89,11 +94,8 @@ pub fn shortcuts(
                 ("]T/[T", "All threads, including Done"),
                 ("]u/[u", "Unread threads only"),
                 ("]c/[c", "Open Guide at the next or previous hunk"),
-                ("s", "Cycle Unread / Pending / Done"),
-                ("d", "Mark Done or reopen"),
+                ("d", "Toggle Open / Done"),
                 ("r", "Reply inline"),
-                ("gm", "Review thread actions"),
-                ("A", "Answer the waiting Pi question"),
             ],
         );
     }
@@ -103,34 +105,32 @@ pub fn shortcuts(
             ("Ctrl-h", "Focus Before from the list or stacked dock"),
             ("Ctrl-l", "Focus After from the stacked dock"),
             ("Ctrl-j", "Switch to Pi from the bottom of the dock"),
-            ("Z", "Toggle full screen"),
+            ("Z", "Toggle full screen; in Guide, focus details on zoom"),
         ],
     );
     if guide {
         let viewed = crate::icon("progress", "viewed");
         let view_states = format!("{viewed} / {}", crate::icon("progress", "unviewed"));
-        group(
-            "Guide icons",
-            &[
-                if scrollview {
-                    (viewed, "Viewed")
-                } else {
-                    (&view_states, "Viewed / not viewed")
-                },
-                (
-                    crate::icon("progress", "current"),
-                    "Current unviewed location",
-                ),
-                (
-                    &format!(
-                        "{} / {}",
-                        crate::icon("navigation", "folded"),
-                        crate::icon("navigation", "expanded")
-                    ),
-                    "Folded / open",
-                ),
-            ],
+        let folder_states = format!(
+            "{} / {}",
+            crate::icon("navigation", "folded"),
+            crate::icon("navigation", "expanded")
         );
+        let mut icons = vec![
+            if scrollview {
+                (viewed, "Viewed")
+            } else {
+                (view_states.as_str(), "Viewed / not viewed")
+            },
+            (
+                crate::icon("progress", "current"),
+                "Current unviewed location",
+            ),
+        ];
+        if scrollview {
+            icons.push((&folder_states, "Folded / open folder"));
+        }
+        group("Guide icons", &icons);
     } else {
         group(
             "Thread icons",
