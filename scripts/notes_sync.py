@@ -131,7 +131,52 @@ def check_repo():
     )
 
 
-def snapshot(host, head, *, full):
+def agent_snapshot(host, head, remote):
+    # Use the installed td even when launchd has a minimal PATH.
+    td = Path.home() / ".cargo/bin/td"
+    folder = Path("todo")
+    if not td.is_file() or not folder.is_dir() or folder.is_symlink():
+        return None
+    path = folder / f"agents-{host}.json"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return None
+    try:
+        result = subprocess.run(
+            [td, "--events", folder, "agent-snapshots"],
+            env=dict(os.environ, DOTFILES_HOST=host), capture_output=True, timeout=10,
+        )
+        # An older td or unavailable tmux must not erase the last observation.
+        data = result.stdout
+        if result.returncode or len(data) > 256 * 1024 or SECRET.search(data):
+            return None
+        previous = path.read_bytes() if path.exists() else None
+        if data == previous:
+            return None
+        entries = json.loads(data)
+        if not isinstance(entries, dict) or (not entries and previous is None):
+            return None
+        if any(not isinstance(v, dict) or v.keys() != {"state", "pin"} for v in entries.values()):
+            return None
+        # Leave local edits alone and pull incoming snapshots before replacing them.
+        if (previous or b"") != git("show", f"{head}:{path}", codes=(0, 128)):
+            return None
+        if head != remote and git("diff", "--name-only", f"{head}...{remote}", "--", path):
+            return None
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            new = Path(tmp) / "snapshot"
+            new.write_bytes(data)
+            if previous is not None:
+                if path.is_symlink() or path.read_bytes() != previous:
+                    return None
+                new.replace(path)
+            else:
+                os.link(new, path)
+        return str(path), data
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def snapshot(host, head, remote, *, full):
     scope = [] if full else ["--", *fast_paths(host)]
     changed = paths("ls-files", "--modified", "--others", "--exclude-standard", *scope)
     selected = {}
@@ -158,6 +203,10 @@ def snapshot(host, head, *, full):
             )
             for line in data[len(old) :].splitlines():
                 json.loads(line)
+        selected[path] = git("hash-object", "--stdin", data=data).strip()
+    # Only stage generated snapshots, never arbitrary JSON from the worktree.
+    if update := agent_snapshot(host, head, remote):
+        path, data = update
         selected[path] = git("hash-object", "--stdin", data=data).strip()
     if not selected:
         return head
@@ -274,7 +323,7 @@ def fetch_remote(pending):
 
 def sync(host, state, save, *, full=True):
     head, remote = fetch_remote(state.get("pending"))
-    local = snapshot(host, head, full=full)
+    local = snapshot(host, head, remote, full=full)
     if local != head:
         save(pending=local)
     tip, copies = merge(local, remote, host)

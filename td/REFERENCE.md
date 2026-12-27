@@ -87,8 +87,18 @@ popup, invoke sessionizer, or create workspace windows.
 
 The log containing the latest link identifies the agent's host. The dashboard
 shows the current host and uses monochrome work/home icons. A dot marks a
-remote agent, not an offline one. Open or change the link on its host.
-Completing its task elsewhere leaves the remote session and worktree alone.
+remote link without a snapshot. A linked task is read-only on other machines.
+Desk and the CLI tell you which host to use. Unlink the agent on that host
+to make the task editable everywhere again.
+
+Board uses the same status badges and layout for local and remote agents.
+It checks local sessions about once a second and rereads synced remote
+snapshots every minute. Press `L` to expand the roadmap.
+
+Each five-minute notes sync checks pending tasks linked to local tmux sessions.
+It publishes changes in `~/notes/todo/agents-<host>.json`, keyed by session ID.
+Only status and visible progress are shared. Missing tmux data
+leaves the last snapshot in place. A successful scan removes closed sessions.
 
 Each task saves one Pi session ID, worktree path, and agent name. If exactly one
 live Pi pane has that ID, td shows it as active and `c` jumps to it even if its
@@ -190,7 +200,8 @@ to reveal category choices.
 
 - Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
   vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
-- At 128 columns or wider, Doing takes half the width and pairs active cards.
+- Doing groups tasks into Local, Remote and Inactive. Empty sections are hidden.
+- At 128 columns or wider, Doing takes half the width and pairs active cards within each section.
   The colored rail matches the agent status. The border shows selection.
   Next and On hold use compact rows except for pins and expanded tasks.
   Below 72 columns, only the focused stage is visible.

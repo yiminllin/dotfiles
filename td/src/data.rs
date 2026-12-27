@@ -389,7 +389,21 @@ pub fn append_events(path: &Path, events: &[EventEnvelope]) -> Result<()> {
         .with_context(|| format!("open {} for append", target.display()))?;
     let mut clock = if shared {
         file.lock()?;
-        read_events(path)?.last().and_then(|e| e.clock).unwrap_or(0)
+        let history = read_events(path)?;
+        // A sync may have changed ownership since the task was opened.
+        let mut pending: HashSet<_> = events.iter().map(|e| e.task_id).collect();
+        for entry in history.iter().rev() {
+            let Event::TaskAgentLinked { agent } = &entry.event else {
+                continue;
+            };
+            if !pending.remove(&entry.task_id) || agent.is_none() {
+                continue;
+            }
+            if let Some(host) = entry.host.as_deref().filter(|h| Some(*h) != local_host()) {
+                bail!("Read-only task. Make changes on {host}.");
+            }
+        }
+        history.last().and_then(|e| e.clock).unwrap_or(0)
     } else {
         0
     };

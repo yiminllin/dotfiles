@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    agent::sessions::{ProgressLine, ProgressState, Snapshot as Session},
+    agent::sessions::{ProgressLine, ProgressState, Remote, Snapshot as Session},
     data::Task,
 };
 use ratatui::style::Stylize;
@@ -48,15 +48,32 @@ pub(super) struct Board {
 #[derive(Default)]
 pub(super) struct Sessions {
     sessions: Option<Vec<Session>>,
+    remote: HashMap<String, HashMap<String, Remote>>,
+    remote_checked: Option<Instant>,
     stale: bool,
     worker: Option<JoinHandle<Option<Vec<Session>>>>,
     checked: Option<Instant>,
 }
 
+impl Rank {
+    fn from_state(state: &str) -> Self {
+        match state {
+            "BLOCKED" => Self::Blocked,
+            "ERR" => Self::Error,
+            "WAIT" => Self::Waiting,
+            "RUN" => Self::Running,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 impl Board {
-    pub(super) fn rank(&self, task: &Task) -> Rank {
+    pub(super) fn rank(&self, task: &Task, sessions: &Sessions) -> Rank {
         if task.remote_agent().is_some() {
-            return Rank::Offline;
+            return match sessions.runtime(task) {
+                Agent::Snapshot(snapshot) => Rank::from_state(&snapshot.state),
+                _ => Rank::Offline,
+            };
         }
         let Some(link) = &task.agent else {
             return Rank::Unlinked;
@@ -106,13 +123,10 @@ impl Sessions {
         let sessions = self.sessions.as_ref()?;
         let mut order = HashMap::new();
         for session in sessions {
-            let rank = match session.state {
-                _ if session.dimmed => Rank::Dimmed,
-                "BLOCKED" => Rank::Blocked,
-                "ERR" => Rank::Error,
-                "WAIT" => Rank::Waiting,
-                "RUN" => Rank::Running,
-                _ => Rank::Unknown,
+            let rank = if session.dimmed {
+                Rank::Dimmed
+            } else {
+                Rank::from_state(session.state)
             };
             order
                 .entry(session.id.clone())
@@ -123,12 +137,16 @@ impl Sessions {
     }
 
     fn runtime<'a>(&'a self, task: &'a Task) -> Agent<'a> {
-        if let Some(host) = task.remote_agent() {
-            return Agent::Remote(host);
-        }
         let Some(link) = &task.agent else {
             return Agent::Unlinked;
         };
+        if let Some(host) = task.remote_agent() {
+            return self
+                .remote
+                .get(host)
+                .and_then(|entries| entries.get(&link.session_id))
+                .map_or(Agent::Remote(host), Agent::Snapshot);
+        }
         let Some(sessions) = &self.sessions else {
             return Agent::Unknown;
         };
@@ -142,6 +160,20 @@ impl Sessions {
 }
 
 impl App {
+    pub(super) fn reload_remote(&mut self) {
+        let sessions = &mut self.board_sessions;
+        sessions.remote.clear();
+        for view in &self.tasks {
+            if let Some(host) = view.task.remote_agent().filter(|_| eligible(&view.task)) {
+                sessions
+                    .remote
+                    .entry(host.to_owned())
+                    .or_insert_with(|| crate::agent::sessions::remote(&self.path, host));
+            }
+        }
+        sessions.remote_checked = Some(Instant::now());
+    }
+
     pub(super) fn refresh_agents(&mut self, linked: bool) -> bool {
         let changed = self.board_sessions.refresh(linked && self.board.is_some());
         let Some(board) = &self.board else {
@@ -149,6 +181,17 @@ impl App {
         };
         if changed && board.order.is_none() {
             self.sort_board();
+        }
+        if !self.board_sessions.remote.is_empty()
+            && self
+                .board_sessions
+                .remote_checked
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            let selected = self.selected_task().map(|view| view.task.id);
+            self.reload_remote();
+            self.follow_selection(selected);
+            return true;
         }
         changed
     }
@@ -203,7 +246,7 @@ impl App {
         }
     }
 
-    // Drawing and movement use the same rows. Only adjacent active cards pair up.
+    // Drawing and navigation must use the same section order and grid pairs.
     fn board_rows(
         &self,
         tasks: &[&TaskView],
@@ -213,25 +256,24 @@ impl App {
     ) -> Vec<Vec<usize>> {
         let grid = grid && state == TaskState::InProgress;
         let mut rows: Vec<Vec<usize>> = Vec::new();
-        let mut open = false;
-        for (i, view) in tasks
+        let mut column: Vec<_> = tasks
             .iter()
             .enumerate()
             .filter(|(_, t)| t.task.state == state)
-        {
-            let pair = grid
-                && self
-                    .board_sessions
-                    .runtime(&view.task)
-                    .compact_marker()
-                    .is_none()
-                && !(expanded && i == self.selected);
-            if open && pair {
+            .map(|(i, view)| (i, self.board_sessions.runtime(&view.task).section()))
+            .collect();
+        if state == TaskState::InProgress {
+            column.sort_by_key(|&(_, section)| section);
+        }
+        let mut open = None;
+        for (i, section) in column {
+            let pair = grid && section != Section::Inactive && !(expanded && i == self.selected);
+            if pair && open == Some(section) {
                 rows.last_mut().unwrap().push(i);
-                open = false;
+                open = None;
             } else {
                 rows.push(vec![i]);
-                open = pair;
+                open = pair.then_some(section);
             }
         }
         rows
@@ -348,6 +390,7 @@ struct Card {
 #[derive(Clone, Copy)]
 enum Agent<'a> {
     Remote(&'a str),
+    Snapshot(&'a Remote),
     Unlinked,
     Offline,
     Unknown,
@@ -355,7 +398,24 @@ enum Agent<'a> {
     Live(&'a Session),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Local,
+    Remote,
+    Inactive,
+}
+
 impl Agent<'_> {
+    fn section(self) -> Section {
+        if self.compact_marker().is_some() {
+            Section::Inactive
+        } else if matches!(self, Self::Snapshot(_)) {
+            Section::Remote
+        } else {
+            Section::Local
+        }
+    }
+
     fn compact_marker(self) -> Option<&'static str> {
         match self {
             Self::Remote(_) => Some("·"),
@@ -382,6 +442,11 @@ impl Agent<'_> {
                     .bg(bg),
             )
         };
+        let state = match self {
+            Self::Live(s) => s.state,
+            Self::Snapshot(s) => &s.state,
+            _ => "",
+        };
         match self {
             Self::Remote(host) => {
                 let color = paper_color("muted", Color::DarkGray);
@@ -404,19 +469,19 @@ impl Agent<'_> {
                 format!("{} CONFLICT", icon("status", "conflict")),
                 paper_color("red", Color::Red),
             ),
-            Self::Live(s) if s.state == "RUN" => solid(
+            _ if state == "RUN" => solid(
                 format!("{} RUNNING", icon("activity", "running")),
                 paper_color("green", Color::Green),
             ),
-            Self::Live(s) if s.state == "BLOCKED" => solid(
+            _ if state == "BLOCKED" => solid(
                 format!("{} INPUT", icon("status", "needs_input")),
                 paper_color("orange", Color::Yellow),
             ),
-            Self::Live(s) if s.state == "ERR" => solid(
+            _ if state == "ERR" => solid(
                 format!("{} ERROR", icon("status", "failed")),
                 paper_color("red", Color::Red),
             ),
-            Self::Live(s) if s.state == "WAIT" => {
+            _ if state == "WAIT" => {
                 let color = paper_color("secondary", Color::Black);
                 (
                     format!("{} IDLE", icon("activity", "idle")),
@@ -454,11 +519,11 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
     } else {
         format!("{icon} {title}")
     };
+    let (status, color, _) = agent.status();
     let label = match &task.agent_host {
         Some(host) => format!("{} {label}", agent::host_icon(host)),
         None => label,
     };
-    let (status, color, _) = agent.status();
     let disabled = paper_color("disabled", Color::DarkGray);
     let (marker, fg) = match agent.compact_marker() {
         Some(symbol) => (symbol.fg(disabled), disabled),
@@ -482,7 +547,7 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
     if let Some(host) = task
         .agent_host
         .as_deref()
-        .filter(|_| task.remote_agent().is_none())
+        .filter(|_| !matches!(agent, Agent::Remote(_)))
     {
         meta.push_span(format!(" {}", agent::host_icon(host)));
     }
@@ -567,8 +632,10 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
         }
         lines.extend(layout.lines);
     }
-    if let Agent::Live(session) = agent {
-        append_progress(&mut lines, &session.pin, task, width, expanded);
+    match agent {
+        Agent::Live(s) => append_progress(&mut lines, &s.pin, task, width, expanded),
+        Agent::Snapshot(s) => append_progress(&mut lines, &s.pin, task, width, expanded),
+        _ => (),
     }
     Card { lines, links, dim }
 }
@@ -830,33 +897,40 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
         let mut outlines = Vec::new();
         let column = app.board_rows(&tasks, state, grid, expanded);
         let total = column.iter().map(Vec::len).sum::<usize>();
-        let trailing = column
-            .iter()
-            .rev()
-            .flatten()
-            .take_while(|&&i| {
-                app.board_sessions
-                    .runtime(&tasks[i].task)
-                    .compact_marker()
-                    .is_some()
-            })
-            .count();
+        let section = |i: usize| app.board_sessions.runtime(&tasks[i].task).section();
         let lanes = Layout::horizontal([Constraint::Fill(1); 2])
             .spacing(1)
             .areas::<2>(*area);
         let mut end = 0;
         let mut gap = false;
-        let mut position = 0;
-        for group in column {
-            if position > 0 && position == total - trailing {
-                let line = Line::from(format!("── Inactive · {trailing} ──")).fg(muted);
-                rows.push((end, *area, line, false, false));
-                end += 1;
-                gap = true;
+        let mut next_section = 0;
+        for (i, group) in column.iter().enumerate() {
+            if i == next_section {
+                let current = section(group[0]);
+                let mut count = 0;
+                for row in column[i..]
+                    .iter()
+                    .take_while(|row| section(row[0]) == current)
+                {
+                    count += row.len();
+                    next_section += 1;
+                }
+                let trailing =
+                    current == Section::Inactive && i > 0 && next_section == column.len();
+                if state == TaskState::InProgress || trailing {
+                    let label = match current {
+                        Section::Local => "Local",
+                        Section::Remote => "Remote",
+                        Section::Inactive => "Inactive",
+                    };
+                    let line = Line::from(format!("── {label} · {count} ──")).fg(muted);
+                    rows.push((end, *area, line, false, false));
+                    end += 1;
+                    gap = true;
+                }
             }
-            position += group.len();
             let mut cards = Vec::new();
-            for (lane, index) in group.into_iter().enumerate() {
+            for (lane, &index) in group.iter().enumerate() {
                 let task = &tasks[index].task;
                 let agent = app.board_sessions.runtime(task);
                 let selected = index == app.selected && board.empty.is_none();

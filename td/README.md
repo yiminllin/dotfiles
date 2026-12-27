@@ -105,7 +105,9 @@ Create “Task A” on `host-a`. After notes sync, move it to **Doing** on `host
                   +---------------------------+
 ```
 
-Each machine writes only to `~/notes/todo/<host>.jsonl` and reads all synced logs.
+Each machine appends tasks to `~/notes/todo/<host>.jsonl` and reads all synced logs.
+Board shows [remote agent snapshots](REFERENCE.md#task-agents) from `~/notes/todo/agents-<host>.json`.
+Open the session or change the linked task on its original machine.
 
 ### Software architecture
 

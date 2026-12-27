@@ -46,24 +46,32 @@ fn host_logs_share_tasks_but_not_agent_control() {
     assert!(!remote.status.success());
     assert!(String::from_utf8_lossy(&remote.stderr).contains("work-fs"));
     assert!(!run("home-mac", &["agent", id, "--unlink"]).status.success());
-    assert!(run("home-mac", &["done", id]).status.success());
+    for args in [
+        &["done", id][..],
+        &["delete", id],
+        &["edit", id, "--description", "blocked"],
+    ] {
+        let result = run("home-mac", args);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("work-fs"));
+    }
     assert_eq!(work, fs::read(logs.join("work-fs.jsonl")).unwrap());
     assert!(!logs.join("events.jsonl").exists());
-    let event: Value =
-        serde_json::from_slice(&fs::read(logs.join("home-mac.jsonl")).unwrap()).unwrap();
-    assert_eq!(event["clock"], 3);
+    assert!(!logs.join("home-mac.jsonl").exists());
     let task: Value = serde_json::from_slice(&run("work-fs", &["show", id]).stdout).unwrap();
     assert_eq!(task["agent_host"], "work-fs");
-    assert_eq!(task["status"], "completed");
+    assert_eq!(task["status"], "pending");
+    assert!(run("work-fs", &["agent", id, "--unlink"]).status.success());
 
     // Two offline edits observe the same clock, then arrive in either order.
     let home_log = logs.join("home-mac.jsonl");
-    let home_before = fs::read(&home_log).unwrap();
     assert!(run("home-mac", &["edit", id, "--description", "home"])
         .status
         .success());
     let home_after = fs::read(&home_log).unwrap();
-    fs::write(&home_log, home_before).unwrap();
+    let event: Value = serde_json::from_slice(&home_after).unwrap();
+    assert_eq!(event["clock"], 4);
+    fs::write(&home_log, []).unwrap();
     assert!(run("work-fs", &["edit", id, "--description", "work"])
         .status
         .success());

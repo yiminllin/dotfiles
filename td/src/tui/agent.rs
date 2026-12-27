@@ -493,12 +493,6 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
         Some(CloseTarget::Review { .. }) => " Done + close review and Pi windows? ",
         Some(CloseTarget::Pane(_)) => " Done + close Pi pane? ",
         None if app.review_cleanup.is_some() => " Done + remove worktree? ",
-        None if app
-            .selected_task()
-            .is_some_and(|view| view.task.remote_agent().is_some()) =>
-        {
-            " Done? Remote agent may still run "
-        }
         None => " Mark Done? ",
     };
     let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);

@@ -1,8 +1,11 @@
 use super::{tmux, AgentSession, RunningSession};
+use crate::data::{local_host, Task, TaskStatus};
 use anyhow::{bail, Context, Result};
 use rustix::process::{test_kill_process, Pid};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::{BTreeMap, HashMap},
     io::Write,
     process::{Command, Stdio},
 };
@@ -152,7 +155,7 @@ pub(crate) fn select() -> Result<Option<AgentSession>> {
         .map(|(_, agent)| agent))
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) enum ProgressState {
     Done,
     Current,
@@ -160,7 +163,7 @@ pub(crate) enum ProgressState {
     Blocked,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Serialize, Deserialize)]
 pub(crate) struct ProgressLine {
     pub text: String,
     pub state: Option<ProgressState>,
@@ -187,6 +190,10 @@ pub(crate) struct Snapshot {
 }
 
 pub(crate) fn snapshots() -> Result<Vec<Snapshot>> {
+    read_snapshots(true)
+}
+
+fn read_snapshots(local: bool) -> Result<Vec<Snapshot>> {
     let fields = concat!(
         "#{@pi_agent_status}\x1f#{@pi_agent_status_owner}\x1f#{pane_pipe}\x1f",
         "#{@pi_agent_input_wait}\x1f#{@pi_agent_run_state}\x1f",
@@ -195,19 +202,72 @@ pub(crate) fn snapshots() -> Result<Vec<Snapshot>> {
     published(fields, |s, fields| {
         let [report, owner, pipe, waiting, run, dim, progress] =
             fields.split('\x1f').collect::<Vec<_>>().try_into().ok()?;
+        // Only the local Board may infer status from pane contents.
+        let pane = local.then_some(s.pane.as_str());
         Some(Snapshot {
-            state: state(&s.pane, report, owner, pipe, waiting, run),
+            state: state(pane, report, owner, pipe, waiting, run),
             dimmed: dim == "1",
             id: s.session_id,
             pane: s.pane,
-            pin: pin(progress)
-                .unwrap_or_else(|| vec!["Progress unavailable".into(), "Run /reload in Pi".into()]),
+            pin: match pin(progress) {
+                Some(lines) => lines,
+                None if local => vec!["Progress unavailable".into(), "Run /reload in Pi".into()],
+                None => Vec::new(),
+            },
         })
     })
 }
 
+// Only publish structured progress for unambiguous links owned by this host.
+pub(crate) fn export(tasks: impl Iterator<Item = Task>) -> Result<()> {
+    let host = local_host().context("missing host")?;
+    let links = tasks
+        .filter(|t| t.status == TaskStatus::Pending && t.agent_host.as_deref() == Some(host))
+        .filter_map(|t| t.agent);
+    let sessions = read_snapshots(false)?;
+    let mut updates = BTreeMap::new();
+    for link in links {
+        let mut matches = sessions.iter().filter(|s| s.id == link.session_id);
+        if let (Some(s), None) = (matches.next(), matches.next()) {
+            updates.insert(
+                s.id.as_str(),
+                serde_json::json!({"state": s.state, "pin": s.pin}),
+            );
+        }
+    }
+    println!("{}", serde_json::to_string(&updates)?);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Remote {
+    pub state: String,
+    pub pin: Vec<ProgressLine>,
+}
+
+pub(crate) fn remote(path: &std::path::Path, host: &str) -> HashMap<String, Remote> {
+    let file = path.join(format!("agents-{host}.json"));
+    if !file
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024)
+    {
+        return HashMap::new();
+    }
+    let mut entries: HashMap<String, Remote> = std::fs::read(file)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    // Status uses local badges, but progress contains free text.
+    entries.retain(|_, item| {
+        item.pin
+            .iter()
+            .all(|line| !line.text.chars().any(char::is_control))
+    });
+    entries
+}
+
 fn state(
-    pane: &str,
+    pane: Option<&str>,
     report: &str,
     owner: &str,
     pipe: &str,
@@ -233,6 +293,7 @@ fn state(
         "WAIT" => return "WAIT",
         _ => (),
     }
+    let Some(pane) = pane else { return "UNKNOWN" };
     let Ok(content) = tmux(&["capture-pane", "-p", "-t", pane]) else {
         return "UNKNOWN";
     };
@@ -346,9 +407,9 @@ mod tests {
     #[test]
     fn active_prompt_then_owned_pipe_then_extension() {
         let pid = std::process::id().to_string();
-        assert_eq!(state("", "a:working", "a", "1", &pid, "RUN"), "BLOCKED");
-        assert_eq!(state("", "a:error", "a", "1", "", "WAIT"), "ERR");
-        assert_eq!(state("", "a:error", "b", "1", "", "WAIT"), "WAIT");
-        assert_eq!(state("", "a:blocked", "a", "0", "", "RUN"), "RUN");
+        assert_eq!(state(None, "a:working", "a", "1", &pid, "RUN"), "BLOCKED");
+        assert_eq!(state(None, "a:error", "a", "1", "", "WAIT"), "ERR");
+        assert_eq!(state(None, "a:error", "b", "1", "", "WAIT"), "WAIT");
+        assert_eq!(state(None, "a:blocked", "a", "0", "", "RUN"), "RUN");
     }
 }

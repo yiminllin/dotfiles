@@ -865,6 +865,7 @@ enum Mode {
     ConfirmDiscard(Option<Uuid>),
     ConfirmDone(Uuid),
     ConfirmDelete(Uuid),
+    ReadOnly { merging: bool },
     ConfirmQuickReview(Uuid),
     Merge,
     Search,
@@ -1009,6 +1010,7 @@ impl App {
 
     fn reload(&mut self) -> Result<()> {
         self.tasks = sorted_task_views(load_tasks(&self.path)?.into_values());
+        self.reload_remote();
         self.selected_line = 0;
         self.selected = self
             .selected
@@ -1120,7 +1122,9 @@ impl App {
         } else {
             tasks.sort_by_key(|view| {
                 (
-                    self.board.as_ref().map(|board| board.rank(&view.task)),
+                    self.board
+                        .as_ref()
+                        .map(|board| board.rank(&view.task, &self.board_sessions)),
                     view.task.status != TaskStatus::Completed,
                     view.task.cadence.is_none(),
                     !view.task.is_pinned_pending(),
@@ -1557,6 +1561,23 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         agent::handle_key(app, key)?;
         return Ok(false);
     }
+    let modifies_task = match (app.mode, key) {
+        (Mode::Normal, KeyCode::Char('c' | 'C' | 'R' | 'e' | 's' | 'S' | '*' | 'x')) => true,
+        (Mode::Normal, KeyCode::Char('d')) => app.board.is_some(),
+        (Mode::Normal, KeyCode::Char('m')) => app.board.is_none(),
+        (Mode::Merge, KeyCode::Char('m')) => true,
+        _ => false,
+    };
+    if modifies_task
+        && app
+            .selected_task()
+            .is_some_and(|v| v.task.remote_agent().is_some())
+    {
+        app.mode = Mode::ReadOnly {
+            merging: matches!(app.mode, Mode::Merge),
+        };
+        return Ok(false);
+    }
     if matches!(app.mode, Mode::Normal) && key == KeyCode::Char('R') {
         if let Some(task) = app.selected_task().map(|view| &view.task) {
             if crate::agent::review_pr(task).is_some() {
@@ -1815,6 +1836,12 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k' | 'g' | 'G' | 'z') => {}
             _ => return Ok(false),
         },
+        Mode::ReadOnly { merging } => {
+            if matches!(key, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                app.mode = if merging { Mode::Merge } else { Mode::Normal };
+            }
+            return Ok(false);
+        }
         Mode::Agent
         | Mode::ConfirmDone(_)
         | Mode::ConfirmDelete(_)
@@ -2197,11 +2224,7 @@ fn append_selected(app: &mut App, event: Event) -> Result<()> {
         if matches!(event, Event::TaskCompleted) {
             let target = crate::agent::close_target(&task.task)?;
             let cleanup = crate::agent::review_cleanup(&app.path, &task.task, target.as_ref())?;
-            if task.task.remote_agent().is_some()
-                || app.board.is_some()
-                || target.is_some()
-                || cleanup.is_some()
-            {
+            if app.board.is_some() || target.is_some() || cleanup.is_some() {
                 app.close_target = target;
                 app.review_cleanup = cleanup;
                 app.mode = Mode::ConfirmDone(id);
@@ -2509,6 +2532,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             | Mode::Command(_)
             | Mode::ConfirmDone(_)
             | Mode::ConfirmDelete(_)
+            | Mode::ReadOnly { .. }
             | Mode::ConfirmQuickReview(_)
             | Mode::ConfirmDiscard(_)
     ) {
@@ -2520,6 +2544,18 @@ fn draw(frame: &mut Frame, app: &mut App) {
         match mode {
             Mode::ConfirmDone(id) | Mode::ConfirmDelete(id) => {
                 agent::draw_confirmation(frame, app, id)
+            }
+            Mode::ReadOnly { .. } => {
+                if let Some(host) = app.selected_task().and_then(|v| v.task.remote_agent()) {
+                    let area = sized_popup_panel(frame, " Read-only task ", 48, 5);
+                    frame.render_widget(
+                        Paragraph::new(format!(
+                            "Open or change this task on {host}.\n\nEsc to close"
+                        ))
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                        area,
+                    );
+                }
             }
             Mode::ConfirmQuickReview(_) => agent::draw_quick_confirmation(frame),
             Mode::Agent => agent::draw(frame, app),

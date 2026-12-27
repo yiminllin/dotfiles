@@ -40,6 +40,8 @@ struct Fields {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    AgentSnapshots,
     List {
         #[arg(long, value_enum, default_value_t = StatusFilter::Pending)]
         status: StatusFilter,
@@ -136,8 +138,18 @@ pub fn run() -> Result<()> {
         bail!("--review-task cannot be used with a subcommand");
     }
     let tasks = load_tasks(&path)?;
+    let writable = |id: &str| -> Result<_> {
+        let id = lookup_task_id(&tasks, id)?;
+        if let Some(host) = tasks[&id].remote_agent() {
+            bail!("Read-only task. Make changes on {host}.");
+        }
+        Ok(id)
+    };
 
     let (task_id, event) = match command {
+        Command::AgentSnapshots => {
+            return crate::agent::sessions::export(tasks.into_values());
+        }
         Command::List {
             status,
             project,
@@ -189,7 +201,7 @@ pub fn run() -> Result<()> {
             unlink,
             link_only,
         } => {
-            let id = lookup_task_id(&tasks, &id)?;
+            let id = writable(&id)?;
             let task = &tasks[&id];
             if unlink {
                 return crate::agent::save_link(&path, id, None);
@@ -240,7 +252,7 @@ pub fn run() -> Result<()> {
             {
                 bail!("edit needs at least one field flag");
             }
-            let id = lookup_task_id(&tasks, &id)?;
+            let id = writable(&id)?;
             let work = if let Some(args) = link_label {
                 let url = &args[0];
                 let mut work = tasks[&id].work.clone();
@@ -285,11 +297,8 @@ pub fn run() -> Result<()> {
         }
         Command::Done { id } => {
             use std::io::Write;
-            let id = lookup_task_id(&tasks, &id)?;
+            let id = writable(&id)?;
             let task = &tasks[&id];
-            if let Some(host) = task.remote_agent() {
-                eprintln!("Pi agent on {host} may still be running; leaving its worktree alone.");
-            }
             let target = if task.status == TaskStatus::Pending && task.waiting_until.is_none() {
                 crate::agent::close_target(task)?
             } else {
@@ -338,7 +347,7 @@ pub fn run() -> Result<()> {
             return Ok(());
         }
         Command::FinishReviewCleanup { plan } => return crate::agent::finish_review(&path, &plan),
-        Command::Delete { id } => (lookup_task_id(&tasks, &id)?, Event::TaskDeleted),
+        Command::Delete { id } => (writable(&id)?, Event::TaskDeleted),
         Command::Import {
             command: ImportCommand::Taskwarrior { export, dry_run },
         } => {
