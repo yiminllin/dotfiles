@@ -158,13 +158,17 @@ class NotesSync(unittest.TestCase):
             with patch("sys.argv", ["notes_sync.py", "--now"]):
                 ns.main()
             self.assertEqual(ns.git("show", "origin/main:" + str(self.doc)), b"manual")
-            (config / "notes-sync").write_text("disabled")
+            signum, handler = register.call_args.args
+            self.assertEqual(signum, ns.signal.SIGTERM)
+            handler(signum, None)
 
         with patch.dict(os.environ, DOTFILES_HOST="work-fs"), patch(
             "sys.argv", ["notes_sync.py", "--watch"]
-        ), patch.object(ns.time, "sleep", side_effect=between_ticks) as sleep:
+        ), patch.object(ns.signal, "signal") as register, patch.object(
+            ns.Event, "wait", side_effect=between_ticks
+        ) as wait:
             ns.main()
-            sleep.assert_called_once()
+            wait.assert_called_once()
 
     def test_schedule(self):
         self.assertEqual(

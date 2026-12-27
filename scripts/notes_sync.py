@@ -4,12 +4,13 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
-import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event
 
 FEDORA = "home-fedora"
 POLL_MINUTES = 5
@@ -443,12 +444,15 @@ def main():
             fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        while configured():
+        # Finish any active sync, then exit cleanly so tmux doesn't open view-mode.
+        stop = Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        while not stop.is_set() and configured():
             try:
                 once()
             except Exception:
                 pass  # tick records the error for doctor. Retry next poll.
-            time.sleep(POLL_MINUTES * 60)
+            stop.wait(POLL_MINUTES * 60)
 
 
 if __name__ == "__main__":
