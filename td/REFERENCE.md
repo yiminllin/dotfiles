@@ -200,7 +200,7 @@ to reveal category choices.
 
 - Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
   vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
-- Doing groups tasks into Local, Remote and Inactive. Empty sections are hidden.
+- Doing always shows Local, Remote and Inactive, including zero counts.
 - At 128 columns or wider, Doing takes half the width and pairs active cards within each section.
   The colored rail matches the agent status. The border shows selection.
   Next and On hold use compact rows except for pins and expanded tasks.

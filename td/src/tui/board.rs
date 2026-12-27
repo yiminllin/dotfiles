@@ -903,32 +903,41 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
             .areas::<2>(*area);
         let mut end = 0;
         let mut gap = false;
-        let mut next_section = 0;
-        for (i, group) in column.iter().enumerate() {
-            if i == next_section {
-                let current = section(group[0]);
+        let mut headings = Vec::new();
+        if state == TaskState::InProgress {
+            let mut start = 0;
+            for (kind, label) in [
+                (Section::Local, "Local"),
+                (Section::Remote, "Remote"),
+                (Section::Inactive, "Inactive"),
+            ] {
+                let first = start;
                 let mut count = 0;
-                for row in column[i..]
-                    .iter()
-                    .take_while(|row| section(row[0]) == current)
-                {
-                    count += row.len();
-                    next_section += 1;
+                while let Some(group) = column.get(start).filter(|g| section(g[0]) == kind) {
+                    count += group.len();
+                    start += 1;
                 }
-                let trailing =
-                    current == Section::Inactive && i > 0 && next_section == column.len();
-                if state == TaskState::InProgress || trailing {
-                    let label = match current {
-                        Section::Local => "Local",
-                        Section::Remote => "Remote",
-                        Section::Inactive => "Inactive",
-                    };
-                    let line = Line::from(format!("── {label} · {count} ──")).fg(muted);
-                    rows.push((end, *area, line, false, false));
-                    end += 1;
-                    gap = true;
-                }
+                headings.push((first, label, count));
             }
+        } else {
+            let trailing = column
+                .iter()
+                .rev()
+                .take_while(|g| section(g[0]) == Section::Inactive)
+                .count();
+            if trailing > 0 && trailing < column.len() {
+                headings.push((column.len() - trailing, "Inactive", trailing));
+            }
+        }
+        // Empty sections can share a position, including after the last card.
+        for i in 0..=column.len() {
+            for &(_, label, count) in headings.iter().filter(|h| h.0 == i) {
+                let line = Line::from(format!("── {label} · {count} ──")).fg(muted);
+                rows.push((end, *area, line, false, false));
+                end += 1;
+                gap = count > 0;
+            }
+            let Some(group) = column.get(i) else { break };
             let mut cards = Vec::new();
             for (lane, &index) in group.iter().enumerate() {
                 let task = &tasks[index].task;
