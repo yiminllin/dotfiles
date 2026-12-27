@@ -45,17 +45,21 @@ class AgentPopupTests(unittest.TestCase):
                     self.assertEqual(height(), expected[count])
 
     def test_task_linked_agent_lifecycle(self):
+        self.exercise_popup(development=False)
+
+    def test_development_workspace(self):
+        self.exercise_popup(development=True)
+
+    def exercise_popup(self, development):
         base = ["tmux", "-L", f"td-popup-test-{os.getpid()}"]
         client = fd = None
         with tempfile.TemporaryDirectory(prefix="td-popup-test-") as directory:
             root = Path(directory)
             home, bindir, worktree = (root / name for name in ("home", "bin", "chosen-worktree"))
             events, launch = root / "events.jsonl", root / "launch"
-            review_tree = home / ".pi/review-worktrees/repo/pr-123-head"
-            review_plan = json.dumps({"worktree": str(review_tree)})
+            pr = json.dumps({"number": 123, "url": "https://github.com/example/example/pull/123", "baseRefName": "main"})
             for path in (home, bindir, worktree, home / ".tmux"):
                 path.mkdir()
-            review_tree.parent.mkdir(parents=True)
             git_binary = shutil.which("git")
 
             def git(*args, cwd=worktree):
@@ -64,26 +68,24 @@ class AgentPopupTests(unittest.TestCase):
                     "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args,
                 ], cwd=cwd, text=True, stderr=subprocess.DEVNULL).strip()
 
-            git("init", "-q")
+            git("init", "-q", "-b", "main")
             git("remote", "add", "origin", "git@github.com:example/example.git")
             git("commit", "--allow-empty", "-qm", "reviewed head")
             head = git("rev-parse", "HEAD")
-            git("worktree", "add", "--detach", str(review_tree), head)
-            (Path(git("rev-parse", "--absolute-git-dir", cwd=review_tree)) / "pi-review-head").write_text(head + "\n")
+            git("update-ref", "refs/remotes/origin/main", head)
+            git("update-ref", "refs/remotes/origin/pr/123", head)
             (home / ".tmux/tmux-session-finder").symlink_to(FINDER)
             (home / ".tmux/tmux-sessionizer").symlink_to(SESSIONIZER)
             (home / ".tmux/td-desk").symlink_to(ROOT / "stow/full/tmux/.tmux/td-desk")
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
-                "git": 'if test "$1" = --git-dir || test "$1" = remote || test "$2" = ' + shlex.quote(str(review_tree))
-                       + '; then exec ' + shlex.quote(git_binary) + ' "$@"; fi; '
-                       + "printf 'worktree %s\\n' " + shlex.quote(str(worktree)),
-                "gh": "exit 1",
-                "fish": 'if test "$2" = ' + shlex.quote('review --prepare-pr "$argv[1]" --td-task "$argv[2]"')
-                        + '; then printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
-                        + '; sleep .5; printf "%s\\n" ' + shlex.quote(review_plan) + '; exit 0; fi; '
-                        + 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "review-call"))
-                        + '; exec pi --session-id "$TD_PI_SESSION_ID" --name "$TD_PI_AGENT_NAME"',
+                "git": 'if test "$3" = fetch; then exit 0; fi; '
+                       + 'if test "$3" = worktree && test "$4" = list && test "$6" != -z; then printf "worktree %s\\n" '
+                       + shlex.quote(str(worktree)) + '; exit 0; fi; exec ' + shlex.quote(git_binary) + ' "$@"',
+                "gh": 'printf "%s\\n" "$@" > ' + shlex.quote(str(root / "prepare-call"))
+                        + '; sleep .5; printf "%s\\n" ' + shlex.quote(pr),
+                "nvim": 'printf "%s\\n" "$TD_REVIEW_CONTEXT" > ' + shlex.quote(str(root / "review-call"))
+                        + '; exec sleep 60',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_session_id "$2"'
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_agent_name "$4"'
@@ -114,7 +116,7 @@ class AgentPopupTests(unittest.TestCase):
                     "schema_version": 1, "event_id": str(uuid.uuid4()), "task_id": task,
                     "at": "2026-11-15T00:00:00Z", "source": "test",
                     "event": {"type": "task_updated", "work": {
-                        "category": "review", "prs": "https://github.com/example/example/pull/123",
+                        "category": "review", "prs": "" if development else "https://github.com/example/example/pull/123",
                     }},
                 }) + "\n")
             chunks = []
@@ -183,6 +185,36 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for_dashboard()
                 wait_for(b"Agent")
                 send(b"c")
+                if development:
+                    wait_for(b"New task workspace")
+                    send(str(worktree).encode() + b"\tdemo\r\r")
+                    self.assertEqual(popup.wait(timeout=5), 0)
+                    checkout = home / ".pi/task-worktrees" / "example" / "demo"
+                    end = time.monotonic() + 5
+                    while not launch.exists() and time.monotonic() < end:
+                        time.sleep(0.05)
+                    self.assertEqual(launch.read_text().splitlines()[4:], [
+                        "--review-dir", str(home / "notes/projects/example/branch-reviews/td-demo")
+                    ])
+                    self.assertEqual(git("branch", "--show-current", cwd=checkout), "td/demo")
+                    self.assertEqual(git("branch", "--show-current"), "main")
+                    self.assertEqual(len(tmux("list-windows").splitlines()), 3)
+                    self.assertTrue(tmux("display-message", "-p", "#{@review_editor}"))
+                    popup = open_popup()
+                    wait_for(b"Board")
+                    send(b" ")
+                    wait_for_dashboard()
+                    send(b"pw")
+                    wait_for_dashboard()
+                    send(b"sd")
+                    wait_for(b"Keep worktree")
+                    send(b"y")
+                    end = time.monotonic() + 5
+                    while checkout.exists() and time.monotonic() < end:
+                        drain(.1)
+                    self.assertFalse(checkout.exists())
+                    self.assertEqual(git("rev-parse", "td/demo"), head)
+                    return
                 wait_for(b"review-123")
                 self.assertNotIn(b"Session Finder", b"".join(chunks), "first c must not open a picker")
                 self.assertFalse(launch.exists())
@@ -226,60 +258,9 @@ class AgentPopupTests(unittest.TestCase):
                         [str(BINARY), "--events", str(events), "agent", task, "--unlink"], env=env,
                     )
 
-                before_quick = events.read_bytes()
-                send(b"R")
-                wait_for(b"Replace linked Pi session?")
-                send(b"n")
-                wait_for_dashboard()
-                self.assertEqual(events.read_bytes(), before_quick)
-                self.assertFalse(launch.exists())
-                state = task_data()["state"]
-                send(b"R")
-                wait_for(b"Replace linked Pi session?")
-                send(b"y")
-                end = time.monotonic() + 8
-                while popup.poll() is None and time.monotonic() < end:
-                    drain(.1)
-                self.assertEqual(popup.poll(), 0, b"".join(chunks)[-2000:])
-                quick_window = tmux("display-message", "-p", "#{window_id}")
-                self.assertNotEqual(quick_window, original_window)
-                self.assertEqual(tmux("display-message", "-p", "#{@td_review_task}"), task)
-                quick = task_data()["agent"]
-                self.assertEqual(quick["worktree"], str(review_tree))
-                self.assertEqual(task_data()["state"], state)
-                self.assertEqual(tmux("display-message", "-p", "#{@td_agent_session}"), quick["session_id"])
-                quick_pane = tmux("display-message", "-p", "#{pane_id}")
-                end = time.monotonic() + 5
-                while not tmux("display-message", "-pt", quick_pane, "#{@pi_session_cwd}") and time.monotonic() < end:
-                    drain(.1)
-                self.assertEqual(launch.read_text().splitlines(),
-                                 ["--session-id", quick["session_id"], "--name", "quick-review-123"])
-                self.assertEqual((root / "review-call").read_text().splitlines(), [
-                    "-c", 'review --quick --prepared-pr "$argv[1]"; or read -P \'Press Enter to close: \'',
-                    "--", review_plan,
-                ])
-
-                send(b"\x02t")  # Default prefix in the private server.
-                wait_for(b"Agent")  # Review task opens in Work, not All projects.
-                wait_for_agent(True)
-                send(b"R")
-                wait_for(b"Replace linked Pi session?")
-                send(b"y")
-                end = time.monotonic() + 5
-                while tmux("display-message", "-p", "#{window_id}") == quick_window and time.monotonic() < end:
-                    drain(.1)
-                self.assertNotEqual(task_data()["agent"]["session_id"], quick["session_id"])
-                self.assertEqual(tmux("display-message", "-pt", quick_pane, "#{@pi_session_id}"), quick["session_id"])
-                replacement = tmux("display-message", "-p", "#{window_id}")
-                self.assertNotEqual(replacement, quick_window)
-                end = time.monotonic() + 5
-                while not tmux("display-message", "-pt", replacement, "#{@pi_session_cwd}") and time.monotonic() < end:
-                    drain(.1)
-                tmux("select-window", "-t", original_window)
-                tmux("kill-window", "-t", quick_window)
-                tmux("kill-window", "-t", replacement)
                 unlink()
-                launch.unlink()
+                send(b"q")
+                popup.wait(timeout=5)
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")
@@ -292,16 +273,18 @@ class AgentPopupTests(unittest.TestCase):
                     drain(.1)
                 self.assertTrue(launch.exists(), b"".join(chunks)[-2000:])
                 arguments = launch.read_text().splitlines()
-                self.assertEqual(arguments[::2], ["--session-id", "--name"])
+                self.assertEqual(arguments[:6:2], ["--session-id", "--name", "--review-dir"])
                 self.assertEqual(arguments[3], "review-123")
-                self.assertEqual((root / "prepare-call").read_text().splitlines(),
-                                 ["-c", 'review --prepare-pr "$argv[1]" --td-task "$argv[2]"',
-                                  "--", "https://github.com/example/example/pull/123", task])
-                self.assertEqual((root / "review-call").read_text().splitlines(),
-                                 ["-c", 'review --prepared-pr "$argv[1]"', "--", review_plan])
+                self.assertEqual((root / "prepare-call").read_text().splitlines()[-1], "https://github.com/example/example/pull/123")
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertIn(b'"state":"in_progress"', events.read_bytes())
-                agent_pane = tmux("display-message", "-p", "#{pane_id}")
+                review_pane = tmux("display-message", "-p", "#{pane_id}")
+                agent_pane = tmux("display-message", "-p", "#{@review_pi}")
+                context = json.loads((root / "review-call").read_text())
+                review_tree = Path(context["repo"])
+                self.assertEqual(context["diffview_rev_arg"], f"{head}..{head}")
+                tmux("select-window", "-t", agent_pane)
+                tmux("kill-pane", "-t", review_pane)
                 self.assertEqual(tmux("display-message", "-p", "#{session_name}"), review_tree.name)
                 self.assertEqual(tmux("show-option", "-qv", "@workspace_path"), str(review_tree))
                 saved = json.loads(subprocess.check_output(
@@ -405,6 +388,21 @@ class AgentPopupTests(unittest.TestCase):
                 arguments[3] = "Review notes"
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
+                # TEST: The editor was closed while the original Pi session stayed open.
+                popup = open_popup()
+                wait_for(b"Board")
+                send(b" ")
+                wait_for_dashboard()
+                send(b"pw")
+                wait_for_agent(True)
+                send(b"c")
+                self.assertEqual(popup.wait(timeout=5), 0)
+                # VERIFY: Reopen the original pins without relaunching Pi.
+                recovered = tmux("display-message", "-p", "#{pane_id}")
+                self.assertNotEqual(recovered, agent_pane)
+                self.assertEqual(tmux("display-message", "-p", "#{@review_pi}"), agent_pane)
+                self.assertEqual(json.loads((root / "review-call").read_text()), context)
+                tmux("kill-pane", "-t", recovered)
                 popup = open_popup()
                 wait_for(b"Board")
                 send(b" ")
@@ -417,7 +415,7 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"c")
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertEqual(launch.read_text().splitlines(), arguments)
-                owned_pane = tmux("display-message", "-p", "#{pane_id}")
+                owned_pane = tmux("display-message", "-p", "#{@review_pi}")
                 owned_window = tmux("display-message", "-pt", owned_pane, "#{window_id}")
 
                 external = root / "external-worktree"
@@ -526,11 +524,7 @@ class AgentPopupTests(unittest.TestCase):
                 subprocess.check_call([str(BINARY), "--events", str(events), "agent", task,
                     "--worktree", str(review_tree), "--session", arguments[1], "--name", "review-123", "--link-only"], env=env)
                 tmux("switch-client", "-t", owned_window)
-                editor = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", str(review_tree), "sleep 60")
-                tmux("set-option", "-wt", editor, "@td_agent_session", arguments[1])
-                tmux("set-option", "-wt", editor, "@td_review_task", task)
-                tmux("set-option", "-pt", editor, "@review_pi", owned_pane)
-                tmux("set-option", "-pt", owned_pane, "@review_editor", editor)
+                editor = tmux("display-message", "-pt", owned_pane, "#{@review_editor}")
                 popup = open_popup()
                 wait_for_dashboard()
                 send(b"pw")

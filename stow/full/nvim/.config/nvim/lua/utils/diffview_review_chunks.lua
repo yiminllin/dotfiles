@@ -32,7 +32,7 @@ function M.parse(names, patch, base, head, keep_patches)
   end
   local catalog =
     { context = { base_oid = base, head_oid = head }, hunks = {}, by_id = {}, change_starts = {}, changed_lines = {} }
-  catalog.positions, catalog.rows = {}, 0
+  catalog.positions, catalog.rows, catalog.line_counts = {}, 0, {}
   for file_index, lines in ipairs(sections) do
     local file, hunks, current = files[file_index], {}, nil
     local attributes, submodule = {}, false
@@ -107,11 +107,13 @@ function M.parse(names, patch, base, head, keep_patches)
           if marker == " " or marker == "-" then
             before = before + 1
             positions.LEFT[left] = before
+            if marker == "-" then catalog.line_counts[before] = 1 end
             left = left + 1
           end
           if marker == " " or marker == "+" then
             after = after + 1
             positions.RIGHT[right] = after
+            if marker == "+" then catalog.line_counts[after] = (catalog.line_counts[after] or 0) + 1 end
             right = right + 1
           end
         end
@@ -121,6 +123,8 @@ function M.parse(names, patch, base, head, keep_patches)
       else
         catalog.rows = catalog.rows + 1
       end
+      -- Unlike the anchor ID, the fingerprint survives commits and unrelated edits.
+      hunk.fingerprint = vim.fn.sha256(vim.json.encode({ file.path, file.oldpath or "", file.status, hunk.file_change or "", hunk.patch }))
       if not keep_patches then
         hunk.patch = nil
       end
@@ -132,10 +136,16 @@ function M.parse(names, patch, base, head, keep_patches)
       table.insert(catalog.hunks, hunk)
     end
   end
+  -- Count both sides of a replacement, but not context or file headers.
+  local total = 0
+  for row = 1, catalog.rows do
+    total = total + (catalog.line_counts[row] or 0)
+    catalog.line_counts[row] = total
+  end
   return catalog
 end
 
-function M.inventory(root, base, head, paths, keep_patches)
+function M.inventory(root, base, head, paths, keep_patches, runner)
   local command = {
     "git",
     "--no-pager",
@@ -162,7 +172,7 @@ function M.inventory(root, base, head, paths, keep_patches)
     local args = vim.list_extend(vim.deepcopy(command), flags)
     vim.list_extend(args, { base, head, "--" })
     vim.list_extend(args, paths or {})
-    local result = vim.system(args, { text = false }):wait()
+    local result = runner and runner(args, { text = false }) or vim.system(args, { text = false }):wait()
     if result.code ~= 0 then
       return nil, result.stderr
     end
@@ -215,7 +225,7 @@ function M.plan(catalog, guide)
   if type(guide.chunks) ~= "table" or (#guide.chunks == 0 and #catalog.hunks > 0) then
     return nil, "No section plan yet; generate/update the guide"
   end
-  local plan = { chunks = {}, by_id = {}, owner = {}, hunk_index = {} }
+  local plan = { chunks = {}, by_id = {}, owner = {} }
   for _, raw in ipairs(guide.chunks) do
     if
       type(raw) ~= "table"
@@ -255,7 +265,7 @@ function M.plan(catalog, guide)
       end
     end
     local notes = type(raw.hunk_notes) == "table" and raw.hunk_notes or {}
-    for index, id in ipairs(raw.hunks) do
+    for _, id in ipairs(raw.hunks) do
       if type(id) ~= "string" or not catalog.by_id[id] then
         return nil, "Unknown hunk ID: " .. tostring(id)
       end
@@ -263,7 +273,6 @@ function M.plan(catalog, guide)
         return nil, "Hunk assigned more than once: " .. id
       end
       plan.owner[id] = chunk.id
-      plan.hunk_index[id] = index
       local hunk = catalog.by_id[id]
       table.insert(chunk.hunks, hunk)
       local note = notes[id]

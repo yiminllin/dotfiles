@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -6,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, parse } from "node:path";
+import { planGuide } from "./live-guide.mjs";
 import { ReviewService, atomicJson, checkEditTarget, createReviewFile, guidePrompt, readJson } from "./service.mjs";
 
 const directory = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "review-service-"));
@@ -99,12 +101,17 @@ try {
   children[0].event({ type: "agent_end" });
   assert.equal(artifact(a).status, "running", "agent_end is not final completion");
   const finished = service.active.get("a");
+  children[0].event({ type: "tool_execution_start", toolName: "edit", toolCallId: "fix", args: { path: "a.rs" } });
+  children[0].event({ type: "tool_execution_end", toolName: "edit", toolCallId: "fix", isError: false,
+    result: { details: { firstChangedLine: 7, diff: "-7 old\n+7 new\n+8 extra" } } });
   children[0].done("Answer A");
   atomicJson(join(directory, "agent-controls", `${a.request_id}.json`), { action: "cancel" });
   service.control(finished);
+  assert.deepEqual(artifact(a).changes, [{ path: "a.rs", added: 2, removed: 1, line: 7 }]);
   assert.equal(artifact(a).body, "Answer A");
   assert.equal(artifact(a).status, "completed");
   service.tick();
+  assert(readJson(join(directory, "review-service.json")).refresh.thread);
   assert.equal(children.length, 3, "the next queued thread starts when capacity is available");
   const follow = request("a", "request-4");
   children[1].done("Answer B");
@@ -342,6 +349,71 @@ try {
 for (const handler of extension.handlers.get("before_agent_start")) {
   assert.match((await handler({ systemPrompt: "Original" }, {})).systemPrompt, /Answer questions without editing/);
 }
+// SETUP: Exercise the child protocol without a provider or a development Pi turn.
+const liveRoot = mkdtempSync(join(tmpdir(), "review-live-"));
+const oldPath = process.env.PATH;
+const live = new ReviewService({ directory: liveRoot, cwd: liveRoot, sendGuide: () => assert.fail("interactive turn") });
+try {
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
+    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: liveRoot, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  const base_oid = git("rev-parse", "HEAD");
+  writeFileSync(join(liveRoot, "demo"), "test");
+  writeFileSync(join(liveRoot, "oversized"), "x".repeat(130000));
+  writeFileSync(join(liveRoot, "settings"), "password = synthetic-test-value");
+  git("add", "demo", "oversized", "settings");
+  writeFileSync(join(liveRoot, "pi"), `#!/usr/bin/env node
+    if (!process.argv.includes("--no-tools")) process.exit(1);
+    const fs = require("node:fs");
+    if (fs.existsSync("called")) process.exit(2);
+    fs.writeFileSync("called", "yes");
+    process.stdin.resume();
+    const guide = { summary:"Test", diagram:"a -> b", core_code:"test",
+      sections:[{ id:"demo", title:"Demo", summary:"Change", hunks:[{number:1, motivation:"Example"}] }] };
+    console.log(JSON.stringify({ type:"message_end", message:{ role:"assistant", stopReason:"stop",
+      content:[{type:"text",text:JSON.stringify(guide)}] } }));
+  `, { mode: 0o755 });
+  process.env.PATH = liveRoot + ":" + oldPath;
+  // TEST: The second commit changes only the head. The stub rejects a second call.
+  for (const id of ["first", "repinned"]) {
+    git("commit", "--allow-empty", "-qm", id);
+    const context = { base_oid, head_oid: git("rev-parse", "HEAD") };
+    atomicJson(join(liveRoot, "review-hunks.json"), { context, hunks: [{id, path:"demo", fingerprint:"fixture"}] });
+    atomicJson(join(liveRoot, "guide-requests", id + ".json"), {
+      ...context, request_id:id, action:"generate", development:true, root:liveRoot,
+    });
+    live.tick();
+    for (let i = 0; live.guideActive && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    // VERIFY: Guide anchors follow the new head without charging twice.
+    const result = readJson(join(liveRoot, "guide-status.json"));
+    assert.equal(result.status, "completed", result.error);
+    assert.equal(Boolean(result.reused), id === "repinned");
+    const section = readJson(join(liveRoot, "guide.json")).chunks[0];
+    assert.deepEqual(section.hunks, [id]);
+    assert.equal(section.hunk_notes[id].motivation, "Example");
+    assert.equal(readJson(join(liveRoot, "guide-usage.json")).requests, 1);
+  }
+  // TEST: Retain a section while adding sensitive paths and more than one request's budget.
+  const previous = readJson(join(liveRoot, "guide.json"));
+  const hunks = [{path:"config/.env.local", id:"private"}, {path:"settings", id:"sensitive"},
+    {path:"oversized", id:"large"}, {path:"demo", id:"old", fingerprint:"fixture"},
+    ...Array.from({length:42}, (_, i) => ({id:"change-" + i, path:"demo", fingerprint:String(i)}))];
+  const plan = await planGuide({ root:liveRoot, recent: { "change-41": true }, ...previous.context }, {context:previous.context, hunks}, previous);
+  // VERIFY: Every hunk remains navigable, but private paths do not reach the model.
+  assert.deepEqual(plan.kept[0].hunks, ["old"]);
+  assert(!plan.input.includes(".env.local"));
+  assert(!plan.input.includes("synthetic-test-value"));
+  assert.deepEqual(plan.kept[1].hunks.slice(-3), ["private", "sensitive", "large"]);
+  assert.equal(plan.selected.length, 40);
+  assert.equal(plan.selected[0].id, "change-41");
+  assert.equal(plan.kept.flatMap(section => section.hunks).length + plan.selected.length, hunks.length);
+} finally {
+  process.env.PATH = oldPath;
+  live.close();
+  rmSync(liveRoot, { recursive:true, force:true });
+}
+
 const editRoot = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "review-edit-"));
 const gitEdit = (...args) => execFileSync("git", args, { cwd: editRoot, encoding: "utf8" }).trim();
 try {
@@ -356,6 +428,19 @@ try {
   assert.throws(() => checkEditTarget(editRoot, head, "guide.json"), /review artifacts/);
   writeFileSync(join(editRoot, "README.md"), "Before\nLocal work\n");
   writeFileSync(join(editRoot, "other.md"), "Untracked\n");
+  gitEdit("add", "README.md", "other.md");
+  const snapshot = gitEdit("-c", "user.name=Test", "-c", "user.email=test@example.org",
+    "commit-tree", gitEdit("write-tree"), "-p", head, "-m", "Diffview working copy");
+  gitEdit("restore", "--staged", "README.md", "other.md");
+  gitEdit("update-ref", "refs/td-review/" + createHash("sha256").update(realpathSync(editRoot)).digest("hex"), snapshot);
+  assert.throws(() => checkEditTarget(editRoot, snapshot, "README.md"), /does not match/);
+  process.env.PI_REVIEW_DEVELOPMENT = "1";
+  checkEditTarget(editRoot, snapshot, "README.md");
+  checkEditTarget(editRoot, snapshot, "other.md");
+  writeFileSync(join(editRoot, "README.md"), "Concurrent edit\n");
+  assert.throws(() => checkEditTarget(editRoot, snapshot, "README.md"), /differs/);
+  delete process.env.PI_REVIEW_DEVELOPMENT;
+  writeFileSync(join(editRoot, "README.md"), "Before\nLocal work\n");
   process.env.PI_REVIEW_HEAD = head;
   createReviewFile(editRoot, head, "new.md", "New file\n");
   assert.equal(readFileSync(join(editRoot, "new.md"), "utf8"), "New file\n");
@@ -407,6 +492,12 @@ try {
   atomicJson(join(mainDirectory, "guide.json"), validGuide);
   for (const handler of extension.handlers.get("agent_settled")) await handler({ aborted: false }, mainContext);
   assert.equal(readJson(join(mainDirectory, "guide-status.json")).status, "completed");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(readJson(join(mainDirectory, "review-service.json")).refresh.edited, false);
+  for (const handler of extension.handlers.get("tool_result")) await handler({ toolName: "edit", isError: false }, mainContext);
+  for (const handler of extension.handlers.get("agent_settled")) await handler({ aborted: false }, mainContext);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(readJson(join(mainDirectory, "review-service.json")).refresh.edited, true);
 } finally {
   for (const handler of extension.handlers.get("session_shutdown")) await handler({}, mainContext);
   rmSync(mainDirectory, { recursive: true, force: true });

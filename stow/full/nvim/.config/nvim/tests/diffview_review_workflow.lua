@@ -163,7 +163,8 @@ local temp_dir = vim.fn.tempname()
 vim.fn.mkdir(temp_dir, "p")
 local path = temp_dir .. "/guide.json"
 local root = vim.fn.getcwd()
-local view = { rev_arg = "base..head", adapter = { ctx = { toplevel = root, dir = root .. "/.git" } } }
+local gitdir = vim.fn.systemlist({ "git", "rev-parse", "--absolute-git-dir" })[1]
+local view = { rev_arg = "base..head", adapter = { ctx = { toplevel = root, dir = gitdir } } }
 local repo_context = helper("repo_context")(view)
 assert(repo_context.view == view, "repository context must retain the view for boundary checks")
 assert(

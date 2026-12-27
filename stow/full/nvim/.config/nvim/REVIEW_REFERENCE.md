@@ -1,12 +1,12 @@
 # Review with Diffview
 
-Press `c` in [td](../../../../../tools/td/README.md#task-agents) for an isolated workspace. Development reviews refresh saved edits when Review regains focus. If you are in the Guide or an editor, the refresh waits until you return to code. Use `:ReviewStack` in Diffview to choose a branch or PR. Only the active checkout has automatic LSP preparation. The checked-out development branch and the first PR get automatic Guide generation.
+Press `c` in [td](../../../../../tools/td/README.md#task-agents) for an isolated workspace. When Pi finishes, Review checks for saved changes. In the background it refreshes automatically. While you read code, it flags changes until you return to Review or refresh manually. Requested thread fixes refresh when safe. If you are in the Guide or an editor, refresh waits until you return to code. Use `:ReviewStack` in Diffview to choose a branch or PR. Only the active checkout has automatic LSP preparation. The checked-out development branch and the first PR get automatic Guide generation.
 
 The first nonempty development diff starts a separate Pi worker unless a matching Guide exists. The worker sees the pinned diff, not your development conversation. It cannot use tools. Automatic updates use model credits. A commit with the same tree reuses the generated Guide.
 
-You can read the previous Guide in Overview while an update runs. Its old links are disabled. Edits during generation produce one follow-up for the latest snapshot. Temporary failures retry once. Press `u` in Guide to request a fresh result.
+You can read the previous Guide in Overview while an update runs. Its old links are disabled. The worker reuses unchanged sections and prioritizes recent hunks. Edits during generation produce one follow-up for the latest snapshot. Temporary failures retry once. Press `u` in Guide to request a fresh result.
 
-Press `]n` or `[n` to jump between recent changes. In Guide, press `R` to show only recent changes. The header distinguishes committed, working-copy and outdated snapshots. Press `?` for the icon key.
+Press `]n` or `[n` to jump between recent changes. In Guide, press `R` to show only recent changes. The header shows UPDATING in indigo while the diff or Guide needs a refresh and UPDATED in teal when both are current. Press `?` for the icon key.
 
 Full setup and `dotfiles sync` install `td` and `review-tui`. Open TD inside tmux. Use `C` to attach an existing checkout.
 
@@ -24,7 +24,7 @@ Previews use an indigo background and a solid bar on the target side. A lighter 
 - **State:** `d` toggles Open and Done. Reading clears the unread badge without closing the thread. If the new state falls outside the filter, the thread stays selected until you move or change the filter or search. Old private notes stay local and can be marked Done.
 - **Replies:** Press `r` in the index or inline conversation to reply. The editor opens beside the conversation. Use `Esc` then `:wq` to save or `:q!` to discard.
 
-The middle header shows a blue **Diffview** or teal **Scrollview** label beside the current file. An underlined header and indigo separators mark the focused pane. Both separators light up when the middle pane has focus. The section number and its bar segment are amber. The section title and both bars stay at the top while you scroll. In Diffview, the upper dot starts at the left edge of each section and moves evenly across it in Guide order. A single hunk stays at the left edge. In Scrollview or without a guide, it tracks diff rows across files. Aligned Before and After lines count as one row. In the lower bar, thick lines show viewed hunks and thin lines show unviewed hunks. Thread counts hide zeros. Teal ● means unread, blue  open and green  Done. Unread threads are a subset of open threads.
+The middle header shows a blue **Diffview** or teal **Scrollview** label beside the current file. An underlined header and indigo separators mark the focused pane. Both separators light up when the middle pane has focus. The section number and its bar segment are amber. The section title and both bars stay at the top while you scroll. The upper track fills up to the cursor. Its counter shows the current changed line and the total across the diff. A replacement counts both the deletion and the addition. Context lines do not count. In the lower bar, thick lines show viewed hunks and thin lines show unviewed hunks. Thread counts hide zeros. Teal ● means unread, blue  open and green  Done. Unread threads are a subset of open threads.
 
 Each bracket points toward the code and covers one thread's range. The number beside  counts messages. A dot marks unread activity; its number counts unread messages.  means Pi is working. A faint check marks Done threads. Focus Before for stronger deletion colors.
 
@@ -77,6 +77,8 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
 
 ## Ownership and safety
 
+- Answered means Pi replied. Press `d` to mark a conversation Done. Offline means the worker is unavailable. New offline comments stay local; reply when Pi is available.
+- A worker reply lists successful edits by file. Counts include repeated edits. In the inline conversation, press `Enter` to jump to the latest reply’s edits. For multiple files, select one.
 - Thread workers inherit the main session's most recent complete turn at first launch. The development Guide worker does not.
   Initial questions wait for that context. Workers do not mirror the main conversation.
 - The main session receives questions and completed replies as background
@@ -84,7 +86,7 @@ Pi owns `guide.json`. Its overview explains the goal, changed behavior, and code
 - Thread workers use `review_source` for pinned Git source. They can read the current
   worktree and the shared guide under `~/notes/`. Each request includes recent
   replies from its own thread and a summary from the matching guide, when available.
-  Workers use `ask_user_question` to ask for clarification. If you explicitly ask for a file change, workers can edit tracked files or create a new file in an existing directory of the matching checkout. Creation cannot overwrite a file. Ask the main session for commands or external research.
+  Workers use `ask_user_question` to ask for clarification. If you explicitly ask for a file change, workers can edit tracked files or create a new file in an existing directory of the matching checkout. Development workers can also edit new files included in the snapshot. If the file no longer matches the snapshot, refresh and ask again. Creation cannot overwrite a file. Ask the main session for commands or external research.
 - Workers have no tmux panes. Only the main review agent
   remains visible on the board.
 - Closing Diffview leaves work running in the main Pi session. Closing or
@@ -116,9 +118,9 @@ Use the LSP inspection keys in pinned code, including Scrollview. Files on disk 
 
 Navigation opens a source tab. If there are multiple results, use its location list. Close that tab with `:tabclose` to return to the exact review layout, including the Guide if it was open. `Space g d O` (`:DiffviewReviewOpenSource`) opens the selected line in a source tab from native Diffview. Use a normal source buffer for rename, code actions, and formatting.
 
-After Pi edits or commits, press `Space g d R` in Diffview or Scrollview code (`:DiffviewReviewAdvance` in native Diffview). This refreshes the local branch review against the same base. TD includes new non-ignored files without changing the index or moving the branch. Keep private files ignored: new file contents enter local Git objects and can go to the Guide model. Outside TD, stage new files or use `git add -N`. In a TD development workspace, LSP can use a snapshot that matches the files on disk.
+To refresh manually, press `Space g d R` in Diffview or Scrollview code (`:DiffviewReviewAdvance` in native Diffview). This refreshes the local branch review against the same base. TD includes new non-ignored files without changing the index or moving the branch. Keep private files ignored: new file contents enter local Git objects and can go to the Guide model. Outside TD, stage new files or use `git add -N`. In a TD development workspace, LSP can use a snapshot that matches the files on disk.
 
-Unchanged hunks keep their read status. The Guide marks new and changed hunks as recent until you mark them viewed. The recent count tracks hunks, not files. The review keeps its current view and file when available. With Pi connected, the Guide header shows when an update is queued, running, or finished. A Guide for an older snapshot is not shown as current. Use lowercase `Space g d r` to reload native Diffview without changing its comparison.
+Unchanged hunks keep their read status. The full diff compares the branch base with the working copy. `HEAD` separates committed and uncommitted changes. Recent marks only uncommitted hunks that changed in this review cycle. Opening an existing diff sets the first baseline. After a visit, the next main Pi edit or write starts a new cycle. Thread fixes accumulate. Reading, asking questions and switching windows do not clear marks. Committing clears the committed hunks. Reverting a change completely can leave no full-diff hunk to mark. Review saves the view, file, cursor, viewport and conversation locally. On refresh or restart, it restores them when the target still exists. Check Overview for Guide errors. A Guide for an older snapshot is not shown as current. Use lowercase `Space g d r` to reload native Diffview without changing its comparison.
 
 Threads keep their replies and original anchors. If a comment's text is missing or ambiguous, select the new source and use `:DiffviewReviewReanchor`.
 

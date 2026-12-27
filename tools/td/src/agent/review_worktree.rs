@@ -14,6 +14,7 @@ pub(crate) struct Cleanup {
     pub(crate) untracked: usize,
     pub(crate) bazel_output: Option<PathBuf>,
     head: String,
+    branch: Option<String>,
     status_hash: u64,
 }
 
@@ -110,29 +111,43 @@ impl Cleanup {
 
     fn inspect_after_expunge(root: &Path, removed_output: Option<&Path>) -> Option<Self> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
-        let parent = home.join(".pi/review-worktrees").canonicalize().ok()?;
-        if !root.starts_with(parent)
-            || root.canonicalize().ok()?.as_path() != root
-            || !root.join(".git").is_file()
-        {
+        if root.canonicalize().ok()?.as_path() != root || !root.join(".git").is_file() {
             return None;
         }
         let admin = git_path(root, &["rev-parse", "--absolute-git-dir"])?;
-        let head = fs::read_to_string(admin.join("pi-review-head")).ok()?;
-        let head = head.trim();
-        if git(root, &["rev-parse", "--verify", "HEAD"])?.strip_suffix(b"\n")? != head.as_bytes()
-            || git(root, &["branch", "--show-current"])? != b""
-            || [
-                "MERGE_HEAD",
-                "CHERRY_PICK_HEAD",
-                "REVERT_HEAD",
-                "rebase-merge",
-                "rebase-apply",
-                "sequencer",
-                "locked",
-            ]
-            .iter()
-            .any(|marker| admin.join(marker).exists())
+        let head = String::from_utf8(git(root, &["rev-parse", "--verify", "HEAD"])?)
+            .ok()?
+            .trim()
+            .to_owned();
+        let branch = String::from_utf8(git(root, &["branch", "--show-current"])?)
+            .ok()?
+            .trim()
+            .to_owned();
+        if branch.is_empty() {
+            if !root.starts_with(home.join(".pi/review-worktrees"))
+                || fs::read_to_string(admin.join("pi-review-head"))
+                    .ok()?
+                    .trim()
+                    != head
+            {
+                return None;
+            }
+        } else if !root.starts_with(home.join(".pi/task-worktrees"))
+            || fs::read_to_string(admin.join("td-branch")).ok()? != branch
+        {
+            return None;
+        }
+        if [
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "rebase-merge",
+            "rebase-apply",
+            "sequencer",
+            "locked",
+        ]
+        .iter()
+        .any(|marker| admin.join(marker).exists())
         {
             return None;
         }
@@ -180,7 +195,8 @@ impl Cleanup {
         }
         Some(Self {
             root: root.to_owned(),
-            head: head.to_owned(),
+            head,
+            branch: (!branch.is_empty()).then_some(branch),
             untracked,
             bazel_output,
             status_hash: hasher.finish(),
@@ -202,6 +218,7 @@ impl Cleanup {
             Self::inspect_after_expunge(&self.root, Some(base))
                 .filter(|current| {
                     current.head == self.head
+                        && current.branch == self.branch
                         && current.status_hash == self.status_hash
                         && current.bazel_output.is_none()
                 })

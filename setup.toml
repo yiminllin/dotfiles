@@ -191,5 +191,5 @@ common = [
 ]
 
 full = [
-  "kitty", "pi", "node", "cargo", "python3", "julia", "td", "fish-git-history", "fish-review", "review-tui", "tex2text",
+  "kitty", "pi", "node", "cargo", "python3", "julia", "td", "fish-git-history", "review-tui", "tex2text",
 ]

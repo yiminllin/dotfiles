@@ -59,7 +59,9 @@ struct Snapshot {
     #[serde(default)]
     thread_counts: ThreadCounts,
     guide_cursor: Option<String>,
-    guide_status: Option<String>,
+    updating: Option<bool>,
+    #[serde(default)]
+    recent_count: usize,
     #[serde(default)]
     dock_wide: bool,
     dock_route: Option<DockRoute>,
@@ -101,9 +103,8 @@ fn section_rail(
     viewed: Style,
     muted: Style,
     accent: Style,
-) -> (Line<'static>, Option<(usize, usize)>) {
+) -> Line<'static> {
     let mut line = Line::default();
-    let mut active_span = None;
     let cells = width.min(32);
     if cells >= 4 {
         let overall = [SectionProgress {
@@ -137,9 +138,6 @@ fn section_rail(
             weight += section.weight.max(1);
             let share = extra * weight / total;
             let size = 1 + share - assigned;
-            if section.active {
-                active_span = Some((line.width(), size));
-            }
             assigned = share;
             let filled = (size * section.done / section.total.max(1))
                 .clamp(usize::from(section.done > 0), size);
@@ -156,7 +154,7 @@ fn section_rail(
             line.push_span(Span::styled(icon("navigation", "ellipsis"), muted));
         }
     }
-    (line.centered(), active_span)
+    line.centered()
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -178,6 +176,8 @@ struct Row {
     unread: usize,
     indent: Option<usize>,
     viewed: Option<bool>,
+    #[serde(default)]
+    recent: bool,
     jumpable: bool,
     #[serde(default)]
     scroll_jump: bool,
@@ -333,6 +333,7 @@ struct App {
     theme: Theme,
     detail: bool,
     guide_viewed: Option<bool>,
+    recent_only: bool,
     other_query: String,
     help: Option<u16>,
     prefix: Option<char>,
@@ -369,7 +370,7 @@ impl App {
     }
 
     fn indexed(&self) -> bool {
-        self.tab == 1 || self.snapshot.scrollview
+        self.tab == 1 || self.snapshot.scrollview || self.recent_only
     }
 
     fn visible_rows(&self) -> Vec<usize> {
@@ -538,6 +539,7 @@ impl App {
         let query = self.query.to_lowercase();
         let source = self.rows(self.tab);
         let files = self.tab == 0
+            && !self.recent_only
             && (self.snapshot.section_rail.is_empty()
                 || !source
                     .iter()
@@ -551,12 +553,14 @@ impl App {
             }
             let matches = if self.tab == 0 {
                 if id == "overview" || (files && id.starts_with("folder:")) {
-                    if self.guide_viewed.is_none() && query.is_empty() {
+                    if !self.recent_only && self.guide_viewed.is_none() && query.is_empty() {
                         rows.push(i);
                     }
                     continue;
                 }
-                (if files {
+                (if self.recent_only {
+                    id.starts_with("hunk:") && row.recent
+                } else if files {
                     id.starts_with("file:")
                 } else {
                     id.starts_with("hunk:") && row.distance.is_some()
@@ -617,6 +621,7 @@ impl App {
     fn cycle_filter(&mut self) {
         self.retained_thread = None;
         if self.tab == 0 {
+            self.recent_only = false;
             self.guide_viewed = match self.guide_viewed {
                 None => Some(false),
                 Some(false) => Some(true),
@@ -739,12 +744,15 @@ impl App {
         let indexes = if self.tab == 1 {
             self.navigable_rows()
         } else {
-            let mut rows = if self.snapshot.scrollview {
+            let mut rows = if self.indexed() && kind != 'n' {
                 self.visible_rows()
             } else {
                 (0..self.rows(0).len()).collect()
             };
-            rows.retain(|&i| self.rows(0)[i].id.starts_with("hunk:"));
+            rows.retain(|&i| {
+                let row = &self.rows(0)[i];
+                row.id.starts_with("hunk:") && (kind != 'n' || row.recent)
+            });
             rows
         };
         let current = self.lists[self.tab].selected();
@@ -802,32 +810,39 @@ impl App {
         let mut progress = Vec::new();
         if self.tab == 0 {
             if let Some(percent) = self.snapshot.percent {
-                let (rail, active_span) = section_rail(
+                let width = usize::from(frame.area().width.saturating_sub(2));
+                let label = self
+                    .snapshot
+                    .position
+                    .map(|[pos, total]| {
+                        let digits = total.to_string().len();
+                        format!("  {pos:digits$}/{total}")
+                    })
+                    .filter(|s| s.len() + 8 <= width)
+                    .unwrap_or_default();
+                let mut rail = section_rail(
                     &self.snapshot.section_rail,
                     percent,
-                    usize::from(frame.area().width.saturating_sub(2)),
+                    width - label.len(),
                     green.patch(dim),
                     dim,
                     amber,
                 );
                 if let Some([pos, total]) = self.snapshot.position {
-                    let (start, size) = active_span
-                        .filter(|_| !self.snapshot.scrollview)
-                        .unwrap_or((0, rail.width()));
-                    let length = total.saturating_sub(1).max(1);
-                    let dot = start
-                        + (pos.saturating_sub(1).min(length) * size.saturating_sub(1) + length / 2)
-                            / length;
+                    let dot = (pos.min(total) * rail.width().saturating_sub(1) + total / 2)
+                        / total.max(1);
                     let track = Style::new().fg(self.color("border"));
                     progress.push(
                         Line::from(vec![
-                            Span::styled("─".repeat(dot), track),
-                            Span::styled(icon("progress", "current"), blue),
+                            Span::styled("━".repeat(dot), blue),
+                            Span::styled(icon("progress", "position"), blue),
                             Span::styled("─".repeat(rail.width().saturating_sub(dot + 1)), track),
+                            Span::styled(label.clone(), blue),
                         ])
                         .centered(),
                     );
                 }
+                rail.push_span(" ".repeat(label.len()));
                 summary = rail;
             }
         } else {
@@ -842,7 +857,9 @@ impl App {
             }
         }
         if self.indexed() {
-            let mut filter = if self.tab == 0 {
+            let mut filter = if self.tab == 0 && self.recent_only {
+                "Recent"
+            } else if self.tab == 0 {
                 match self.guide_viewed {
                     None => "",
                     Some(true) => "Viewed",
@@ -897,52 +914,45 @@ impl App {
             Layout::vertical([Constraint::Length(height as u16), Constraint::Min(0)]).areas(body)
         };
         self.guide_box = None;
-        let mut bar = TABS
-            .iter()
-            .enumerate()
-            .flat_map(|(i, &label)| {
-                [
-                    Span::styled(
-                        label,
-                        if i == self.tab {
-                            selected.patch(bold)
-                        } else {
-                            dim
-                        },
-                    ),
-                    Span::raw(" "),
-                ]
-            })
-            .collect::<Vec<_>>();
+        let mut bar = Vec::new();
+        for (i, label) in TABS.into_iter().enumerate() {
+            let style = if i == self.tab {
+                selected.patch(bold)
+            } else {
+                dim
+            };
+            bar.push(Span::styled(label, style));
+            bar.push(Span::raw(" "));
+            if i == 0 {
+                if let Some(updating) = self.snapshot.updating {
+                    let (glyph, label, bg) = if updating {
+                        (icon("activity", "running"), "UPDATING", highlight)
+                    } else {
+                        (icon("progress", "done"), "UPDATED ", self.color("accent"))
+                    };
+                    bar.push(Span::styled(
+                        format!(" {glyph} {label} "),
+                        bold.fg(self.color("background")).bg(bg),
+                    ));
+                    bar.push(Span::raw(" "));
+                }
+            }
+        }
+        if self.snapshot.recent_count > 0 && self.tab == 0 {
+            bar.push(Span::styled(
+                format!(
+                    "{} {} ",
+                    icon("progress", "recent"),
+                    self.snapshot.recent_count
+                ),
+                amber,
+            ));
+        }
         if counts.unread > 0 && self.tab == 0 {
             bar.push(Span::styled(
                 format!("{} {}", icon("progress", "unread"), counts.unread),
                 accent,
             ));
-        }
-        if let Some(status) = self.snapshot.guide_status.as_deref().filter(|s| {
-            matches!(*s, "queued" | "running" | "failed") || (self.tab == 0 && *s != "idle")
-        }) {
-            let (glyph, label, style) = match status {
-                "queued" => (icon("activity", "queued"), "Queued", accent),
-                "running" => (icon("activity", "running"), "Updating", accent),
-                "failed" => (
-                    icon("status", "failed"),
-                    "Failed",
-                    Style::new().fg(self.color("error")),
-                ),
-                "cancelled" => (icon("status", "cancelled"), "Cancelled", muted),
-                "completed" => (
-                    icon("progress", "done"),
-                    "Updated",
-                    Style::new().fg(self.color("viewed")),
-                ),
-                "missing" => (icon("status", "no_guide"), "No guide", muted),
-                _ => ("", "", muted),
-            };
-            if !label.is_empty() {
-                bar.push(Span::styled(format!(" {glyph} {label} "), style));
-            }
         }
         frame.render_widget(Paragraph::new(progress).style(base), progress_area);
         if self.snapshot.scope.as_deref() == Some("Phoenix") {
@@ -1056,6 +1066,7 @@ impl App {
                         Some("Replying") => (icon("activity", "running"), blue),
                         Some("Queued") => (icon("activity", "queued"), amber),
                         _ if row.unread > 0 => (icon("progress", "unread"), accent),
+                        _ if row.recent => (icon("progress", "recent"), amber),
                         _ if row.done() => (icon("progress", "done"), check(i)),
                         _ if row.current => (icon("progress", "current"), blue),
                         _ => (" ", dim),
@@ -1131,7 +1142,9 @@ impl App {
                     let here = current.is_some_and(|location| location.id == row.id);
                     let section = row.id.starts_with("section:");
                     let active = section && self.snapshot.section_cursor.as_ref() == Some(&row.id);
-                    let icon = if active {
+                    let icon = if row.recent {
+                        Span::styled(format!("{} ", icon("progress", "recent")), amber)
+                    } else if active {
                         Span::styled(format!("{} ", icon("progress", "current")), amber)
                     } else if row.viewed == Some(true) {
                         Span::styled(format!("{} ", icon("progress", "viewed")), check(index))
@@ -1534,10 +1547,17 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                             }
                             continue;
                         }
+                        if kind == 'n' && app.tab == 0 {
+                            app.guide_viewed = None;
+                            app.query.clear();
+                            if app.snapshot.scrollview && app.snapshot.section_rail.is_empty() {
+                                app.recent_only = true;
+                            }
+                        }
                         if kind == 'c' && app.tab == 1 {
                             app.switch(0);
                         }
-                        if matches!((app.tab, kind), (0, 'c') | (1, 't' | 'T' | 'u')) {
+                        if matches!((app.tab, kind), (0, 'c' | 'n') | (1, 't' | 'T' | 'u')) {
                             app.detail = false;
                             app.step(kind, bracket == ']');
                             app.preview(&path);
@@ -1566,6 +1586,20 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
                         KeyCode::BackTab if app.indexed() && !app.detail => {
                             app.cycle_filter();
                             app.preview(&path);
+                        }
+                        KeyCode::Char('R') if app.tab == 0 => {
+                            app.recent_only = !app.recent_only;
+                            app.detail = false;
+                            app.guide_viewed = None;
+                            app.query.clear();
+                            app.sync_index(false);
+                            if !app.indexed() {
+                                app.follow_diffview();
+                            }
+                            app.preview(&path);
+                        }
+                        KeyCode::Char('u') if app.tab == 0 && prefix.is_none() => {
+                            app.update(request(&path, "retry_guide", None, None));
                         }
                         KeyCode::Char('a') if app.tab == 0 && prefix.is_none() => {
                             if let Some(row) = app.selected().filter(|row| row.noteable) {
@@ -1647,7 +1681,8 @@ fn run(terminal: &mut DefaultTerminal, path: PathBuf) -> Result<()> {
             if !path.exists() {
                 return Ok(());
             }
-            match request(&path, "snapshot", None, None) {
+            let selection = app.selected().map(|row| row.id.as_str());
+            match request(&path, "snapshot", selection, None) {
                 Ok(snapshot) if snapshot != app.snapshot => {
                     app.update(Ok(snapshot));
                     redraw = true;
@@ -1718,13 +1753,32 @@ mod tests {
         let plain = Style::default();
         let accent = plain.fg(Color::Yellow);
         // TEST: Render the weighted rail at normal and narrow widths.
-        let (line, active) = section_rail(&sections, 54, 20, plain, plain, accent);
-        let (narrow, _) = section_rail(&sections, 54, 6, plain, plain, accent);
-        assert_eq!(active, Some((0, 4)));
+        let line = section_rail(&sections, 54, 20, plain, plain, accent);
+        let narrow = section_rail(&sections, 54, 6, plain, plain, accent);
         assert_eq!(line.width(), 20);
         assert_eq!(line.spans[0].style, accent);
         assert_eq!(narrow.width(), 6);
         assert!(!line.to_string().contains('%'));
+    }
+
+    #[test]
+    fn review_badges_have_distinct_backgrounds_and_stable_width() {
+        let mut app = App::default();
+        app.theme.insert("heading".into(), "#53589a".into());
+        app.theme.insert("accent".into(), "#057e5a".into());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(32, 16)).unwrap();
+        for (updating, text, bg) in [
+            (true, "UPDATING", Color::Rgb(83, 88, 154)),
+            (false, "UPDATED ", Color::Rgb(5, 126, 90)),
+        ] {
+            app.snapshot.updating = Some(updating);
+            let frame = terminal.draw(|f| app.draw(f)).unwrap();
+            let row = &frame.buffer.content()[..32];
+            let line: String = row.iter().map(|cell| cell.symbol()).collect();
+            assert!(line.contains(&format!("{text}   Threads")));
+            assert_eq!(row[11].bg, bg);
+        }
     }
 
     #[test]
@@ -1822,6 +1876,12 @@ mod tests {
         app.cycle_filter();
         assert_eq!(app.visible_rows(), [1, 2]);
         app.cycle_filter();
+        app.snapshot.guide[2].recent = true;
+        app.step('n', true);
+        assert_eq!(app.selected().unwrap().id, "hunk:a");
+        app.recent_only = true;
+        assert_eq!(app.visible_rows(), [1, 2]);
+        app.recent_only = false;
         app.query = "section:b".into();
         assert_eq!(app.visible_rows(), [3, 4]);
         app.query.clear();

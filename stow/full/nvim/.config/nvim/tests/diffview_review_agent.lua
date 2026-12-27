@@ -110,13 +110,13 @@ local wrong_root_target, wrong_root_error = pi._select_named_agent_target({
   "@1\t%1\treview-42\tpi\texec pi --name review-42\t/Users/yiminlin/other-repo",
 }, "@1", "review-42", "/Users/yiminlin/dotfiles")
 assert_equal(wrong_root_target, nil, "a matching name in another repository should not be selected")
-assert(wrong_root_error:find("review ...", 1, true) ~= nil, "the wrong-root error should direct the user to review ...")
+assert(wrong_root_error:find("`c` in TD", 1, true), "the wrong-root error should direct the user to TD")
 
 local dead_target, dead_error = pi._select_named_agent_target({
   "@1\t%1\treview-42\tzsh\ttmux set-option -pt $TMUX_PANE @pi_agent_name review-42\t/Users/yiminlin/dotfiles",
 }, "@1", "review-42", "/Users/yiminlin/dotfiles")
 assert_equal(dead_target, nil, "a reused shell with the old name should not be selected")
-assert(dead_error:find("review ...", 1, true) ~= nil, "the dead-pane error should direct the user to review ...")
+assert(dead_error:find("`c` in TD", 1, true), "the dead-pane error should direct the user to TD")
 
 local ambiguous_target, ambiguous_error = pi._select_named_agent_target({
   "@1\t%1\treview-42\tpi\texec pi --name review-42\t/Users/yiminlin/dotfiles",
@@ -169,11 +169,15 @@ assert(
 assert(prompt:find("Inherited conversation is background", 1, true), "the worker needs a clear task boundary")
 
 local request = { comment_id = "local-1", request_id = "request-3", prompt = prompt }
+-- No thread worker may be running even when the Guide service is online.
 assert_equal(
   review_agent.enqueue(state_path, request),
   false,
   "an absent service must not silently fall back to serial dispatch"
 )
+vim.fn.writefile({ vim.json.encode({ threads = false, updated_at = vim.fn.localtime() * 1000, cwd = temp_dir }) },
+  vim.fs.joinpath(temp_dir, "review-service.json"))
+assert_equal(review_agent.enqueue(state_path, request), false, "An offline preview cannot queue thread work")
 vim.fn.writefile(
   { vim.json.encode({ updated_at = vim.fn.localtime() * 1000, cwd = temp_dir }) },
   vim.fs.joinpath(temp_dir, "review-service.json")

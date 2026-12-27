@@ -147,6 +147,7 @@ function M.load(path, context)
 
   local decode_ok, decoded = pcall(vim.fn.json_decode, table.concat(lines, "\n"))
   local guide = decode_ok and M.normalize(decoded) or nil
+  local previous
   if not guide then
     notify("Ignoring invalid guide JSON: " .. path, vim.log.levels.WARN)
   elseif
@@ -154,7 +155,11 @@ function M.load(path, context)
     and context.head_oid
     and (guide.context.head_oid ~= context.head_oid or guide.context.base_oid ~= context.base_oid)
   then
-    notify("Guide is stale for this revision; ask Pi to refresh it", vim.log.levels.WARN)
+    if context.auto_guide then
+      previous = guide
+    else
+      notify("Guide is stale for this revision; ask Pi to refresh it", vim.log.levels.WARN)
+    end
     guide = nil
   else
     guide.source_path = path
@@ -172,7 +177,7 @@ function M.load(path, context)
     guide.context_pr_number = context and context.pr_number or nil
     guide.repo_key = context and context.repo_key or nil
   end
-  M.cache = { path = path, mtime = mtime, guide = guide }
+  M.cache = { path = path, mtime = mtime, guide = guide, previous = previous }
   return guide
 end
 

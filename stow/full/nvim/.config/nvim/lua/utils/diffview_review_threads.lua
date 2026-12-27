@@ -118,11 +118,23 @@ function M.messages(comment)
     role = (guide or is_agent(comment.author)) and "agent" or github and "github" or "user",
   } }
   for _, reply in ipairs(comment.replies or {}) do
+    local body = { reply.body or "" }
+    if reply.changes then
+      table.insert(body, "")
+      for _, change in ipairs(reply.changes) do
+        table.insert(body, ("%s  %s%d  %s%d"):format(change.path, paper_icon("review", "after"), change.added,
+          paper_icon("review", "before"), change.removed))
+      end
+      if reply == comment.replies[#comment.replies] then table.insert(body, "Enter: jump to changes") end
+    end
     table.insert(messages, {
       author = "",
-      body = reply.body or "",
+      body = table.concat(body, "\n"),
       role = (is_agent(reply.author) or reply.request_id) and "agent" or "user",
     })
+  end
+  if comment.agent_status == "unavailable" then
+    messages[#messages].author = "Offline · saved locally"
   end
   if comment.agent_partial and comment.agent_partial ~= "" then
     table.insert(messages, { author = "investigating", body = comment.agent_partial, role = "agent" })

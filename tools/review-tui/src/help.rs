@@ -36,6 +36,16 @@ pub fn shortcuts(
             ("]r/[r", "Next or previous section; focus Guide"),
         ],
     );
+    if guide {
+        group(
+            "Review changes",
+            &[
+                ("]n/[n", "Next or previous recent hunk"),
+                ("R", "Toggle recent changes only"),
+                ("u", "Retry or regenerate the Guide"),
+            ],
+        );
+    }
     if guide && scrollview {
         group(
             "Scrollview Guide",
@@ -117,6 +127,7 @@ pub fn shortcuts(
             crate::icon("navigation", "expanded")
         );
         let mut icons = vec![
+            (crate::icon("progress", "recent"), "Recent change"),
             if scrollview {
                 (viewed, "Viewed")
             } else {
@@ -167,5 +178,12 @@ pub fn shortcuts(
             ],
         );
     }
+    group(
+        "Header",
+        &[
+            (crate::icon("activity", "running"), "Review updating"),
+            (crate::icon("progress", "done"), "Review updated"),
+        ],
+    );
     lines
 }

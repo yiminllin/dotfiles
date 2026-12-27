@@ -218,12 +218,12 @@ local function select_named_agent_target(lines, current_window_id, agent_name, r
 	if #all_matches > 1 then
 		return nil, ("Multiple Pi panes named %s exist; keep the review pane in this tmux window"):format(agent_name)
 	end
-	return nil, ("No active Pi pane named %s; start this review with `review ...`"):format(agent_name)
+	return nil, ("No active Pi pane named %s; open the task with `c` in TD"):format(agent_name)
 end
 
 local function named_agent_target(agent_name, repo_root)
 	if not (vim.env.TMUX and vim.env.TMUX ~= "") then
-		return nil, "Not inside tmux; start this review with `review ...`"
+		return nil, "Open TD in tmux and press `c` to start this review"
 	end
 	if type(agent_name) ~= "string" or agent_name == "" then
 		return nil, "The active Diffview review has no persistent Pi assistant name"

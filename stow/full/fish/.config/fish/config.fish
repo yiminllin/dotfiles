@@ -44,7 +44,6 @@ abbr -a top btop
 abbr -a gs git-spice
 
 # Convenience
-abbr -a qr review --quick
 abbr -a ... cd ../..
 abbr -a .... cd ../../..
 abbr -a vdesk ssh -L 8888:localhost:8888 yilin@yilin.vdesk.cloud.aurora.tech

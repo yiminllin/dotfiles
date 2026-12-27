@@ -72,6 +72,15 @@ local function restrict(ctx, workspace)
   end
 end
 
+function M.publish_inventory(catalog, guide_path)
+  if not catalog then return false end
+  local path = vim.fs.joinpath(vim.fn.fnamemodify(guide_path, ":h"), "review-hunks.json")
+  local document = { context = catalog.context, hunks = catalog.hunks }
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  local ok, result = pcall(vim.fn.writefile, { vim.json.encode(document) }, path .. ".tmp")
+  return ok and result == 0 and vim.uv.fs_rename(path .. ".tmp", path)
+end
+
 function M.sync(ctx, guide, context)
   local view = ctx.view
   local base, head = view and view.left and view.left.commit, view and view.right and view.right.commit
@@ -93,7 +102,9 @@ function M.sync(ctx, guide, context)
     return workspace
   end
   if not workspace then
-    local catalog, err = chunks.inventory(ctx.root, base, head, view.path_args)
+    local catalog, err = view.review_catalog
+    view.review_catalog = nil
+    if not catalog then catalog, err = chunks.inventory(ctx.root, base, head, view.path_args) end
     workspace = {
       catalog = catalog,
       error = err,
@@ -105,14 +116,9 @@ function M.sync(ctx, guide, context)
       state_path = ctx.state_path,
     }
     view.review_chunks = workspace
-    if catalog and context and context.assistant_name and context.path then
-      local path = vim.fs.joinpath(vim.fn.fnamemodify(context.path, ":h"), "review-hunks.json")
-      local document = { context = catalog.context, hunks = catalog.hunks }
-      vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-      local ok = pcall(vim.fn.writefile, { vim.json.encode(document) }, path .. ".tmp")
-      if ok then
-        vim.uv.fs_rename(path .. ".tmp", path)
-      end
+    -- Live snapshots publish only at dispatch, so an older request keeps its pinned inventory.
+    if context and context.assistant_name and context.path and not context.auto_guide then
+      M.publish_inventory(catalog, context.path)
     end
   end
   workspace.visible = function(chunk)
@@ -222,7 +228,7 @@ function M.current(ctx, any_section, win, changed_only)
   local workspace = ctx.view.review_chunks
   local plan = workspace and workspace.plan
   local chunk = plan and plan.by_id[workspace.active]
-  local hunks = any_section and plan and workspace.catalog.hunks or (chunk and chunk.hunks)
+  local hunks = any_section and workspace and workspace.catalog and workspace.catalog.hunks or (chunk and chunk.hunks)
   if not hunks then
     return
   end

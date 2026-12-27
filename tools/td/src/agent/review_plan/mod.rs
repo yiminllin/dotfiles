@@ -1,26 +1,24 @@
-//! Shared PR checkout and Rust project preparation for Fish and TD reviews.
+//! PR checkout and Rust project preparation for TD reviews.
 mod rust_project;
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
+use uuid::Uuid;
 
-#[derive(Serialize, Deserialize)]
-struct Plan {
-    worktree: PathBuf,
+pub(super) struct Plan {
+    pub(super) worktree: PathBuf,
     base: String,
     head: String,
     pr: Value,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -47,23 +45,20 @@ fn admin(root: &Path) -> Result<PathBuf> {
     Ok(git(root, &["rev-parse", "--absolute-git-dir"])?.into())
 }
 
-fn checkout(root: &Path, number: u64, head: &str, task: Option<&str>) -> Result<PathBuf> {
+fn checkout(root: &Path, number: u64, head: &str, task: Option<Uuid>) -> Result<PathBuf> {
+    // Stack navigation only pins revisions; it never switches the checkout.
+    let Some(task) = task else {
+        return Ok(root.into());
+    };
+    let task = task.to_string();
     // A TD review must not own or later clean up somebody else's checkout.
-    if clean_match(root, head) {
-        match task {
-            None => return Ok(root.into()),
-            Some(id)
-                if fs::read_to_string(admin(root)?.join("pi-review-task"))
-                    .is_ok_and(|s| s.trim() == id) =>
-            {
-                return Ok(root.into())
-            }
-            _ => (),
-        }
+    if clean_match(root, head)
+        && fs::read_to_string(admin(root)?.join("pi-review-task")).is_ok_and(|s| s.trim() == task)
+    {
+        return Ok(root.into());
     }
     let mut registered = HashSet::new();
     let listing = git(root, &["worktree", "list", "--porcelain", "-z"])?;
-    let target = format!("HEAD {head}");
     for record in listing.split("\0\0") {
         let mut fields = record.split('\0');
         let Some(path) = fields
@@ -74,19 +69,10 @@ fn checkout(root: &Path, number: u64, head: &str, task: Option<&str>) -> Result<
             continue;
         };
         registered.insert(path);
-        if task.is_none() && path != root && fields.any(|f| f == target) && clean_match(path, head)
-        {
-            return Ok(path.into());
-        }
     }
-    let common = git(
-        root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    let repo_id = format!("{:x}", Sha256::digest(common.as_bytes()));
     let dir = PathBuf::from(env::var_os("HOME").context("HOME is not set")?)
         .join(".pi/review-worktrees")
-        .join(&repo_id[..12]);
+        .join(&task);
     fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
     let name = format!("pr-{number}-{}", &head[..12]);
@@ -96,7 +82,7 @@ fn checkout(root: &Path, number: u64, head: &str, task: Option<&str>) -> Result<
         path = dir.join(format!("{name}-{suffix}"));
         suffix += 1;
     }
-    eprintln!("review: creating detached worktree {}", path.display());
+
     git(
         root,
         &[
@@ -110,9 +96,7 @@ fn checkout(root: &Path, number: u64, head: &str, task: Option<&str>) -> Result<
     )?;
     let admin = admin(&path)?;
     fs::write(admin.join("pi-review-head"), format!("{head}\n"))?;
-    if let Some(task) = task {
-        fs::write(admin.join("pi-review-task"), format!("{task}\n"))?;
-    }
+    fs::write(admin.join("pi-review-task"), format!("{task}\n"))?;
     Ok(path)
 }
 
@@ -123,9 +107,9 @@ fn valid_oid(oid: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn prepare(root: &Path, selector: &str, task: Option<&str>) -> Result<Plan> {
+pub(super) fn prepare(root: &Path, selector: &str, task: Option<Uuid>) -> Result<Plan> {
     let root = root.canonicalize()?;
-    eprintln!("review: looking up PR {selector}...");
+
     let output = Command::new("gh")
         .current_dir(&root)
         .args([
@@ -136,15 +120,18 @@ fn prepare(root: &Path, selector: &str, task: Option<&str>) -> Result<Plan> {
             "--",
             selector,
         ])
-        .stderr(Stdio::inherit())
         .output()?;
-    ensure!(output.status.success(), "could not look up PR {selector}");
+    ensure!(
+        output.status.success(),
+        "could not look up PR {selector}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
     let pr: Value = serde_json::from_slice(&output.stdout)?;
     let number = pr["number"].as_u64().context("missing PR number")?;
     let branch = pr["baseRefName"].as_str().context("missing base branch")?;
     let base_ref = format!("refs/remotes/origin/{branch}");
     let head_ref = format!("refs/remotes/origin/pr/{number}");
-    eprintln!("review: fetching PR {number} and its base...");
+
     git(
         &root,
         &[
@@ -166,54 +153,48 @@ fn prepare(root: &Path, selector: &str, task: Option<&str>) -> Result<Plan> {
     })
 }
 
-fn print_fields(plan: Plan) -> Result<()> {
-    let root = &plan.worktree;
-    ensure!(
-        root.is_absolute() && !root.to_string_lossy().contains('\n'),
-        "invalid worktree path"
-    );
-    ensure!(
-        valid_oid(&plan.base) && valid_oid(&plan.head),
-        "invalid prepared review revisions"
-    );
-    ensure!(
-        clean_match(root, &plan.head),
-        "prepared checkout changed; start the review again"
-    );
-    let number = plan.pr["number"].as_u64().context("missing PR number")?;
-    println!(
-        "{}\n{}\n{}\n{number}\n{}",
-        root.display(),
-        plan.base,
-        plan.head,
-        plan.pr
-    );
-    Ok(())
+impl Plan {
+    pub(super) fn context(&self) -> Result<Value> {
+        let Self {
+            worktree,
+            base,
+            head,
+            pr,
+        } = self;
+        let number = pr["number"].to_string();
+        let url = pr["url"].as_str().context("missing PR URL")?;
+        let (owner, repo) = super::review_repo(url)
+            .and_then(|r| r.split_once('/'))
+            .context("invalid GitHub PR URL")?;
+        ensure!(
+            !matches!(repo, "" | "." | "..") && !repo.contains('/'),
+            "invalid repository name"
+        );
+        let guide = PathBuf::from(env::var_os("HOME").context("HOME is not set")?)
+            .join("notes/projects")
+            .join(repo)
+            .join("pr-reviews")
+            .join(&number)
+            .join("guide.json");
+        Ok(serde_json::json!({
+            "repo": worktree, "repo_key": repo, "owner": owner, "repo_name": repo,
+            "pr_number": pr["number"], "pr_url": url, "pr_title": pr["title"], "pr_body": pr["body"],
+            "context_kind": "pr", "review_label": number, "path": guide,
+            "base_oid": base, "head_oid": head, "diffview_rev_arg": format!("{base}..{head}")
+        }))
+    }
 }
 
-fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    match args.as_slice() {
-        [op, root, selector, task @ ..] if op == "prepare" && task.len() <= 1 => {
-            let plan = prepare(Path::new(root), selector, task.first().map(String::as_str))
-                .context("review: could not resolve PR worktree")?;
-            println!("{}", serde_json::to_string(&plan)?);
+pub(crate) fn run(args: &[String]) -> Result<()> {
+    match args {
+        [op, root, selector] if op == "prepare" => {
+            let plan = prepare(Path::new(root), selector, None)?;
+            println!("{}", plan.context()?);
             Ok(())
-        }
-        [op, root, selector] if op == "resolve" => {
-            print_fields(prepare(Path::new(root), selector, None)?)
-        }
-        [op, root, encoded] if op == "unpack" => {
-            let plan: Plan = serde_json::from_str(encoded)?;
-            ensure!(
-                plan.worktree == Path::new(root),
-                "launch from the prepared worktree"
-            );
-            print_fields(plan)
         }
         [op, root, base, head, paths @ ..] if op == "rust-targets" => {
             rust_project::targets(Path::new(root), base, head, paths)
         }
-        _ => bail!("expected prepare, resolve, unpack or rust-targets"),
+        _ => bail!("expected prepare or rust-targets"),
     }
 }

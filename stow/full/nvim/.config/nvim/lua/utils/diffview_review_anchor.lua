@@ -103,6 +103,20 @@ function M.resolve(anchor, lines, revised)
     end
   end
 
+  -- A fix can replace the selected text. Require unique, intact context on both sides.
+  if revised and #candidates == 0 and #(original.before or {}) == M.CONTEXT_LINES
+    and #(original.after or {}) == M.CONTEXT_LINES then
+    local match
+    for line = 1 + M.CONTEXT_LINES, #lines - end_offset - M.CONTEXT_LINES do
+      if context_score(lines, line, #text, original) == 2 * M.CONTEXT_LINES then
+        if match then return { status = "ambiguous", confidence = "none", candidates = { match, line } } end
+        match = line
+      end
+    end
+    if match then
+      return { line = match, end_line = match + end_offset, status = "moved", confidence = "surrounding-context", candidates = { match } }
+    end
+  end
   if #candidates == 0 then
     return { status = "stale", confidence = "none", candidates = {} }
   end

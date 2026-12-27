@@ -673,6 +673,7 @@ assert(new_state.comments[1].anchor_status == "stale" and new_state.comments[1].
 assert(new_state.comments[1].anchor.original.commit_sha == missing_head and not new_state.viewed["a.lua"])
 for _, hunk in ipairs(assert(chunks.inventory(root, base, amended)).hunks) do
   assert((new_state.read_hunks[hunk.id] == true) == (hunk.path ~= "a.lua"), hunk.path)
+  assert(not advanced.review_recent[hunk.id], "Committed edits are not recent")
 end
 assert(
   vim.wait(5000, function()
@@ -685,6 +686,33 @@ assert(
   end, 20),
   "Guide update must request only affected guidance on the new boundary"
 )
+settle()
+local agent = require("utils.diffview_review_agent")
+assert(agent.guide_status(root .. "/diffview-review.json", advanced.review_guide_request).status == "queued")
+local reply_dir = root .. "/guide-replies"
+vim.fn.mkdir(reply_dir, "p")
+vim.fn.writefile({ vim.json.encode({ status = "completed", head_oid = amended }) },
+  reply_dir .. "/" .. advanced.review_guide_request .. ".json")
+for _, file in advanced.files:iter() do
+  if file.path == "a.lua" then advanced:set_file(file, true); break end
+end
+assert(vim.wait(5000, function()
+  return advanced.cur_entry and advanced.cur_entry.path == "a.lua" and advanced.cur_entry.opened
+end, 20))
+vim.fn.writefile({ "staged version" }, root .. "/a.lua")
+git("add", "a.lua")
+vim.fn.writefile({ "working version" }, root .. "/a.lua")
+local index = git("diff", "--cached")
+assert(review.advance_review())
+local preview = lib.get_current_view()
+local snapshot = preview.right.commit
+assert(preview.left.commit == base and snapshot ~= amended and preview.review_working_copy)
+assert(git("show", snapshot .. ":a.lua") == "working version")
+assert(git("rev-parse", "HEAD") == amended and git("diff", "--cached") == index)
+assert(require("utils.diffview_review_advance").working_head(root, amended) == snapshot)
+assert(vim.wait(5000, function()
+  return preview.cur_entry and preview.cur_entry.path == "a.lua" and preview.cur_entry.opened
+end, 20))
 settle()
 review.clear_active_guide_context()
 vim.cmd.DiffviewClose()
