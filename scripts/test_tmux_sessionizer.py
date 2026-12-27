@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "tmux/.tmux/tmux-sessionizer"
+SOURCE = Path(__file__).resolve().parents[1] / "stow/full/tmux/.tmux/tmux-sessionizer"
 
 
 @unittest.skipUnless(shutil.which("tmux"), "requires tmux")

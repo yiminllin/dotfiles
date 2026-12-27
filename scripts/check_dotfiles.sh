@@ -27,7 +27,7 @@ run_check() {
 }
 
 check_bash_syntax() {
-  local files=(bootstrap scripts/*.sh tmux/.tmux/cycle-layouts.sh git/git-tree.sh .githooks/pre-push)
+  local files=(bootstrap scripts/*.sh stow/full/tmux/.tmux/cycle-layouts.sh stow/full/git/git-tree.sh .githooks/pre-push)
   local file
   for file in "${files[@]}"; do
     [ -f "$file" ] || continue
@@ -56,7 +56,7 @@ check_json() {
   fi
   while IFS= read -r -d '' file; do
     [ -f "$file" ] || continue
-    case "$file" in */node_modules/*|pi/.pi/agent/auth.json|pi/.pi/agent/sessions/*) continue ;; esac
+    case "$file" in */node_modules/*|stow/full/pi/.pi/agent/auth.json|stow/full/pi/.pi/agent/sessions/*) continue ;; esac
     "${parse[@]}" "$file" >/dev/null || return 1
   done < <(git ls-files -z --cached --others --exclude-standard -- '*.json')
 }
@@ -64,19 +64,19 @@ check_json() {
 check_lua_parse() {
   if command -v nvim >/dev/null 2>&1; then
     nvim --headless -u NONE -i NONE \
-      "+lua for _, file in ipairs(vim.fn.globpath('nvim/.config/nvim', '**/*.lua', false, true)) do local chunk, err = loadfile(file); if not chunk then vim.api.nvim_err_writeln(err); vim.cmd('cquit'); end end" +qa
+      "+lua for _, file in ipairs(vim.fn.globpath('stow/full/nvim/.config/nvim', '**/*.lua', false, true)) do local chunk, err = loadfile(file); if not chunk then vim.api.nvim_err_writeln(err); vim.cmd('cquit'); end end" +qa
     return $?
   fi
   command -v luac >/dev/null 2>&1 || return 77
   local file
   while IFS= read -r -d '' file; do
     luac -p "$file" || return 1
-  done < <(find nvim/.config/nvim -type f -name '*.lua' -print0)
+  done < <(find stow/full/nvim/.config/nvim -type f -name '*.lua' -print0)
 }
 
 check_stylua() {
   command -v stylua >/dev/null 2>&1 || return 77
-  stylua --check nvim/.config/nvim >/dev/null
+  stylua --check stow/full/nvim/.config/nvim >/dev/null
 }
 
 check_stow_dry_run() {
@@ -88,14 +88,14 @@ import subprocess, tempfile, tomllib
 with open("setup.toml", "rb") as f:
     packages = tomllib.load(f)["stow"]
 with tempfile.TemporaryDirectory() as target:
-    for directory, setup in [(".", "full"), ("lightweight", "minimal")]:
-        subprocess.run(["stow", "--no", "--no-folding", "-d", directory, "-t", target, *packages[setup]], check=True)
+    for directory, names in [("stow/full", packages["full"]), ("stow/minimal", packages["minimal"]), ("stow/shared", ["paper"])]:
+        subprocess.run(["stow", "--no", "--no-folding", "-d", directory, "-t", target, *names], check=True)
 PY
 }
 
 check_pi_install_sources() {
-  grep -q 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' dotfiles-cli/src/packages.rs &&
-    grep -q 'check(&mut pi()?)' dotfiles-cli/src/install/tools.rs
+  grep -q 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' tools/dotfiles-cli/src/packages.rs &&
+    grep -q 'check(&mut pi()?)' tools/dotfiles-cli/src/install/tools.rs
 }
 
 check_pi_config() {
@@ -104,7 +104,7 @@ check_pi_config() {
 import json
 from pathlib import Path
 
-root = Path("pi/.pi/agent")
+root = Path("stow/full/pi/.pi/agent")
 for name in ("settings.json", "keybindings.json", "hermes-memory-config.json"):
     if (root / name).is_symlink():
         raise SystemExit(f"{root / name} must be a regular file")
@@ -126,7 +126,7 @@ check_pi_resources() {
 import re
 from pathlib import Path
 
-agent_root = Path("pi/.pi/agent")
+agent_root = Path("stow/full/pi/.pi/agent")
 name_pattern = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 resource_pattern = re.compile(r"(?:\]\(|`)((?:references|scripts)/[A-Za-z0-9_./-]+)")
 
@@ -180,16 +180,16 @@ PY
 }
 
 check_pi_safeguards() {
-  git check-ignore -q pi/.pi/agent/auth.json || return 1
-  git check-ignore -q pi/.pi/agent/sessions/example.json || return 1
-  ! git ls-files --error-unmatch pi/.pi/agent/auth.json >/dev/null 2>&1 || return 1
-  grep -Fxq '^/\.pi/agent/auth\.json$' pi/.stow-local-ignore || return 1
-  grep -Fxq '^/\.pi/agent/sessions$' pi/.stow-local-ignore || return 1
+  git check-ignore -q stow/full/pi/.pi/agent/auth.json || return 1
+  git check-ignore -q stow/full/pi/.pi/agent/sessions/example.json || return 1
+  ! git ls-files --error-unmatch stow/full/pi/.pi/agent/auth.json >/dev/null 2>&1 || return 1
+  grep -Fxq '^/\.pi/agent/auth\.json$' stow/full/pi/.stow-local-ignore || return 1
+  grep -Fxq '^/\.pi/agent/sessions$' stow/full/pi/.stow-local-ignore || return 1
 }
 
 check_td_session_references() {
-  grep -q '@pi_session_id' td/src/agent/sessions.rs || return 1
-  grep -q '@pi_agent_name' fish/.config/fish/config.fish || return 1
+  grep -q '@pi_session_id' tools/td/src/agent/sessions.rs || return 1
+  grep -q '@pi_agent_name' stow/full/fish/.config/fish/config.fish || return 1
 }
 
 check_pi_offline() {
@@ -207,7 +207,7 @@ import json
 import sys
 from pathlib import Path
 
-settings = json.loads(Path("pi/.pi/agent/settings.json").read_text())
+settings = json.loads(Path("stow/full/pi/.pi/agent/settings.json").read_text())
 available = {tuple(line.split()[:2]) for line in sys.argv[1].splitlines() if len(line.split()) >= 2}
 required = set(settings.get("enabledModels", []))
 required.add(f"{settings['defaultProvider']}/{settings['defaultModel']}")

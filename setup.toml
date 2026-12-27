@@ -178,11 +178,10 @@ cask = ["mactex"]
 
 [stow]
 full = [
-  "bash", "bat", "bazel", "fish", "flightsystems", "git", "kitty", "nvim", "paper", "pi", "tmux", "visidata",
+  "bash", "bat", "bazel", "fish", "flightsystems", "git", "kitty", "nvim", "pi", "tmux", "visidata",
 ]
 
 minimal = [
-  # Paper comes from the repo root, not lightweight/.
   "fish", "nvim", "tmux",
 ]
 

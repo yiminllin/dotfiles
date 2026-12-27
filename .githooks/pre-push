@@ -18,17 +18,17 @@ fi
 
 PI_STATUS=0
 "$PI_BIN" --print --no-session "/skill:dotfile-documenter
-Inspect the pushed/local diff described below and update PLUGINS.md only if the documented plugin or installed-tool inventory changed. Do not edit any other file.
+Inspect the pushed/local diff described below and update docs/PLUGINS.md only if the documented plugin or installed-tool inventory changed. Do not edit any other file.
 
 Git pre-push remote name: $REMOTE_NAME
 Git pre-push remote URL: $REMOTE_URL
 Git pre-push updates (local-ref local-sha remote-ref remote-sha):
 $PUSH_UPDATES
 
-Finish with exactly one result line: DOTFILE_DOCUMENTER_RESULT=updated if you changed PLUGINS.md, or DOTFILE_DOCUMENTER_RESULT=unchanged if you did not." >"$PI_OUTPUT" || PI_STATUS=$?
+Finish with exactly one result line: DOTFILE_DOCUMENTER_RESULT=updated if you changed docs/PLUGINS.md, or DOTFILE_DOCUMENTER_RESULT=unchanged if you did not." >"$PI_OUTPUT" || PI_STATUS=$?
 
-if ! git diff --quiet -- PLUGINS.md; then
-  git add PLUGINS.md
+if ! git diff --quiet -- docs/PLUGINS.md; then
+  git add docs/PLUGINS.md
 fi
 
 if ((PI_STATUS != 0)); then
@@ -54,9 +54,9 @@ if [[ -z "$RESULT" ]]; then
   exit 1
 fi
 
-if ! git diff --cached --quiet -- PLUGINS.md; then
+if ! git diff --cached --quiet -- docs/PLUGINS.md; then
   cat >&2 <<'EOF'
-pre-push: PLUGINS.md was updated and staged.
+pre-push: docs/PLUGINS.md was updated and staged.
 Review the staged change, commit it, then push again.
 EOF
   exit 1

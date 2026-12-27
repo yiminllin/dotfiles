@@ -12,7 +12,9 @@ cd ~/dotfiles
 ./bootstrap          # Or ./bootstrap --minimal for a lightweight setup
 ```
 
-**Existing machine**
+If upgrading from before `stow/`, unstow the old packages and remove any old notes scheduler registration before updating. After updating, rerun `./bootstrap` for your profile.
+
+**Routine updates**
 
 ```sh
 cd ~/dotfiles
@@ -28,7 +30,7 @@ dotfiles doctor      # Check what needs fixing
 tmux attach
 ```
 
-Pick a task in [Desk](td/README.md), work with Pi, then [review the diff](nvim/.config/nvim/REVIEW.md) in the same workspace.
+Pick a task in [Desk](tools/td/README.md), work with Pi, then [review the diff](stow/full/nvim/.config/nvim/REVIEW.md) in the same workspace.
 
 ```text
 ╭─ Desk ─────────────────────────────────────────────────────────────────╮
@@ -83,9 +85,18 @@ Pick a task in [Desk](td/README.md), work with Pi, then [review the diff](nvim/.
 
 Run the tests in **shell**. If they pass and the diff looks right, return to **Desk** and mark the task done.
 
-For PRs, open a [Review task in td](td/README.md#task-agents) or inspect the stack with `git tree`.
+For PRs, open a [Review task in td](tools/td/README.md#task-agents) or inspect the stack with `git tree`.
 
 ## 3. Architecture
+
+| Directory | Contents |
+| --- | --- |
+| `stow/full/`, `stow/minimal/`, `stow/shared/` | Config packages for each profile and the shared Paper theme |
+| `tools/` | Rust tools, notes sync, and Pi memory tools |
+| `scripts/` | Setup and checks, plus stable helper paths for installed configs |
+| `hardware/` | Keyboard layouts and key remapping |
+| `docs/` | [Plugin inventory](docs/PLUGINS.md) and [retired tools](docs/GONE_BUT_NOT_FORGOTTEN.md) |
+| `local/` | Private tooling. Git ignores it. |
 
 | Where | What lives there | How it stays current |
 | --- | --- | --- |
@@ -95,4 +106,4 @@ For PRs, open a [Review task in td](td/README.md#task-agents) or inspect the sta
 | Each machine | Worktrees, running sessions and credentials | Local only |
 
 Each poll pulls all remote notes. No local changes or pending commits means no push.
-Fedora also runs a full sync and [memory consolidation](pi/.pi/agent/extensions/shared-knowledge/README.md#nightly-consolidation) at 03:00.
+Fedora also runs a full sync and [memory consolidation](stow/full/pi/.pi/agent/extensions/shared-knowledge/README.md#nightly-consolidation) at 03:00.

@@ -20,13 +20,13 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "td/target/debug/td"
-FINDER = ROOT / "tmux/.tmux/tmux-session-finder"
-SESSIONIZER = ROOT / "tmux/.tmux/tmux-sessionizer"
+BINARY = ROOT / "tools/td/target/debug/td"
+FINDER = ROOT / "stow/full/tmux/.tmux/tmux-session-finder"
+SESSIONIZER = ROOT / "stow/full/tmux/.tmux/tmux-sessionizer"
 
 
 @unittest.skipUnless(shutil.which("tmux") and shutil.which("fzf") and BINARY.exists(),
-                     "requires tmux, fzf, and cargo build --manifest-path td/Cargo.toml")
+                     "requires tmux, fzf, and cargo build --manifest-path tools/td/Cargo.toml")
 class AgentPopupTests(unittest.TestCase):
     def test_desk_height_follows_tallest_column(self):
         with tempfile.TemporaryDirectory() as home:
@@ -72,7 +72,7 @@ class AgentPopupTests(unittest.TestCase):
             (Path(git("rev-parse", "--absolute-git-dir", cwd=review_tree)) / "pi-review-head").write_text(head + "\n")
             (home / ".tmux/tmux-session-finder").symlink_to(FINDER)
             (home / ".tmux/tmux-sessionizer").symlink_to(SESSIONIZER)
-            (home / ".tmux/td-desk").symlink_to(ROOT / "tmux/.tmux/td-desk")
+            (home / ".tmux/td-desk").symlink_to(ROOT / "stow/full/tmux/.tmux/td-desk")
             scripts = {
                 "fd": "printf '/work/repo/.git\\n'",
                 "git": 'if test "$1" = --git-dir || test "$1" = remote || test "$2" = ' + shlex.quote(str(review_tree))
@@ -159,7 +159,7 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("-f", "/dev/null", "new-session", "-d", "-s", "test")
                 tmux("set-option", "-g", "default-shell", "/bin/bash")
                 tmux("set-option", "-s", "escape-time", "0")
-                config = (ROOT / "tmux/.tmux.conf").read_text()
+                config = (ROOT / "stow/full/tmux/.tmux.conf").read_text()
                 start = config.index("bind-key -N 'Open Desk")
                 end = config.index("\nbind-key g ", start)
                 (root / "td.conf").write_text(config[start:end] + "\n")
