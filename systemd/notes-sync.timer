@@ -2,7 +2,7 @@
 Description=Check for due notes sync and retry missed runs
 
 [Timer]
-OnCalendar=*-*-* *:00/15:00
+OnCalendar=*-*-* *:00/5:00
 Persistent=true
 
 [Install]

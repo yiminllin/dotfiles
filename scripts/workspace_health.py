@@ -59,14 +59,19 @@ def memory(paths, *, check_shared=True):
 
 def schedule(status, host, now):
     hours = [3, 8, 20] if host == sync.FEDORA else [8, 20]
-    # Allow one scheduler poll before reporting a missed run.
+    # Allow one missed fast poll and 15 minutes for full sync and Fedora maintenance.
     cutoff = now - timedelta(minutes=15)
+    deadlines = {
+        "last_fast_sync": now - timedelta(minutes=2 * sync.POLL_MINUTES),
+        "last_sync": datetime.fromisoformat(sync.due(cutoff, hours)),
+        "last_consolidation": datetime.fromisoformat(sync.due(cutoff, [3])),
+    }
     upcoming = next((h for h in hours if h > now.hour), hours[0])
     result = {"next": f"{upcoming:02}:00"}
-    for key, slots in (("last_sync", hours), ("last_consolidation", [3])):
+    for key, earliest in deadlines.items():
         try:
             stamp = datetime.fromisoformat(status.get(key))
-            recent = datetime.fromisoformat(sync.due(cutoff, slots)) <= stamp <= now
+            recent = earliest <= stamp <= now
         except (ValueError, TypeError):
             continue
         result[key] = {"time": stamp.isoformat(sep=" ", timespec="seconds"), "recent": recent}

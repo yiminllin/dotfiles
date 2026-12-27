@@ -90,7 +90,7 @@ case " $* " in
         fi ;;
 esac
 case " $* " in
-    *" clone "*|*" fetch "*|*" ls-remote "*) set -- -c "url.$HOME/seed.insteadOf=$URL" "$@" ;;
+    *" clone "*|*" fetch "*|*" ls-remote "*|*" push "*) set -- -c "url.$HOME/seed.insteadOf=$URL" "$@" ;;
 esac
 exec "$REAL_GIT" "$@"
 """,
@@ -176,6 +176,23 @@ fi""",
         self.seed()
         self.git(self.home, "clone", "-q", str(self.home / "seed"), "notes")
         self.git(self.notes, "remote", "set-url", "origin", "git@github.com:yiminllin/notes.git")
+
+    def test_manual_notes_sync(self):
+        self.existing_notes()
+        self.git(self.notes, "remote", "set-url", "origin", URL)
+        self.git(self.notes, "config", "user.name", "Test")
+        self.git(self.home / "seed", "config", "receive.denyCurrentBranch", "updateInstead")
+        cmd = [self.install[0], "sync", "notes"]
+        self.assertNotEqual(self.run_setup(*cmd, terminal=False), 0)
+        self.assertEqual(self.run_setup(*self.install, terminal=False), 0)
+        self.assertEqual(self.run_setup(*cmd, terminal=False), 0)
+        doc = self.notes / "docs/manual.md"
+        doc.parent.mkdir()
+        doc.write_text("full sync")
+        self.assertEqual(self.run_setup(*cmd, terminal=False), 0)
+        self.assertEqual((self.home / "seed/docs/manual.md").read_text(), "full sync")
+        self.git(self.notes, "remote", "set-url", "origin", "git@github.com:other/notes.git")
+        self.assertNotEqual(self.run_setup(*cmd, terminal=False), 0)
 
     def test_work_ssh_fallback(self):
         self.existing_notes()

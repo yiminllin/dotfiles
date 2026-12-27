@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 FEDORA = "home-fedora"
+POLL_MINUTES = 5
 SECRET = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|sk-|AKIA|ASIA)[\w-]{12,}"
     rb'|\b(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|authorization)["\']?\s*[:=]\s*["\']?[^\s"\'$]{5,}'
@@ -25,11 +26,15 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
+def fast_paths(host):
+    return (f"todo/{host}.jsonl", f"scratch/{host}.md")
+
+
 def eligible(path, host):
     parts = path.split("/")
     if any(p.startswith(".") or not p for p in parts):
         return False
-    if path in (f"todo/{host}.jsonl", f"scratch/{host}.md", "README.md", "template.md"):
+    if path in fast_paths(host) or path in ("README.md", "template.md"):
         return True
     if parts[0] == "pi-memory":
         if parts[1:3] == ["hosts", host]:
@@ -98,8 +103,8 @@ def rev(name):
     return git("rev-parse", "--verify", name).decode().strip()
 
 
-def paths(*args):
-    return {os.fsdecode(p) for p in git(*args, "-z").split(b"\0") if p}
+def paths(command, *args):
+    return {os.fsdecode(p) for p in git(command, "-z", *args).split(b"\0") if p}
 
 
 def diff(base, tip):
@@ -126,8 +131,9 @@ def check_repo():
     )
 
 
-def snapshot(host, head):
-    changed = paths("ls-files", "--modified", "--others", "--exclude-standard")
+def snapshot(host, head, *, full):
+    scope = [] if full else ["--", *fast_paths(host)]
+    changed = paths("ls-files", "--modified", "--others", "--exclude-standard", *scope)
     selected = {}
     for path in sorted(changed):
         if not eligible(path, host):
@@ -266,9 +272,9 @@ def fetch_remote(pending):
     return head, remote
 
 
-def sync(host, state, save):
+def sync(host, state, save, *, full=True):
     head, remote = fetch_remote(state.get("pending"))
-    local = snapshot(host, head)
+    local = snapshot(host, head, full=full)
     if local != head:
         save(pending=local)
     tip, copies = merge(local, remote, host)
@@ -279,7 +285,12 @@ def sync(host, state, save):
         save(pending=tip, conflicts=state.get("conflicts", []) + copies)
     if tip != remote:
         git("push", "origin", f"{tip}:refs/heads/main")
-    save(pending=None, last_sync=datetime.now().isoformat(timespec="seconds"))
+    stamp = datetime.now().isoformat(timespec="seconds")
+    # A full sync also covers tasks. Older status files only have last_sync.
+    if full:
+        save(pending=None, last_fast_sync=stamp, last_sync=stamp)
+    else:
+        save(pending=None, last_fast_sync=stamp)
 
 
 def due(now, hours):
@@ -290,7 +301,7 @@ def due(now, hours):
     ).isoformat()
 
 
-def tick(home, host, folder):
+def tick(home, host, folder, *, force=False):
     now = datetime.now()
     status = folder / "status.json"
     state = json.loads(status.read_text()) if status.exists() else {}
@@ -303,12 +314,14 @@ def tick(home, host, folder):
 
     slot = due(now, [8, 20])
     night = due(now, [3])
-    maintain = host == FEDORA and state.get("night", "") < night
-    if not maintain and state.get("slot", "") >= slot:
+    maintain = not force and host == FEDORA and state.get("night", "") < night
+    full = force or maintain or state.get("slot", "") < slot
+    interval = now.replace(minute=now.minute - now.minute % POLL_MINUTES, second=0, microsecond=0)
+    if not full and interval.isoformat() <= state.get("last_fast_sync", "") <= now.isoformat():
         return
     try:
         os.chdir(home / "notes")
-        sync(host, state, save)
+        sync(host, state, save, full=full)
         if maintain:
             import consolidate_memory
 
@@ -329,7 +342,9 @@ def main():
     home = Path.home()
     config = home / ".config/dotfiles"
     enabled = config / "notes-sync"
+    force = sys.argv[1:] == ["--now"]
     if not enabled.is_file():
+        require(not force, "Notes sync is not configured. Run dotfiles install notes.")
         return
     os.environ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
     host = (config / "host").read_text().strip()
@@ -348,26 +363,45 @@ def main():
     )
     folder = home / ".local/state/notes-sync" / host
     folder.mkdir(parents=True, exist_ok=True)
-    watch = "--watch" in sys.argv
-    with (folder / "lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        while (
+
+    def configured():
+        return (
             enabled.is_file()
             and enabled.read_text().strip() == host
             and (config / "host").read_text().strip() == host
-        ):
+        )
+
+    def once():
+        with (folder / "lock").open("a") as lock:
             try:
-                tick(home, host, folder)
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                require(not force, "Notes sync is busy. Retry after the current run.")
+                return
+            if configured():
+                tick(home, host, folder, force=force)
+            else:
+                require(not force, "Notes sync is disabled or the host does not match.")
+
+    if "--watch" not in sys.argv:
+        return once()
+
+    # Only one watcher, but allow manual sync between ticks.
+    with (folder / "watch.lock").open("a") as watcher:
+        try:
+            fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        while configured():
+            try:
+                once()
             except Exception:
-                if not watch:
-                    raise
-            if not watch:
-                break
-            time.sleep(900)
+                pass  # tick records the error for doctor. Retry next poll.
+            time.sleep(POLL_MINUTES * 60)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None

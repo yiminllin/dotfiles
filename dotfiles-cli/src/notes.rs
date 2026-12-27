@@ -119,6 +119,19 @@ fn supported(platform: &Platform, name: &str) -> Result<bool> {
     Ok(true)
 }
 
+pub fn sync_now(runner: &Runner, platform: &Platform) -> Result<()> {
+    let home = &platform.home;
+    let host = host::current(home)?.ok_or("Set the dotfiles host first")?;
+    if !supported(platform, &host)? || !home.join(".config/dotfiles/notes-sync").is_file() {
+        return Err("Check the host and enable notes sync with dotfiles install notes".into());
+    }
+    validate(&home.join("notes"))?;
+    runner.progress.syncing("Syncing notes");
+    runner.check(&mut cmd("python3 -B scripts/notes_sync.py --now"))?;
+    runner.progress.done("Notes", "synced");
+    Ok(())
+}
+
 // Prepare before Stow creates the host's memory directory. Enable only after installation.
 pub fn prepare(runner: &Runner, platform: &Platform, full: bool) -> Result<Option<String>> {
     let home = &platform.home;

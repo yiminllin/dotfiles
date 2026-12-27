@@ -139,8 +139,32 @@ class NotesSync(unittest.TestCase):
                 ns.fcntl.flock(lock, ns.fcntl.LOCK_EX)
                 ns.main()
                 self.assertFalse(status.exists())
+                with patch("sys.argv", ["notes_sync.py", "--now"]), self.assertRaisesRegex(
+                    RuntimeError, "busy"
+                ):
+                    ns.main()
             ns.main()
             self.assertIsNone(json.loads(status.read_text())["error"])
+
+    def test_manual_sync_between_watch_ticks(self):
+        config = self.home / ".config/dotfiles"
+        config.mkdir(parents=True)
+        (config / "host").write_text("work-fs")
+        (config / "notes-sync").write_text("work-fs")
+
+        def between_ticks(seconds):
+            self.assertEqual(seconds, 300)
+            self.doc.write_text("manual")
+            with patch("sys.argv", ["notes_sync.py", "--now"]):
+                ns.main()
+            self.assertEqual(ns.git("show", "origin/main:" + str(self.doc)), b"manual")
+            (config / "notes-sync").write_text("disabled")
+
+        with patch.dict(os.environ, DOTFILES_HOST="work-fs"), patch(
+            "sys.argv", ["notes_sync.py", "--watch"]
+        ), patch.object(ns.time, "sleep", side_effect=between_ticks) as sleep:
+            ns.main()
+            sleep.assert_called_once()
 
     def test_schedule(self):
         self.assertEqual(
@@ -150,7 +174,7 @@ class NotesSync(unittest.TestCase):
             ns.due(datetime(2026, 1, 1, 8), [8, 20]), "2026-01-01T08:00:00"
         )
         with patch("consolidate_memory.main", return_value=False) as model, patch.object(
-            ns, "sync"
+            ns, "sync", wraps=ns.sync
         ) as sync:
             for host in ["work-fs", "home-mac", "work-mac", ns.FEDORA]:
                 folder = self.home / host
@@ -159,6 +183,51 @@ class NotesSync(unittest.TestCase):
                     ns.tick(self.home, host, folder)
                 self.assertEqual(model.call_count, int(host == ns.FEDORA))
             self.assertEqual(sync.call_count, 4)
+            ns.tick(self.home, ns.FEDORA, self.home / ns.FEDORA, force=True)
+            self.assertEqual(sync.call_count, 5)
+            model.assert_called_once()
+
+    def test_fast_ticks_pull_everything_but_publish_only_tasks_and_scratch(self):
+        folder = self.home / "state"
+        folder.mkdir()
+        status = folder / "status.json"
+        host = "work-fs"
+
+        def tick(hour, minute):
+            with patch.object(ns, "datetime") as clock:
+                clock.now.return_value = datetime(2026, 1, 2, hour, minute)
+                ns.tick(self.home, host, folder)
+            return json.loads(status.read_text())
+
+        first = tick(8, 0)
+        self.remote("remote document")
+        files = {
+            "todo/work-fs.jsonl": "{}\n",
+            "scratch/work-fs.md": "mine",
+            "todo/work-mac.jsonl": "{}\n",
+            "docs/later.md": "draft",
+            "pi-memory/hosts/work-fs/MEMORY.md": "lesson",
+        }
+        for name, data in files.items():
+            path = Path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        fast = tick(8, 5)
+        self.assertEqual(self.doc.read_text(), "remote document")
+        self.assertEqual(fast["last_sync"], first["last_sync"])
+        self.assertNotEqual(fast["last_fast_sync"], first["last_fast_sync"])
+        self.assertEqual(ns.paths("ls-files") - {str(self.doc)}, set(ns.fast_paths(host)))
+        self.assertEqual(ns.rev("HEAD"), ns.rev("origin/main"))
+        with patch.object(ns, "git", wraps=ns.git) as git:
+            tick(8, 6)
+            tick(8, 10)
+            commands = [call.args[0] for call in git.call_args_list]
+            self.assertEqual(commands.count("fetch"), 1)
+            self.assertNotIn("commit", commands)
+            self.assertNotIn("push", commands)
+        full = tick(20, 0)
+        self.assertNotEqual(full["last_sync"], first["last_sync"])
+        self.assertEqual(ns.paths("ls-files") - {str(self.doc)}, set(files) - {"todo/work-mac.jsonl"})
 
     def test_fedora_publishes_and_another_host_can_review(self):
         host = ns.FEDORA
@@ -219,12 +288,17 @@ class NotesSync(unittest.TestCase):
             self.assertIsNone(json.loads(status.read_text())["error"])
 
     def test_doctor_uses_last_success_and_allows_one_poll(self):
-        state = {"last_sync": "2026-01-01T20:05:00", "error": "git fetch failed"}
+        state = {"last_sync": "2026-01-01T20:05:00", "last_fast_sync": "2026-01-02T08:05:00"}
         for minute in (14, 16):
             now = datetime(2026, 1, 2, 8, minute)
             result = workspace_health.schedule(state, "work-mac", now)
             self.assertEqual(result["last_sync"]["recent"], minute == 14)
+            self.assertEqual(result["last_fast_sync"]["recent"], minute == 14)
             self.assertEqual(result["next"], "20:00")
+        state["last_fast_sync"] = "2026-01-02T08:15:00"
+        result = workspace_health.schedule(state, "work-mac", now)
+        self.assertTrue(result["last_fast_sync"]["recent"])
+        self.assertFalse(result["last_sync"]["recent"])
         now = datetime(2026, 1, 2, 4)
         self.assertTrue(workspace_health.schedule(state, "work-fs", now)["last_sync"]["recent"])
         self.assertFalse(workspace_health.schedule(state, ns.FEDORA, now)["last_sync"]["recent"])

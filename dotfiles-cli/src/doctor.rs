@@ -207,7 +207,8 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
         report.detail("→ Check the fetch and push destinations for origin");
     }
     for (key, label) in [
-        ("last_sync", "Last successful sync"),
+        ("last_fast_sync", "Tasks and scratchpad"),
+        ("last_sync", "Last full sync"),
         ("last_consolidation", "Last proposal check"),
     ] {
         if key == "last_consolidation" && scheduler != Scheduler::Systemd {
@@ -224,7 +225,7 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
         }
     }
     if let Some(next) = state["next"].as_str() {
-        report.info("Next scheduled sync", next);
+        report.info("Next full sync", next);
     }
     if let Some(error) = state["error"].as_str() {
         report.check("Last run", false, error);

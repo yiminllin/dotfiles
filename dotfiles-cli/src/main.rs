@@ -22,7 +22,7 @@ use packages::Platform;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const USAGE: &str =
-    "usage: dotfiles doctor | restow [pi] | install [--minimal] [--host NAME] | install notes | install GROUP | update | sync";
+    "usage: dotfiles doctor | restow [pi] | install [--minimal] [--host NAME] | install notes | install GROUP | update | sync [notes]";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Setup {
@@ -74,6 +74,10 @@ fn execute() -> Result<ExitCode> {
     };
     if args == ["sync"] {
         return sync::run(&runner, &platform);
+    }
+    if args == ["sync", "notes"] {
+        notes::sync_now(&runner, &platform)?;
+        return Ok(ExitCode::SUCCESS);
     }
     let manifest = Manifest::load()?;
     match args.as_slice() {

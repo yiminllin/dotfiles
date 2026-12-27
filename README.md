@@ -17,6 +17,7 @@ cd ~/dotfiles
 ```sh
 cd ~/dotfiles
 dotfiles sync        # Get the latest config and tools, including the CLI
+dotfiles sync notes  # Sync all eligible notes now, without running consolidation
 dotfiles update      # Upgrade external packages (full setup only)
 dotfiles doctor      # Check what needs fixing
 ```
@@ -89,5 +90,9 @@ For PRs, open a [Review task in td](td/README.md#task-agents) or inspect the sta
 | Where | What lives there | How it stays current |
 | --- | --- | --- |
 | `~/dotfiles` | Configuration and tools | `dotfiles sync` |
-| `~/notes` | Tasks, scratchpads, documents and Pi memory | Automatic sync on configured machines |
+| `~/notes` | Tasks and scratchpads | Every 5 minutes |
+| `~/notes` | Documents, reviews and Pi memory | Publish at 08:00 and 20:00 local time |
 | Each machine | Worktrees, running sessions and credentials | Local only |
+
+Each poll pulls all remote notes. No local changes or pending commits means no push.
+Fedora also runs a full sync and [memory consolidation](pi/.pi/agent/extensions/shared-knowledge/README.md#nightly-consolidation) at 03:00.
