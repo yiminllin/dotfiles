@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -16,10 +17,10 @@ URL = "https://github.com/yiminllin/notes.git"
 class Bootstrap(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        target = ROOT / "dotfiles-cli/target"
+        target = ROOT / "tools/dotfiles-cli/target"
         subprocess.run(
             ["cargo", "build", "--offline", "--locked", "--target-dir", target],
-            cwd=ROOT / "dotfiles-cli",
+            cwd=ROOT / "tools/dotfiles-cli",
             check=True,
         )
         cls.install = (target / "debug/dotfiles", "install", "notes")
@@ -31,7 +32,7 @@ class Bootstrap(unittest.TestCase):
         self.notes = self.home / "notes"
         self.repo = self.home / "dotfiles"
         self.repo.mkdir()
-        for name in ("dotfiles-cli", "scripts", "setup.toml", "launchd"):
+        for name in ("tools", "scripts", "setup.toml"):
             (self.repo / name).symlink_to(ROOT / name)
         self.env = dict(
             HOME=tmp.name,
@@ -265,9 +266,9 @@ fi""",
     def test_restow_pi_import(self):
         self.existing_notes()
         self.git(self.notes, "remote", "set-url", "origin", URL)
-        package = self.repo / "pi"
+        package = self.repo / "stow/full/pi"
         (package / ".pi/agent").mkdir(parents=True)
-        shutil.copy(ROOT / "pi/.stow-local-ignore", package)
+        shutil.copy(ROOT / "stow/full/pi/.stow-local-ignore", package)
         (package / ".pi/agent/APPEND_SYSTEM.md").touch()
         host = self.env["DOTFILES_HOST"]
         relative = Path("pi-memory/hosts") / host / "projects/demo/MEMORY.md"
@@ -301,15 +302,44 @@ fi""",
         self.assertFalse((self.home / ".config/dotfiles/notes-sync").exists())
         self.assertFalse((self.home / "signed-in").exists())
 
+    def check_restow_layout(self, profile):
+        shutil.copytree(ROOT / "stow", self.repo / "stow")
+        packages = tomllib.loads((self.repo / "setup.toml").read_text())["stow"][profile]
+        (self.home / ".config").mkdir()
+        keep = self.home / ".config/custom-file"
+        keep.write_text("keep")
+        for name in packages:
+            if name != "tmux":
+                flags = ["--no-folding"] if name in {"fish", "pi"} else []
+                subprocess.run(
+                    ["stow", *flags, "-d", self.repo / "stow" / profile, "-t", self.home, name],
+                    check=True,
+                )
+        for _ in range(2):
+            self.assertEqual(self.run_setup(self.install[0], "restow", terminal=False), 0)
+            self.assertEqual((self.home / ".tmux.conf").resolve(), self.repo / "stow" / profile / "tmux/.tmux.conf")
+            self.assertEqual((self.home / ".config/paper/fish.fish").resolve(), self.repo / "stow/shared/paper/.config/paper/fish.fish")
+            self.assertEqual(keep.read_text(), "keep")
+
+    @unittest.skipUnless(shutil.which("stow"), "requires GNU Stow")
+    def test_restow_full_layout(self):
+        self.existing_notes()
+        self.stub("pgrep", "exit 1")
+        self.check_restow_layout("full")
+
+    @unittest.skipUnless(shutil.which("stow"), "requires GNU Stow")
+    def test_restow_minimal_layout(self):
+        self.check_restow_layout("minimal")
+
     def test_sync_restarts_once_and_skips_unchanged_cli(self):
         # Minimal sync needs only the CLI. Simulate an install using the test binary.
         self.env["TEST_CLI"] = str(self.install[0])
         for package, file in (
-            ("lightweight/nvim", ".config/nvim/init.lua"),
-            ("lightweight/nvim", ".config/nvim/nvim-pack-lock.json"),
-            ("lightweight/fish", ".config/fish/config.fish"),
-            ("lightweight/tmux", ".tmux.conf"),
-            ("paper", ".config/paper/fish.fish"),
+            ("stow/minimal/nvim", ".config/nvim/init.lua"),
+            ("stow/minimal/nvim", ".config/nvim/nvim-pack-lock.json"),
+            ("stow/minimal/fish", ".config/fish/config.fish"),
+            ("stow/minimal/tmux", ".tmux.conf"),
+            ("stow/shared/paper", ".config/paper/fish.fish"),
         ):
             source = self.repo / package / file
             source.parent.mkdir(exist_ok=True, parents=True)
@@ -318,7 +348,7 @@ fi""",
             target.parent.mkdir(exist_ok=True, parents=True)
             target.symlink_to(source)
         for file in ("icons.rs", ".config/paper/icons.json", ".config/paper/colors.json"):
-            (self.repo / "paper" / file).touch()
+            (self.repo / "stow/shared/paper" / file).touch()
         for tool in ("stow", "nvim", "fish", "fzf", "rg"):
             self.stub(tool, "exit 0")
         self.stub("git", 'case $1 in pull) echo pull >> "$HOME/events";; rev-list) echo 0;; esac')
@@ -339,7 +369,7 @@ esac""")
 
         sync(["pull", "install"])
         sync(["pull"])
-        (self.repo / "paper/icons.rs").write_text("// changed")
+        (self.repo / "stow/shared/paper/icons.rs").write_text("// changed")
         sync(["pull", "install"])
         (self.home / ".local/bin/dotfiles").unlink()
         sync(["pull", "install"])

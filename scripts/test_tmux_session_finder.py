@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "tmux/.tmux/tmux-session-finder"
+SOURCE = Path(__file__).resolve().parents[1] / "stow/full/tmux/.tmux/tmux-session-finder"
 
 
 class SessionFinderTests(unittest.TestCase):

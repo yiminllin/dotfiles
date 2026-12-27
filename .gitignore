@@ -1,19 +1,22 @@
 # Dotfiles .gitignore
 
+# Private tools and skills
+/local/
+
 # Sensitive Information
 # Personal API keys and tokens
-pi/.pi/agent/auth.json
-pi/.pi/agent/sessions/
+**/pi/.pi/agent/auth.json
+**/pi/.pi/agent/sessions/
 # Pi runtime data and installed packages
-pi/.pi/agent/fff/
-pi/.pi/agent/git/
-pi/.pi/agent/models-store.json
-pi/.pi/agent/npm/
-pi/.pi/agent/pi-web-access/
-pi/.pi/agent/.pi-memory-backup-*/
+**/pi/.pi/agent/fff/
+**/pi/.pi/agent/git/
+**/pi/.pi/agent/models-store.json
+**/pi/.pi/agent/npm/
+**/pi/.pi/agent/pi-web-access/
+**/pi/.pi/agent/.pi-memory-backup-*/
 # Local memory link and migration backups
-pi/.pi/agent/projects-memory
-pi/.pi/agent/.projects-memory-before-notes-*
+**/pi/.pi/agent/projects-memory
+**/pi/.pi/agent/.projects-memory-before-notes-*
 # SSH and private authentication keys
 **/id_*
 # Cryptographic key files
@@ -25,40 +28,39 @@ pi/.pi/agent/.projects-memory-before-notes-*
 # Legacy lockfiles left behind by lazy.nvim; track nvim-pack-lock.json.
 **/lazy-lock.json
 # Vim file history
-nvim/.config/nvim/.netrwhist
+**/nvim/.config/nvim/.netrwhist
 # Application and error logs
 **/*.log
 
 # Fish Shell Runtime Data 
 # Fish shell runtime variables
-fish/.config/fish/fish_variables
+**/fish/.config/fish/fish_variables
 # Shell command history
-fish/.config/fish/fish_history
+**/fish/.config/fish/fish_history
 # Fish daemon configuration files
-fish/.config/fish/fishd.*
+**/fish/.config/fish/fishd.*
 # Temporary or generated plugin files
-fish/.config/fish/fish_plugins.lock
+**/fish/.config/fish/fish_plugins.lock
 # Local plugin installations
-fish/.config/fish/plugins/
+**/fish/.config/fish/plugins/
 # Completions cache
-fish/.config/fish/completions/*.cache
+**/fish/.config/fish/completions/*.cache
 # Generated function caches
-fish/.config/fish/functions/*.cache
+**/fish/.config/fish/functions/*.cache
 # Local environment-specific configurations
-fish/.config/fish/*.local
+**/fish/.config/fish/*.local
 # FZF generated Fish functions
-fish/.config/fish/functions/_fzf_*.fish
+**/fish/.config/fish/functions/_fzf_*.fish
 # Fish auto generated functions from installation
-fish/.config/fish/functions/fisher.fish
-fish/.config/fish/functions/fzf_configure_bindings.fish
-fish/.config/fish/conf.d/fzf.fish
-fish/.config/fish/conf.d/fish_frozen_key_bindings.fish
-lightweight/fish/.config/fish/conf.d/fish_frozen_key_bindings.fish
-fish/.config/fish/completions/fisher.fish
-fish/.config/fish/completions/fzf_configure_bindings.fish
+**/fish/.config/fish/functions/fisher.fish
+**/fish/.config/fish/functions/fzf_configure_bindings.fish
+**/fish/.config/fish/conf.d/fzf.fish
+**/fish/.config/fish/conf.d/fish_frozen_key_bindings.fish
+**/fish/.config/fish/completions/fisher.fish
+**/fish/.config/fish/completions/fzf_configure_bindings.fish
 
 # Tmux plugins
-tmux/.tmux/plugins/
+**/tmux/.tmux/plugins/
 
 # macOS System Files 
 # macOS Finder metadata
@@ -122,7 +124,7 @@ venv/
 .Trashes
 
 # Pi runtime logs
-pi/.pi/agent/extensions/**/logs/
+**/pi/.pi/agent/extensions/**/logs/
 
 # Pi project-local runtime artifacts
 /.pi/
