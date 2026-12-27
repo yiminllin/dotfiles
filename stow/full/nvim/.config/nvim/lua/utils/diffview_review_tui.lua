@@ -224,6 +224,16 @@ local function current_server()
   return running[vim.t.review_first_pass_owner or vim.api.nvim_get_current_tabpage()]
 end
 
+function M.refresh_header(view)
+  local server = running[view.tabpage]
+  if server and server.win and vim.api.nvim_win_is_valid(server.win) then
+    -- The terminal cannot poll while Git runs. Paint its Neovim header directly.
+    server.refreshing = view.review_refreshing or view.review_outdated
+    server.refresh_indicators(true)
+    vim.cmd.redraw()
+  end
+end
+
 function M.close_inline()
   return inline.close(current_server())
 end
@@ -339,6 +349,22 @@ function M.reopen(tab, route)
   return dock(server, target, route)
 end
 
+function M.server(view)
+  return running[view.tabpage]
+end
+
+function M.restore(view, location)
+  local server = running[view.tabpage]
+  if not server then return end
+  if location.thread then
+    server.positions = { [location.thread] = location.position }
+    M.reopen(view.tabpage, { mode = "read_thread", id = location.thread })
+  elseif location.selection then
+    local mode = location.selection:match("^thread:") and "threads" or "guide"
+    M.reopen(view.tabpage, { mode = mode, id = location.selection, stay_in_code = not location.dock })
+  end
+end
+
 function M.open(tab, handler, dispose, route, balance)
   if running[tab] then
     return M.reopen(tab, route)
@@ -389,6 +415,7 @@ function M.open(tab, handler, dispose, route, balance)
     if request.op == "guide_inline" and vim.api.nvim_get_current_win() ~= server.win then
       return nil, "Focus the Guide first"
     end
+    if request.op == "snapshot" and type(request.id) == "string" then server.selection = request.id end
     local data, reason = handler(request)
     if data and request.op == "guide_inline" then
       server.guide_box = request.guide_box
@@ -491,7 +518,9 @@ function M.session(ctx, actions)
   local format = require("utils.diffview_review_format")
   local key = ctx.base_oid .. ".." .. ctx.head_oid
   local tab = ctx.view.tabpage
-  local commits, patch, range_patch, workspace, selection
+  local commits, patch, workspace, selection
+  local range_patch = ctx.view.review_range
+  ctx.view.review_range = nil
   local range_views = {}
   local targets, conversations, scroll_folds = {}, {}, {}
   local pending_preview
@@ -690,7 +719,7 @@ function M.session(ctx, actions)
       end
     end
     for _, hunk in ipairs(file) do
-      if row <= hunk.last then return row, catalog.rows, hunk.id end
+      if row <= hunk.last then return catalog.line_counts[row], catalog.line_counts[catalog.rows], hunk.id end
     end
   end
 
@@ -710,11 +739,19 @@ function M.session(ctx, actions)
       first_pass = {},
       scope = ctx.view.review_scope and ctx.view.review_scope.enabled and "Phoenix" or "All",
     }
-    local update = require("utils.diffview_review_agent").guide_status(ctx.state_path)
+    local update = require("utils.diffview_review_agent").guide_status(ctx.state_path, ctx.view.review_guide_request)
     local matching_update = update and update.base_oid == ctx.base_oid and update.head_oid == ctx.head_oid
-    data.guide_status = guide and "idle" or "missing"
-    if matching_update then
-      data.guide_status = update.error == "Guide update was cancelled" and "cancelled" or update.status
+    local guide_path = ctx.tui_guide and ctx.tui_guide.path
+    local status = matching_update and update.status
+    if ctx.view.review_refreshing or ctx.view.review_outdated or ctx.view.review_guide_waiting
+      or status == "queued" or status == "running" then
+      data.updating = true
+    elseif not ctx.view.review_guide_unavailable and status ~= "failed" and status ~= "cancelled" then
+      if guide or not guide_path then
+        data.updating = false
+      elseif ctx.tui_guide.auto_guide then
+        data.updating = true
+      end
     end
     targets, conversations = {}, {}
     local function add(view, id, label, detail, indent, target, viewed)
@@ -732,7 +769,26 @@ function M.session(ctx, actions)
           "**After:** " .. guide.behavior_change.after,
           "",
         }
-      or { "Generate the guide in Neovim to see review sections." }
+      or { "Press u to generate the Guide." }
+    -- Old anchors are unsafe. Keep only the previous prose in the Overview.
+    local cache = require("utils.diffview_review_guide").cache
+    local old = not guide and cache and cache.path == guide_path and cache.previous
+    if old then
+      overview = { "**Out of date** · Previous Guide at " .. tostring(old.context.head_oid):sub(1, 8), "", old.summary }
+      markdown_group(overview, "Previous review flow", old.diagram, true)
+      for _, section in ipairs(old.chunks) do
+        if type(section) == "table" and type(section.title) == "string" and type(section.summary) == "string" then
+          vim.list_extend(overview, { "", "## " .. section.title, section.summary })
+        end
+      end
+    end
+    if ctx.tui_guide and ctx.tui_guide.auto_guide then
+      local usage = require("utils.diffview_review_agent").guide_usage(ctx.state_path)
+      if usage then
+        local cost = usage.cost > 0 and (" · ~$%.4f"):format(usage.cost) or ""
+        vim.list_extend(overview, { "", ("Guide usage · %d requests · %d tokens%s"):format(usage.requests, usage.tokens, cost) })
+      end
+    end
     add("guide", "overview", "Overview", overview)
     data.guide[1].section_pos = 0
     if matching_update and update.error then
@@ -768,6 +824,13 @@ function M.session(ctx, actions)
       active_hunk = semantic and actions.current_hunk()
     end
     local range = commit_open and commit_open.key == "range" and workspace.patch
+    local recent = ctx.view.review_recent or {}
+    local inventory = range and range.hunk_landing
+      or (not commit_open and semantic and semantic.catalog and semantic.catalog.by_id)
+    data.recent_count = 0
+    for id in pairs(recent) do
+      if inventory and inventory[id] then data.recent_count = data.recent_count + 1 end
+    end
     local function scroll_hunk(row, id, section)
       local start = range.hunk_landing[id]
       if not start then return end
@@ -904,6 +967,7 @@ function M.session(ctx, actions)
           )
           local row = data.guide[#data.guide]
           row.parent, row.current = heading.id, active_hunk == hunk.id
+          if recent[hunk.id] then row.recent, heading.recent, section.recent = true, true, true end
           row.section_pos = chunk.number
           if range and scroll_line then
             row.path = source.path
@@ -928,6 +992,16 @@ function M.session(ctx, actions)
         end
       end
     end
+    if not commit_open and semantic and semantic.catalog and not semantic.plan then
+      for _, hunk in ipairs(semantic.visible(semantic.catalog)) do
+        if recent[hunk.id] then
+          local source = chunks.jump_source(hunk, semantic.catalog)
+          local label = source.path .. (source.line and (":" .. source.line) or "")
+          add("guide", "hunk:" .. hunk.id, label, { label, hunk.header }, 0, source, false)
+          data.guide[#data.guide].recent = true
+        end
+      end
+    end
     if commit_open then
       data.scrollview = true
       if range and scroll_line and #data.section_rail == 0 then
@@ -943,6 +1017,7 @@ function M.session(ctx, actions)
             add("guide", "hunk:" .. id, title, {}, 1, { hunk_id = id }, state.read_hunks[id] == true)
             local row = data.guide[#data.guide]
             row.path = file.path
+            row.recent = recent[id]
             scroll_hunk(row, id)
             row.current = active_hunk == id
             if row.current then data.guide_cursor = row.id end
@@ -967,6 +1042,7 @@ function M.session(ctx, actions)
             add("guide", "file:" .. item.path, item.status .. " " .. (preview and preview.icon .. " " or "") .. item.name,
               { item.path }, depth, { file_row = item.row, file = item }, viewed)
             local row = data.guide[#data.guide]
+            row.recent = range and vim.iter(item.hunks):any(function(id) return recent[id] end)
             row.current = active_file and active_file.path == item.path or false
             if row.current then row.distance = 0 end
           end
@@ -1018,6 +1094,7 @@ function M.session(ctx, actions)
       end
     end
     local thread_order = {}
+    local service = #all > 0 and require("utils.diffview_review_agent").service(ctx.state_path)
     for index, comment in ipairs(all) do
       local guide_note = comment.guide_row ~= nil
       local status = format.comment_status_text(comment)
@@ -1053,18 +1130,27 @@ function M.session(ctx, actions)
       end
       add("threads", id, label, detail, 0, target)
       local row = data.threads[#data.threads]
-      row.messages = threads.messages(comment)
+      local offline = (comment.agent_status == "pending" or comment.agent_status == "running")
+        and (not service or service.threads == false)
+      local display = offline and vim.tbl_extend("force", comment, { agent_status = "unavailable" }) or comment
+      row.messages = threads.messages(display)
       row.unread = format.unread_count(comment)
       row.message_count = 1 + #(comment.replies or {})
       for i = 1, row.message_count do
         row.messages[i].unread = format.message_unread(comment, i)
       end
       row.preview = format.thread_summary(comment, 120)
+      local last = comment.replies and comment.replies[#comment.replies]
+      row.changes = last and last.changes
+      if comment.review_status ~= "Done" then
+        if comment.agent_status == "completed" then row.preview = "Answered · " .. row.preview end
+        if display.agent_status == "unavailable" then row.preview = "Offline · " .. row.preview end
+      end
       row.kind = format.thread_kind(comment)
       row.path = guide_note and "Guide" or comment.file
       row.line, row.end_line = target.line, target.end_line
       row.side = target.side
-      row.state = format.thread_state(comment)
+      row.state = format.thread_state(display)
       row.replyable = can_reply(comment) or false
       row.guide_note = guide_note
       row.guide_row = comment.guide_row
@@ -1148,15 +1234,12 @@ function M.session(ctx, actions)
       server.progress = indicators.progress(semantic and semantic.catalog, state, data)
       local progress = server.progress
       local function follow_cursor(win, line)
-        local position, total, hunk = cursor_position(semantic and semantic.catalog, win, line)
-        if not position or total == 0 then return end
+        local catalog = semantic and semantic.catalog
+        local position, total, hunk = cursor_position(catalog, win, line)
+        if not position then return end
         local plan = semantic and semantic.plan
         local section = plan and plan.by_id[plan.owner[hunk] or semantic.active]
         if section and (not line or workspace.patch == range_patch) then activate(progress, section) end
-        progress.in_section = not line and section ~= nil
-        if progress.in_section then
-          position, total = plan.hunk_index[hunk], #section.hunks
-        end
         progress.position = { position, total }
       end
       follow_cursor(server.source or ctx.view.review_source_win, scroll_line)
@@ -1316,6 +1399,36 @@ function M.session(ctx, actions)
     return actions.jump({ chunk_id = section.id }, state, nil, on_open)
   end
 
+  local function step_recent(direction)
+    local state = actions.load()
+    local semantic = ctx.view.review_chunks
+    local scroll = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
+    if scroll and workspace.patch.commit.key ~= "range" then
+      return vim.notify("Switch to All changes to navigate recent edits")
+    end
+    local current = scroll and select(2, scroll_source()) or actions.current_hunk()
+    local hunks = semantic and semantic.catalog and semantic.visible(semantic.catalog) or {}
+    local start = direction > 0 and 0 or 1
+    for i, hunk in ipairs(hunks) do
+      if hunk.id == current then start = i end
+    end
+    for n = 1, #hunks do
+      local hunk = hunks[(start - 1 + n * direction) % #hunks + 1]
+      if (ctx.view.review_recent or {})[hunk.id] then
+        local target = chunks.jump_source(hunk, semantic.catalog)
+        if scroll then
+          first.focus(workspace, target.side, workspace.patch.hunk_landing[hunk.id])
+        elseif semantic.plan then
+          actions.jump({ chunk_id = semantic.plan.owner[hunk.id], hunk_id = hunk.id }, state)
+        else
+          actions.jump(target, state)
+        end
+        return
+      end
+    end
+    vim.notify("No recent hunks in this review scope")
+  end
+
   local function step_section(direction, count, state)
     pending_preview = nil
     count = count or vim.v.count1
@@ -1468,6 +1581,7 @@ function M.session(ctx, actions)
     then
       return nil, "This pinned Diffview review is no longer open"
     end
+    ctx.view.review_step_recent = step_recent
     ctx.view.review_step_section = step_section
     ctx.view.review_action = review_action
     if request.op == "clear_preview" then
@@ -1497,6 +1611,8 @@ function M.session(ctx, actions)
           first.focus(workspace, side, row, true)
           remove_preview = indicators.preview(workspace.wins, workspace.side, row, last, true)
           sync_cursor(running[tab])
+        elseif target.path and request.id:match("^hunk:") and current_tab == tab then
+          actions.jump(target, actions.load(), true)
         elseif target.chunk_id and current_tab == tab then
           actions.jump(target, actions.load(), true, function(win)
             if pending_preview ~= ticket then return end
@@ -1538,6 +1654,11 @@ function M.session(ctx, actions)
     end
     local state, guide = actions.load()
     if request.op == "toggle_view" then return toggle_view(state) end
+    if request.op == "retry_guide" then
+      if not actions.retry_guide() then return nil, "Guide unavailable or already updating" end
+      ctx.view.review_guide_waiting = nil
+      return snapshot(state, guide)
+    end
     if request.op == "step_section" then
       step_section(request.id == "previous" and -1 or 1, 1, state)
       return snapshot(state, guide)
@@ -1605,6 +1726,21 @@ function M.session(ctx, actions)
     end
     local status = comment and comment.agent_status
     local busy = status == "running" or status == "pending" or status == "blocked"
+    if comment and request.op == "jump_change" then
+      local reply = comment.replies and comment.replies[#comment.replies]
+      local change = reply and reply.changes and reply.changes[request.index or 1]
+      if not change then return nil, "This reply has no changes" end
+      local source = { file = change.path, path = change.path, side = "RIGHT", line = change.line }
+      if workspace and vim.api.nvim_get_current_tabpage() == workspace.tab then
+        local exact, nearest = first.locate(workspace.patch, source, true)
+        if not exact and not nearest then return nil, "Change not in this patch. Refresh the full diff." end
+        first.focus(workspace, "RIGHT", exact or nearest)
+      else
+        local ok, err = actions.jump(source, state)
+        if not ok then return nil, err or "Change not in this diff" end
+      end
+      return data
+    end
     if comment and request.op == "toggle_done" then
       if busy then return nil, "Pi is working on this thread or waiting for input" end
       format.set_thread_state(comment, format.thread_state(comment) == "Done" and "Open" or "Done")
@@ -1717,6 +1853,7 @@ function M.session(ctx, actions)
     pending_preview = nil
     if ctx.view.review_step_section == step_section then
       ctx.view.review_step_section = nil
+      ctx.view.review_step_recent = nil
       ctx.view.review_action = nil
     end
     first.close(workspace)

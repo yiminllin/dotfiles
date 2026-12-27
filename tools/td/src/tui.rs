@@ -866,7 +866,6 @@ enum Mode {
     ConfirmDone(Uuid),
     ConfirmDelete(Uuid),
     ReadOnly { merging: bool },
-    ConfirmQuickReview(Uuid),
     Merge,
     Search,
     Project,
@@ -892,7 +891,11 @@ impl App {
             Mode::Agent => {
                 return Some((
                     " Agent settings shortcuts ",
-                    agent::SHORTCUTS,
+                    if self.agent_form.create {
+                        agent::CREATE_SHORTCUTS
+                    } else {
+                        agent::SHORTCUTS
+                    },
                     self.agent_form.expects_character(),
                 ));
             }
@@ -1352,8 +1355,8 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                     redraw = false;
                     continue;
                 }
-                if let Some(launch) = app.agent_form.launch_requested.take() {
-                    let opened = agent::launch(&mut app, launch, |app| {
+                if std::mem::take(&mut app.agent_form.launch_requested) {
+                    let opened = agent::launch(&mut app, |app| {
                         io::stdout().sync_update(|_| {
                             terminal
                                 .draw(|frame| {
@@ -1544,23 +1547,12 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         }
         return Ok(false);
     }
-    if let Mode::ConfirmQuickReview(id) = app.mode {
-        match key {
-            KeyCode::Char('y' | 'Y') => {
-                app.mode = Mode::Normal;
-                if app.selected_task().is_some_and(|view| view.task.id == id) {
-                    app.agent_form.launch_requested = Some(agent::Launch::Quick);
-                }
-            }
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('n' | 'N') => app.mode = Mode::Normal,
-            _ => {}
-        }
-        return Ok(false);
-    }
+
     if matches!(app.mode, Mode::Agent) {
         agent::handle_key(app, key)?;
         return Ok(false);
     }
+
     let modifies_task = match (app.mode, key) {
         (Mode::Normal, KeyCode::Char('c' | 'C' | 'R' | 'e' | 's' | 'S' | '*' | 'x')) => true,
         (Mode::Normal, KeyCode::Char('d')) => app.board.is_some(),
@@ -1576,18 +1568,6 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         app.mode = Mode::ReadOnly {
             merging: matches!(app.mode, Mode::Merge),
         };
-        return Ok(false);
-    }
-    if matches!(app.mode, Mode::Normal) && key == KeyCode::Char('R') {
-        if let Some(task) = app.selected_task().map(|view| &view.task) {
-            if crate::agent::review_pr(task).is_some() {
-                if task.agent.is_some() {
-                    app.mode = Mode::ConfirmQuickReview(task.id);
-                } else {
-                    app.agent_form.launch_requested = Some(agent::Launch::Quick);
-                }
-            }
-        }
         return Ok(false);
     }
     if matches!(app.mode, Mode::Normal) && matches!(key, KeyCode::Char('c' | 'C')) {
@@ -1842,10 +1822,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             }
             return Ok(false);
         }
-        Mode::Agent
-        | Mode::ConfirmDone(_)
-        | Mode::ConfirmDelete(_)
-        | Mode::ConfirmQuickReview(_) => {
+        Mode::Agent | Mode::ConfirmDone(_) | Mode::ConfirmDelete(_) => {
             unreachable!()
         }
         Mode::Help(scroll) => {
@@ -2533,7 +2510,6 @@ fn draw(frame: &mut Frame, app: &mut App) {
             | Mode::ConfirmDone(_)
             | Mode::ConfirmDelete(_)
             | Mode::ReadOnly { .. }
-            | Mode::ConfirmQuickReview(_)
             | Mode::ConfirmDiscard(_)
     ) {
         let mode = app.mode;
@@ -2557,7 +2533,6 @@ fn draw(frame: &mut Frame, app: &mut App) {
                     );
                 }
             }
-            Mode::ConfirmQuickReview(_) => agent::draw_quick_confirmation(frame),
             Mode::Agent => agent::draw(frame, app),
             Mode::Templates | Mode::QuickAdd => templates::draw(frame, app),
             Mode::State => work_view::draw_state_picker(frame, app),

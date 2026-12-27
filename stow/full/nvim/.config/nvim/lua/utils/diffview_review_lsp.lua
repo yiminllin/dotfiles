@@ -38,18 +38,37 @@ local function warn(message)
   vim.notify(message, vim.log.levels.WARN, { title = "Diffview review" })
 end
 
+local function matches_disk(root, revision, live)
+  local args = { "git", "diff", "--quiet", revision, "--" }
+  if not live then return vim.system(args, { cwd = root }):wait().code == 0 end
+  -- Include new files in the comparison without staging them in the user's index.
+  local index = vim.fn.tempname()
+  local opts = { cwd = root, env = { GIT_INDEX_FILE = index } }
+  local paths = require("utils.diffview_review_advance").paths()
+  local matches = vim.system({ "git", "read-tree", "HEAD" }, opts):wait().code == 0
+    and vim.system(vim.list_extend({ "git", "add", "-N", "--" }, paths), opts):wait().code == 0
+    and vim.system(args, opts):wait().code == 0
+  vim.uv.fs_unlink(index)
+  return matches
+end
+
 function M.matching_path(target)
+  if target.lsp_disabled then
+    warn("Open this PR as the first PR in a TD review task for a matching LSP checkout")
+    return
+  end
   local root, revision, file = target.root, target.revision, target.path
   if not (root and revision and file) then
     return
   end
-  local head = vim.system({ "git", "rev-parse", "HEAD" }, { cwd = root, text = true }):wait()
+  -- A TD working-copy snapshot can match disk even when HEAD does not.
+  local live = vim.env.TD_LOCAL_REVIEW == "1"
+  local head = not live and vim.system({ "git", "rev-parse", "HEAD" }, { cwd = root, text = true }):wait()
   if
-    head.code ~= 0
-    or vim.trim(head.stdout) ~= revision
-    or vim.system({ "git", "diff", "--quiet", "HEAD", "--" }, { cwd = root }):wait().code ~= 0
+    (head and (head.code ~= 0 or vim.trim(head.stdout) ~= revision))
+    or not matches_disk(root, revision, live)
   then
-    warn("LSP needs a clean checkout of the selected revision; the pinned diff is unchanged")
+    warn("LSP needs a checkout matching the selected revision; the pinned diff is unchanged")
     return
   end
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do

@@ -1,5 +1,7 @@
+import { liveGuide } from "./live-guide.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, existsSync, realpathSync, lstatSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 export function readJson(path) {
@@ -14,7 +16,7 @@ export function atomicJson(path, value) {
   renameSync(`${path}.tmp`, path);
 }
 const THREAD_TERMINAL = ["completed", "failed", "cancelled"];
-const GUIDE_TERMINAL = ["completed", "failed"];
+const GUIDE_TERMINAL = ["completed", "failed", "cancelled"];
 const safeId = (value) => typeof value === "string" && /^[\w.-]+$/.test(value);
 const textOf = (message) => (message?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
 
@@ -25,6 +27,7 @@ export function reviewTools(guideThread) {
 }
 
 export function checkEditTarget(root, head, path, create = false) {
+  const development = process.env.PI_REVIEW_DEVELOPMENT === "1";
   if (typeof path !== "string" || path !== path.trim() || path.includes("\\") || /[\u0000-\u001f]/.test(path)
     || path.startsWith("@") || path.split("/").some((part) => !part || [".", "..", ".git"].includes(part.toLowerCase()))
     || !/^[a-f0-9]{40,64}$/.test(head ?? "")) {
@@ -36,10 +39,15 @@ export function checkEditTarget(root, head, path, create = false) {
   const git = (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], {
     cwd: root, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
   });
-  if (git("rev-parse", "HEAD").trim() !== head) {
-    throw new Error("The checkout does not match the reviewed head. Open the matching checkout before editing.");
-  }
   const checkout = realpathSync(root);
+  const commit = git("rev-parse", "HEAD").trim();
+  if (commit !== head) {
+    const ref = "refs/td-review/" + createHash("sha256").update(checkout).digest("hex");
+    if (!development || git("rev-parse", ref).trim() !== head ||
+      (git("rev-parse", head + "^").trim() !== commit && git("rev-parse", head + "^{tree}") !== git("rev-parse", "HEAD^{tree}"))) {
+      throw new Error("The checkout does not match the reviewed head. Refresh the review before editing.");
+    }
+  }
   const file = join(checkout, path);
   if (create) {
     const parent = dirname(file);
@@ -49,12 +57,22 @@ export function checkEditTarget(root, head, path, create = false) {
     if (git("-C", parent, "rev-parse", "--show-toplevel").trim() !== checkout) {
       throw new Error("Cannot create a file in a nested checkout");
     }
-    if (git("ls-files", "-z", "--", path)) throw new Error("Cannot create a tracked path");
+    if (git("ls-files", "-z", "--", path) || (development && git("ls-tree", head, "--", path))) {
+      throw new Error("Cannot create a tracked path");
+    }
     return file;
   }
-  if (realpathSync(file) !== file || !lstatSync(file).isFile() || lstatSync(file).nlink !== 1
-    || !/^100(?:644|755) [a-f0-9]+ 0\t/.test(git("ls-files", "--stage", "-z", "--", path))) {
-    throw new Error("Edit locally requires a regular tracked file, not a link");
+  if (realpathSync(file) !== file || !lstatSync(file).isFile() || lstatSync(file).nlink !== 1) {
+    throw new Error("Edit locally requires a regular file, not a link");
+  }
+  if (development) {
+    // New working-copy files may only exist in the pinned snapshot, not the real index.
+    const blob = git("ls-tree", "-z", head, "--", path).match(/^100(?:644|755) blob ([a-f0-9]+)\t/);
+    if (!blob || blob[1] !== git("hash-object", "--no-filters", "--", path).trim()) {
+      throw new Error("The file differs from the reviewed snapshot. Refresh before editing.");
+    }
+  } else if (!/^100(?:644|755) [a-f0-9]+ 0\t/.test(git("ls-files", "--stage", "-z", "--", path))) {
+    throw new Error("Edit locally requires a tracked file");
   }
 }
 
@@ -134,8 +152,12 @@ export class ReviewService {
   }
   tick() {
     if (this.closed) return;
-    atomicJson(join(this.directory, "review-service.json"), { pid: process.pid, cwd: this.cwd, updated_at: this.now(), session: this.sessionFile?.() });
+    atomicJson(join(this.directory, "review-service.json"), {
+      pid: process.pid, cwd: this.cwd, updated_at: this.now(), session: this.sessionFile?.(), refresh: this.refresh,
+      threads: Boolean(this.forkSession),
+    });
     this.dispatchGuide();
+    if (!this.forkSession) return;
     for (const run of this.active.values()) this.control(run);
     const files = readdirSync(join(this.directory, "agent-requests")).filter((name) => name.endsWith(".json")).sort();
     for (const filename of files) {
@@ -181,6 +203,10 @@ export class ReviewService {
       }
       this.guideActive = { request, started: false };
       this.guideStatus(request, "queued");
+      if (request.development) {
+        this.runLiveGuide(this.guideActive);
+        break;
+      }
       try {
         this.sendGuide(guidePrompt(this.directory, request));
       } catch (error) {
@@ -190,8 +216,38 @@ export class ReviewService {
       break;
     }
   }
+  async runLiveGuide(active) {
+    const { request } = active;
+    const path = join(this.directory, "guide.json");
+    const inventory = join(this.directory, "review-hunks.json");
+    active.controller = new AbortController();
+    this.guideStatus(request, "running");
+    try {
+      const { guide, reused } = await liveGuide(request, readJson(inventory), readJson(path), active.controller.signal, usage => {
+        const ledger = join(this.directory, safeId(request.task_id) ? `guide-usage-${request.task_id}.json` : "guide-usage.json");
+        const totals = readJson(ledger) ?? { requests: 0, tokens: 0, cost: 0 };
+        totals.requests++;
+        totals.tokens += usage?.totalTokens ?? 0;
+        totals.cost += usage?.cost?.total ?? 0;
+        atomicJson(ledger, totals);
+      });
+      if (this.guideActive !== active || this.closed) return;
+      const current = readJson(inventory)?.context;
+      if (current?.head_oid !== request.head_oid || current.base_oid !== request.base_oid) {
+        throw new Error("Guide inventory changed before publication");
+      }
+      atomicJson(path, guide);
+      this.guideStatus(request, "completed", { reused });
+    } catch (error) {
+      if (!this.closed) this.guideStatus(request, "failed", {
+        error: error.message, retryable: ["EAGAIN", "EMFILE", "EPIPE", "ETIMEDOUT", "ECONNRESET"].includes(error.code),
+      });
+    } finally {
+      if (this.guideActive === active) this.guideActive = undefined;
+    }
+  }
   startGuide(prompt) {
-    if (this.guideActive && prompt.includes(`Guide request: ${this.guideActive.request.request_id}`)) {
+    if (this.guideActive && !this.guideActive.controller && prompt.includes(`Guide request: ${this.guideActive.request.request_id}`)) {
       this.guideActive.started = true;
       this.guideStatus(this.guideActive.request, "running");
     }
@@ -244,6 +300,7 @@ export class ReviewService {
       })), { author: "Pi", body: run.body }];
       atomicJson(path, {
         request_id: requestId, action: "refine", root: this.cwd,
+        development: request.development, task_id: request.task_id, force: true,
         base_oid: request.base_oid, head_oid: request.head_oid, body: instruction,
         guide_item: { id: note.guide_row, title: note.guide_title, section: note.guide_section, conversation },
       });
@@ -272,6 +329,7 @@ export class ReviewService {
         atomicJson(manifestPath, { session });
       }
       const env = { ...process.env, PI_REVIEW_WORKER: "1", PI_REVIEW_BASE: request.base_oid ?? "", PI_REVIEW_HEAD: request.head_oid ?? "",
+        PI_REVIEW_DEVELOPMENT: request.development === true ? "1" : "0",
         PI_REVIEW_GUIDE_THREAD: request.guide_thread === true ? "1" : "0" };
       for (const key of ["TMUX", "TMUX_PANE", "PI_PROGRAM_STATUS"]) delete env[key];
       run.child = this.spawnWorker("pi", ["--mode", "rpc", "--review-worker", "--session", session, "--tools", reviewTools(request.guide_thread === true).join(",")], {
@@ -311,6 +369,7 @@ export class ReviewService {
     if (!run.child?.stdin?.destroyed) run.child.stdin.write(`${JSON.stringify(value)}\n`);
   }
   stop(run) {
+    if (run.edited) this.refresh = { at: this.now(), thread: true };
     run.child?.stdin.end();
     run.killTimer = setTimeout(() => run.child?.kill("SIGTERM"), 2000);
     run.killTimer.unref?.();
@@ -335,8 +394,25 @@ export class ReviewService {
     }
     if (event.type === "tool_execution_start") {
       const args = event.args ?? {};
+      if (event.toolName === "edit" || event.toolName === "review_create_file") {
+        run.edits ??= new Map();
+        run.edits.set(event.toolCallId, args.path);
+      }
       run.activity = `${event.toolName}: ${args.path ?? args.pattern ?? "inspecting code"}`;
       this.status(run, "running");
+    }
+    if (event.type === "tool_execution_end" && !event.isError && ["edit", "review_create_file"].includes(event.toolName)) {
+      run.edited = true;
+      const path = run.edits?.get(event.toolCallId);
+      if (path) {
+        const details = event.result?.details ?? {};
+        const diff = details.diff ?? "";
+        run.changes ??= new Map();
+        const change = run.changes.get(path) ?? { path, added: 0, removed: 0, line: details.firstChangedLine ?? 1 };
+        change.added += details.added ?? diff.match(/^\+/gm)?.length ?? 0;
+        change.removed += diff.match(/^-/gm)?.length ?? 0;
+        run.changes.set(path, change);
+      }
     }
     if (event.type === "tool_execution_end" && event.toolName === GUIDE_UPDATE_TOOL && !event.isError
       && run.request.guide_thread === true && typeof event.result?.details?.instruction === "string") {
@@ -362,7 +438,9 @@ export class ReviewService {
         run.body += `\n\n${this.queueThreadGuideUpdate(run)}`;
       }
       run.settled = true;
-      this.status(run, "completed", { activity: "Reply ready" });
+      this.status(run, "completed", {
+        activity: "Reply ready", changes: run.changes && [...run.changes.values()],
+      });
       this.publish(`Review thread ${run.request.comment_id} replied:\n${run.body}`);
       this.stop(run);
     }
@@ -408,9 +486,10 @@ export class ReviewService {
       if (!request || !safeId(request.request_id)) continue;
       const result = readJson(join(this.directory, "guide-replies", `${request.request_id}.json`));
       if (!GUIDE_TERMINAL.includes(result?.status)) {
-        this.guideStatus(request, "failed", { error: "Main review session closed; request the guide update again" });
+        this.guideStatus(request, "failed", { error: "Review service stopped", retryable: true });
       }
     }
+    this.guideActive?.controller?.abort();
     this.guideActive = undefined;
     atomicJson(join(this.directory, "review-service.json"), { pid: process.pid, cwd: this.cwd, updated_at: 0 });
   }

@@ -105,6 +105,7 @@ function M.update(server, data)
   if not thread then return M.close(server) end
   card.divider = card.divider or first_unread(thread.messages)
   card.unread, card.messages = thread.unread, thread.messages
+  card.bind_changes(thread.changes)
 end
 
 local function start(server, card, over_guide)
@@ -202,6 +203,22 @@ function M.open(server, thread, reply, over_guide)
       end
     end)
   end
+  function card.bind_changes(changes)
+    card.changes = changes
+    if not changes or card.maps["<CR>"] then return end
+    map("<CR>", function()
+      local changes = card.changes
+      if not changes then return end
+      local function jump(_, index)
+        if index and request("jump_change", { index = index }) then M.close(server) end
+      end
+      if #changes == 1 then return jump(nil, 1) end
+      vim.ui.select(changes, {
+        prompt = "Jump to thread edit", format_item = function(change) return change.path end,
+      }, jump)
+    end)
+  end
+  card.bind_changes(thread.changes)
   local function scroll(delta)
     position.offset = (position.offset or 0) + delta * vim.v.count1
     server.refresh_indicators()

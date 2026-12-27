@@ -67,20 +67,16 @@ impl Sessions {
     }
 }
 
-pub(super) enum Launch {
-    Regular,
-    Quick,
-}
-
 #[derive(Default)]
 pub(super) struct AgentForm {
+    pub(super) create: bool,
     values: [String; 3],
     active: usize,
     cursor: usize,
     insert: bool,
     motions: TextMotions,
     error: String,
-    pub(super) launch_requested: Option<Launch>,
+    pub(super) launch_requested: bool,
     pub(super) pick_requested: bool,
     pub(super) link_requested: bool,
     pub(super) unlink_pending: bool,
@@ -121,9 +117,13 @@ pub(super) fn begin(app: &mut App, configure: bool) {
         app.mode = Mode::Agent;
         return;
     }
+    if !configure && task.agent.is_none() && crate::agent::review_pr(&task).is_none() {
+        app.agent_form.create = true;
+        app.agent_form.values[1].clear();
+    }
     app.agent_form.focus(0);
     if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
-        app.agent_form.launch_requested = Some(Launch::Regular);
+        app.agent_form.launch_requested = true;
     } else {
         app.mode = Mode::Agent;
     }
@@ -131,29 +131,12 @@ pub(super) fn begin(app: &mut App, configure: bool) {
 
 pub(super) fn launch(
     app: &mut App,
-    launch: Launch,
     preparing: impl FnOnce(&mut App) -> Result<()>,
 ) -> Result<bool> {
     let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
         return Ok(false);
     };
     let path = app.path.clone();
-    if matches!(launch, Launch::Quick) {
-        let Some(pr) = crate::agent::review_pr(&task) else {
-            return Ok(false);
-        };
-        return match crate::agent::open_quick_review(&path, &task, pr, || preparing(app)) {
-            Ok(()) => {
-                app.reload_and_follow(task.id)?;
-                Ok(true)
-            }
-            Err(error) => {
-                begin(app, true);
-                app.agent_form.error = error.to_string();
-                Ok(false)
-            }
-        };
-    }
     match crate::agent::open_with_status(&path, &task, None, None, None, || preparing(app)) {
         Ok(created_window) => {
             if task.status == TaskStatus::Pending
@@ -309,10 +292,20 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
         KeyCode::Esc if app.agent_form.motions.pending.take().is_some() => {}
         KeyCode::Esc => app.mode = Mode::Normal,
         KeyCode::Tab | KeyCode::Down => {
-            app.agent_form.focus((app.agent_form.active + 1) % 4);
+            let next = (app.agent_form.active + 1) % 4;
+            app.agent_form.focus(if app.agent_form.create && next == 2 {
+                3
+            } else {
+                next
+            });
         }
         KeyCode::BackTab | KeyCode::Up => {
-            app.agent_form.focus((app.agent_form.active + 3) % 4);
+            let next = (app.agent_form.active + 3) % 4;
+            app.agent_form.focus(if app.agent_form.create && next == 2 {
+                1
+            } else {
+                next
+            });
         }
         KeyCode::F(2) => {
             app.agent_form.motions.pending = None;
@@ -336,18 +329,25 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 return Ok(());
             };
             let worktree = PathBuf::from(app.agent_form.values[0].trim());
-            let session_id = app.agent_form.values[2].trim();
-            let session_id = (!session_id.is_empty()).then(|| session_id.to_owned());
-            let result = crate::agent::AgentSession::new(
-                worktree,
-                session_id,
-                app.agent_form.values[1].clone(),
-            )
+            let name = app.agent_form.values[1].clone();
+            let result = if app.agent_form.create {
+                crate::agent::development::create(worktree, name, task.id)
+            } else {
+                let id = app.agent_form.values[2].trim();
+                crate::agent::AgentSession::new(
+                    worktree,
+                    (!id.is_empty()).then(|| id.to_owned()),
+                    name,
+                )
+            }
             .and_then(|agent| crate::agent::save_settings(&app.path, &task, agent));
             match result {
                 Ok(()) => {
                     app.reload_and_follow(task.id)?;
                     app.mode = Mode::Normal;
+                    if app.agent_form.create {
+                        begin(app, false);
+                    }
                 }
                 Err(error) => app.agent_form.error = error.to_string(),
             }
@@ -368,6 +368,20 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) const CREATE_SHORTCUTS: &[(&str, &str)] = &[
+    ("Enter / F2", "Browse repositories from Repository"),
+    ("Tab / Shift-Tab", "Change fields"),
+    ("Enter on Agent name", "Focus Create workspace and open"),
+    (
+        "Enter on Create",
+        "Create a branch and worktree, then launch",
+    ),
+    (
+        "Esc in Normal mode",
+        "Cancel; use C to attach an existing worktree",
+    ),
+];
 
 pub(super) const SHORTCUTS: &[(&str, &str)] = &[
     ("Tab / Shift-Tab / ↑ / ↓", "Move between fields"),
@@ -403,7 +417,11 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     } else {
         ""
     };
-    let title = format!(" {} Pi agent settings{mode} ", UiField::Agent.icon());
+    let title = if form.create {
+        format!(" New task workspace{mode} ")
+    } else {
+        format!(" {} Pi agent settings{mode} ", UiField::Agent.icon())
+    };
     let inner = sized_popup_panel(frame, &title, 72, 12);
     let [fields, divider, save, error] = Layout::vertical([
         Constraint::Length(3),
@@ -413,13 +431,17 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     ])
     .areas(inner);
     for (index, (label, placeholder)) in [
-        ("Worktree", "Choose an existing worktree"),
+        if form.create {
+            ("Repository", "Choose a repository (Esc, then C to attach)")
+        } else {
+            ("Worktree", "Choose an existing worktree")
+        },
         ("Agent name", "-"),
         ("Session ID", "New session (leave blank)"),
     ]
     .into_iter()
     .enumerate()
-    .take(fields.height as usize)
+    .take((fields.height as usize).min(if form.create { 2 } else { 3 }))
     {
         let value = &form.values[index];
         let focused = index == form.active;
@@ -464,7 +486,14 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             focus_marker(form.active == 3),
-            Span::styled("[ Save settings ]", save_style),
+            Span::styled(
+                if form.create {
+                    "[ Create workspace and open ]"
+                } else {
+                    "[ Save settings ]"
+                },
+                save_style,
+            ),
         ])),
         save,
     );
@@ -473,14 +502,6 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             .style(Style::default().fg(paper_color("red", Color::Red)))
             .wrap(ratatui::widgets::Wrap { trim: true }),
         error,
-    );
-}
-
-pub(super) fn draw_quick_confirmation(frame: &mut Frame) {
-    let inner = sized_popup_panel(frame, " Replace linked Pi session? ", 48, 5);
-    frame.render_widget(
-        Paragraph::new("The previous session stays open.\ny Replace · Esc Cancel"),
-        inner,
     );
 }
 
@@ -498,7 +519,7 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
     let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
     if let Some(cleanup) = &app.review_cleanup {
         let detail = if cleanup.untracked == 0 {
-            "Remove the detached PR worktree.".to_owned()
+            "Remove the worktree. Keep branches and history.".to_owned()
         } else {
             format!(
                 "Remove worktree and {} untracked or ignored item(s).",
@@ -584,7 +605,7 @@ mod tests {
         app.toggle_board();
         app.selected = 1;
         let id = app.selected_task().unwrap().task.id;
-        super::super::handle_key(&mut app, KeyCode::Char('c')).unwrap();
+        super::super::handle_key(&mut app, KeyCode::Char('C')).unwrap();
         app.agent_form.values[0] = dir.path().display().to_string();
         app.agent_form.focus(3);
         super::super::handle_key(&mut app, KeyCode::Enter).unwrap();
@@ -785,7 +806,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect();
             assert!(screen.contains("Dashboard shortcuts"));
-            assert!(screen.contains("[c / C] Open Pi chat / Agent settings"));
+            assert!(screen.contains("[c / C] Open workspace / Agent settings"));
             super::super::handle_key(&mut app, KeyCode::Esc).unwrap();
             assert!(matches!(app.mode, Mode::Normal));
         }
@@ -892,6 +913,8 @@ mod tests {
         handle_key(&mut app, KeyCode::Esc).unwrap();
         super::super::handle_key(&mut app, KeyCode::Char('c')).unwrap();
         assert!(!app.agent_form.pick_requested);
+        assert!(app.agent_form.create && app.agent_form.values[1].is_empty());
+        begin(&mut app, true);
         assert_eq!(app.agent_form.values[1], "review");
         assert!(app.agent_form.values[2].is_empty());
         assert_eq!(std::fs::read(path).unwrap(), unlinked);

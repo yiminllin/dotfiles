@@ -58,7 +58,7 @@ The full setup installs `td` in `~/.cargo/bin` without sudo. To rebuild this ver
 
 ## Task agents
 
-Press `c` in tmux to open or resume a task. For a new development task, choose a repository and type a stable agent name. Confirm **Create workspace and open**. td creates `tools/td/<name>` from `main` (`develop` for FlightSystems) in `~/.pi/task-worktrees/<task-id>/<name>`. It opens Shell, Agent and Review windows and focuses Pi. Return to Review to refresh saved edits, including new non-ignored files. A separate Pi worker receives the diff to update the [Guide](../../stow/full/nvim/.config/nvim/REVIEW.md). Keep private files ignored.
+Press `c` in tmux to open or resume a task. For a new development task, choose a repository and type a stable agent name. Confirm **Create workspace and open**. td creates `td/<name>` from `main` (`develop` for FlightSystems) in `~/.pi/task-worktrees/<repo>/<name>`. It opens Shell, Agent and Review windows and focuses Pi. Review checks for saved edits when Pi finishes and when you return to Review. Recent markers show uncommitted hunks changed in the latest review cycle, including new non-ignored files. A separate Pi worker receives the diff to update the [Guide](../../stow/full/nvim/.config/nvim/REVIEW.md). Keep private files ignored.
 
 Use `C` to attach an existing worktree or Pi session instead. Saving settings does not launch anything. A new Pi process cannot use a worktree already linked to another pending local task or occupied by a detected Pi session.
 

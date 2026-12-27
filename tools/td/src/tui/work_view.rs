@@ -242,7 +242,7 @@ fn keycap(key: &str) -> Span<'static> {
 
 pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Space", "Switch between Board and Table"),
-    ("c / C", "Open Pi chat / Agent settings"),
+    ("c / C", "Open workspace / Agent settings"),
     ("h / l", "Board: left / right; Ctrl-H/L changes stage"),
     ("d", "Board: dim or restore linked Pi session"),
     ("p", "Switch project"),
@@ -262,7 +262,6 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl-Space e", "Open linked notes in the tmux popup"),
     ("s / S", "State picker / Advance state through Done"),
     ("*", "Pin or unpin a non-recurring pending task"),
-    ("R", "Open quick review and link Pi"),
     ("y", "Copy title and description"),
     ("L", "Expand or collapse description and links"),
     ("m", "Mark tasks to merge"),

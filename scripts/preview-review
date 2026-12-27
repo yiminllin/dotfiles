@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run this checkout's review stack without installing it or contacting a model.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$(pwd -P)
+export PATH="$HOME/.cargo/bin:$PATH"
+for crate in td review-tui; do
+  cargo build --offline --locked --manifest-path "tools/$crate/Cargo.toml"
+done
+scratch=${PI_SCRATCH_DIR:-$HOME/.pi/scratch/${root#/}}
+mkdir -p "$scratch"
+preview=$(mktemp -d "$scratch/review.XXXXXXXX")
+export DIFFVIEW_PLUGIN="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/core/opt/diffview.nvim"
+[[ -d $DIFFVIEW_PLUGIN ]] || { echo 'Install diffview.nvim first.' >&2; exit 1; }
+export HOME="$preview" XDG_CONFIG_HOME="$preview/.config"
+unset XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME TD_REVIEW_CONTEXT TD_REVIEW_STACK
+export TD_LOCAL_REVIEW=1 TD_REVIEW_BIN="$root/tools/td/target/debug/td" TD_REVIEW_AGENT=preview
+mkdir -p "$HOME/bin" "$XDG_CONFIG_HOME/nvim"
+ln -s "$root/stow/shared/paper/.config/paper" "$XDG_CONFIG_HOME/paper"
+ln -s "$root/stow/full/nvim/.config/nvim/lua" "$XDG_CONFIG_HOME/nvim/lua"
+ln -s "$root/scripts/preview-review.mjs" "$HOME/bin/pi"
+export PATH="$HOME/bin:$root/tools/td/target/debug:$root/tools/review-tui/target/debug:$PATH"
+# Load only the review plugins. vim.pack must not download or update anything.
+cat > "$XDG_CONFIG_HOME/nvim/init.lua" <<'LUA'
+vim.g.mapleader = ' '
+vim.opt.runtimepath:prepend(vim.env.DIFFVIEW_PLUGIN)
+vim.opt.runtimepath:prepend(vim.fs.dirname(vim.env.DIFFVIEW_PLUGIN) .. '/nvim-web-devicons')
+vim.opt.runtimepath:prepend(vim.env.XDG_CONFIG_HOME .. '/paper/nvim')
+vim.cmd.colorscheme('paper')
+require('plugins.diffview')
+-- Neovim owns the offline service, so closing Review also stops the worker.
+local branch = vim.fn.systemlist({ 'git', 'branch', '--show-current' })[1]
+assert(branch and branch ~= '', 'Preview needs a checked-out branch')
+local key = branch:gsub('[^%w._-]+', '-')
+local directory = vim.env.HOME .. '/notes/projects/dotfiles/branch-reviews/' .. key
+local worker = vim.fn.jobstart({ vim.env.HOME .. '/bin/pi', '--review-dir', directory }, {
+  on_exit = function(_, code)
+    if code ~= 0 then vim.notify('Offline Guide service stopped', vim.log.levels.ERROR) end
+  end,
+})
+assert(worker > 0, 'Could not start the offline Guide service')
+LUA
+exec nvim -i NONE "+lua require('utils.diffview_review_task').open()"

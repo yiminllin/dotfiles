@@ -333,12 +333,36 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     let stub = dir.path().join("tmux");
     fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\ncase \"$1\" in\nlist-panes) cat \"$PANES\";;\nlist-windows) printf '󰚩 agent-1\\n󰚩 agent-3\\n󰚩 review-1\\n';;\nnew-window) printf '%%42\\n';;\nesac\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
-    let review_tree = dir.path().join("resolved review worktree");
+    let git = dir.path().join("git");
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+case "$1:$3:$4" in
+remote:origin:*) echo git@github.com:example/repo.git;;
+-C:rev-parse:--absolute-git-dir) echo "$2";;
+-C:rev-parse:--path-format=absolute) echo "$HOME";;
+-C:rev-parse:*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;;
+-C:merge-base:*) echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;;
+-C:worktree:add) mkdir -p "$7";;
+-C:worktree:list|-C:fetch:*|-C:diff:*) ;;
+*) exit 1;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let review_tree = dir.path().join("other worktree");
     fs::create_dir(&review_tree).unwrap();
-    let review_plan = serde_json::json!({ "worktree": review_tree }).to_string();
-    let fish = dir.path().join("fish");
-    fs::write(&fish, "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" >> \"$CALLS\"\nprintf '%s\\n' \"$REVIEW_PLAN\"\n").unwrap();
-    fs::set_permissions(&fish, fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = dir.path().join("gh");
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+printf '%s\n' "$@" >> "$CALLS"
+echo '{"number":42,"url":"https://github.com/example/repo/pull/42","baseRefName":"main"}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let id = ok(td(
         &events,
         &["add", "Task with 'quotes'; $(not-a-command)"],
@@ -360,7 +384,6 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
                 ),
             )
             .env("CALLS", &calls)
-            .env("REVIEW_PLAN", &review_plan)
             .env("PANES", &panes)
             .output()
             .unwrap()
@@ -463,7 +486,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
                 pinned: None,
                 work: Some(td::work::WorkDetails {
                     category: td::work::WorkCategory::Review,
-                    prs: "https://github.com/example/repo/pull/42".into(),
+                    prs: "https://github.com/example/repo/pull/42 > #43".into(),
                     ..Default::default()
                 }),
             },
@@ -473,15 +496,23 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     .unwrap();
     let review = run(&["agent", id]);
     assert!(review.contains("-n\n󰚩 review-2\n"));
-    assert!(review.contains(&format!(
-        "-c\nreview --prepare-pr \"$argv[1]\" --td-task \"$argv[2]\"\n--\nhttps://github.com/example/repo/pull/42\n{id}\n"
-    )));
-    assert!(review.contains(&format!("-c\n{}\nenv\n", review_tree.display())));
-    assert!(review.contains(&format!(
-        "fish\n-c\nreview --prepared-pr \"$argv[1]\"\n--\n{review_plan}\n"
-    )));
-    assert!(review.contains(&format!("TD_PI_SESSION_ID={session}\n")));
-    assert!(!review.contains("pi\n--session-id\n"));
+    assert!(review.contains("https://github.com/example/repo/pull/42\n"));
+    let review_tree = std::path::PathBuf::from(
+        review
+            .lines()
+            .find(|line| line.ends_with("/pr-42-aaaaaaaaaaaa"))
+            .unwrap(),
+    );
+    assert_eq!(
+        fs::read_to_string(review_tree.join("pi-review-task"))
+            .unwrap()
+            .trim(),
+        id
+    );
+    assert!(review.contains("TD_REVIEW_CONTEXT="));
+    assert!(review.contains(&format!("pi\n--session-id\n{session}\n")));
+    assert!(review.contains(r#"TD_REVIEW_STACK=["https://github.com/example/repo/pull/42","43"]"#));
+    assert!(review.contains("--review-dir\n"));
     let saved: Value = serde_json::from_str(&ok(td(&events, &["show", id]))).unwrap();
     assert_eq!(
         saved["agent"]["worktree"],
@@ -499,7 +530,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     .unwrap();
     let resumed = run(&["agent", id]);
     assert!(resumed.contains("switch-client\n-t\n%17\n"));
-    assert!(!resumed.contains("--prepare-pr") && !resumed.contains("new-window"));
+    assert!(!resumed.contains("pr\nview") && !resumed.contains("new-window"));
     let legacy: td::agent::AgentSession = serde_json::from_value(serde_json::json!({
         "session_id": "legacy", "worktree": dir.path(),
     }))

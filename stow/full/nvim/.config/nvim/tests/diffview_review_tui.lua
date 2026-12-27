@@ -68,7 +68,7 @@ bridge.open = function(tab, handler, dispose, selected)
   end
   return bridge.reopen(tab, selected)
 end
-local function open(left, right, label, one_section, assistant_name)
+local function open(left, right, label, one_section, assistant_name, context_kind)
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, "p")
   local path = dir .. "/guide.json"
@@ -140,6 +140,7 @@ local function open(left, right, label, one_section, assistant_name)
     diffview_rev_arg = left .. ".." .. right,
     review_label = label,
     assistant_name = assistant_name,
+    context_kind = context_kind,
   })
   vim.cmd("DiffviewOpen --imply-local=false " .. left .. ".." .. right)
   assert(vim.wait(4000, function()
@@ -384,7 +385,7 @@ do
       },
       threads = { { state = "Open", unread = 1 }, { state = "Done", unread = 0 } },
     })
-  host.progress.position = { 3, 5 }
+  host.progress.position = { 9, 15 }
   indicators.attach(host, group)
   for _, win in ipairs({ before, after }) do
     vim.b[api.nvim_win_get_buf(win)].review_indicators = { { line = 2, last = 2, count = 1 } }
@@ -400,7 +401,13 @@ do
     return vim.trim(api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true }).str)
   end
   assert(pane_label(before) == "Before" and pane_label(after) == "AFTER")
-  assert(pane_label(dock):find("a.lua", 1, true))
+  host.progress.updating = true
+  host.refresh_indicators(true)
+  local busy = pane_label(dock)
+  assert(busy:find("UPDATING") and busy:find("a.lua", 1, true))
+  host.progress.updating = false
+  host.refresh_indicators(true)
+  assert(pane_label(dock):find("UPDATED") and #pane_label(dock) == #busy)
   local function highlighted(win)
     return vim.wo[win].winhighlight:find("WinSeparator:DiffviewReviewFocusBorder", 1, true)
       and vim.wo[win].fillchars:find("vert:┃", 1, true)
@@ -416,28 +423,44 @@ do
     end
     return rows, colors, marks
   end
+  local icon = require("utils.paper_icons")
+  local dot = icon("progress", "position")
   local header, colors, marks = overlay_text()
-  assert(header.Behavior == 0 and header[""] == 1 and header[" 1"] == 3 and not header["50%"])
+  assert(header.Behavior == 0 and header[dot] == 1 and header[" 1"] == 3 and not header["50%"])
   local deletions = vim.w[after].review_deletions
   vim.w[after].review_deletions = { 1, 2 }
   host.refresh_indicators(true)
-  local pinned = overlay_text()
-  assert(pinned.Behavior == 0 and pinned[""] == 1 and pinned[" 1"] == 3)
-  assert(pinned["− Removed lines"] >= 4, "Deletion labels must not displace the header")
+  local pinned, _, pinned_marks = overlay_text()
+  assert(pinned.Behavior == 0 and pinned[dot] == 1 and pinned[" 1"] == 3)
+  local counts = icon("review", "after") .. "1  " .. icon("review", "before") .. "1"
+  assert(pinned["a.lua"] == 4 and vim.iter(pinned_marks):any(function(mark)
+    return mark[2] == 5 and mark[4].virt_text[1][1] == counts
+  end), "Keep the current file and counts below progress")
+  assert(pinned["− Removed lines"] >= 6, "Deletion labels must not displace the header")
   vim.w[after].review_deletions = deletions
+  local bar = vim.w[after].diffview_review_code_bar
+  vim.w[after].diffview_review_code_bar = vim.tbl_extend("force", bar, { file = "nested/directory/long_filename.lua" })
+  host.refresh_indicators(true)
+  local wrapped = overlay_text()
+  assert(wrapped["nested/directory/"] == 4 and wrapped["long_filename.lua"] == 5, "Wrap the pinned path at a slash")
+  vim.w[after].diffview_review_code_bar = bar
   host.refresh_indicators(true)
   local function bounds(row)
     local first, last = math.huge, 0
     for _, mark in ipairs(marks) do
       local text = mark[4].virt_text[1][1]
-      if mark[2] == row and (text == "" or text:find("─") or text:find("━")) then
+      if mark[2] == row and (text == dot or text:find("─") or text:find("━")) then
         local col = mark[4].virt_text_win_col
         first, last = math.min(first, col), math.max(last, col + vim.fn.strdisplaywidth(text))
       end
     end
     return { first, last }
   end
-  assert(vim.deep_equal(bounds(header[""]), bounds(header[""] + 1)), "Both tracks share their endpoints")
+  assert(vim.deep_equal(bounds(header[dot]), bounds(header[dot] + 1)), "Both tracks share their endpoints")
+  assert(header["   9/15"] == 1, "Reserve counter width for the last position")
+  assert(vim.iter(marks):any(function(mark)
+    return mark[2] == 1 and mark[4].virt_text[1][1]:find("━")
+  end), "Fill the track before the cursor")
   assert(colors["● 1"] == "DiffviewReviewUnreadCount" and colors[" 1"] == "DiffviewReviewOpenCount")
   assert(colors[" 1"] == "DiffviewReviewDoneCount")
   assert(vim.iter(marks):any(function(mark)
@@ -466,9 +489,17 @@ do
   })
   assert(vim.wait(1000, function()
     local _, styles = overlay_text()
-    return not styles["+ 2"] and not styles[""]
+    return not styles["+ 2"] and not styles[dot]
       and styles["╭ "] and styles["├ "] and styles.Reply and styles["󰀄"] and styles["󰚩"] and styles["󰀄"] ~= styles["󰚩"]
   end), "The inline conversation includes replies")
+  function host.handle(request)
+    assert(request.op == "jump_change" and request.index == 1)
+    selected = request.id
+    return {}
+  end
+  inline.update(host, { threads = { { id = "example", messages = host.inline.messages, changes = { { path = "a.lua" } } } } })
+  press("<CR>")
+  assert(selected == "example" and not host.inline)
   local messages = require("utils.diffview_review_threads").messages({
     body = "Question?", replies = { { body = "Older" }, { body = "Middle" }, { body = "Recent" }, { body = "Latest" } },
   })
@@ -774,7 +805,7 @@ press("3j")
 comment("All changes note")
 local range_snapshot = result(server, "snapshot")
 assert(range_snapshot.guide[1].section_pos == 0 and #range_snapshot.section_rail == 2)
-local range_note = vim.iter(range_snapshot.threads):find(function(row) return row.preview == "All changes note" end)
+local range_note = vim.iter(range_snapshot.threads):find(function(row) return row.preview == "Offline · All changes note" end)
 assert(range_note and range_note.replyable, "Continuous diff notes must use native thread controls")
 local shared = vim.json.decode(table.concat(vim.fn.readfile(state_path), "\n")).comments[2]
 assert(shared.body == "All changes note" and shared.anchor.original.commit_sha == two)
@@ -1264,11 +1295,42 @@ local function code_request_path()
   return discussion_dir .. "/agent-requests/" .. saved_code.agent_request_id .. ".json"
 end
 assert(vim.fn.filereadable(code_request_path()) == 0, "Offline conversations are not queued")
+assert(code_thread.preview:find("Offline", 1, true))
 vim.fn.writefile({ vim.json.encode({ cwd = root, updated_at = vim.fn.localtime() * 1000 }) }, service_file)
 local follow_up = "Please check the effect of removing this line."
 assert(request(discussion, "submit_reply", code_thread.id, nil, follow_up).result)
 local code_request = vim.json.decode(vim.fn.readfile(code_request_path())[1])
 assert(not code_request.guide_thread and code_request.prompt:find(follow_up, 1, true))
+vim.fn.writefile({ vim.json.encode({
+  comment_id = code_request.comment_id, request_id = code_request.request_id, status = "completed",
+  body = "Fixed.", changes = { { path = "a.lua", line = 2, added = 2, removed = 1 } },
+}) }, discussion_dir .. "/agent-replies/" .. code_request.comment_id .. "--" .. code_request.request_id .. ".json")
+review.process_agent_reply_artifacts()
+local answered = vim.iter(result(discussion, "snapshot").threads):find(function(row) return row.id == code_thread.id end)
+assert(answered.preview:find("Answered") and answered.messages[#answered.messages].body:find("a.lua  +2  −1", 1, true))
+assert(result(discussion, "jump_change", code_thread.id))
 discussion.dispose()
 discussion.close()
+
+local branch_tab, branch_server = open(before_deletion, deletion, git("branch", "--show-current"), nil, nil, "branch")
+assert(result(branch_server, "continuous"))
+local scroll_tab = api.nvim_get_current_tabpage()
+press("<leader>gdR")
+assert(api.nvim_get_current_tabpage() == scroll_tab, "A no-op refresh must stay in Scrollview")
+vim.fn.writefile({ "return 'Working-copy edit'" }, root .. "/a.lua")
+press("<leader>gdR")
+assert(vim.wait(4000, function()
+  local owner = vim.t.review_first_pass_owner
+  return owner and owner ~= branch_tab and servers[owner]
+end, 20), "A working-copy refresh must reopen Scrollview")
+local refreshed = servers[vim.t.review_first_pass_owner]
+local snapshot = result(refreshed, "snapshot")
+assert(snapshot.updating ~= false, "A stale Guide must not appear updated")
+assert(snapshot.recent_count == 1 and vim.iter(snapshot.guide):any(function(row)
+  return row.id:match("^hunk:") and row.recent
+end), "Show the recent hunk while the Guide is stale")
+branch_server.dispose()
+branch_server.close()
+refreshed.dispose()
+refreshed.close()
 print("diffview_review_tui: socket isolation, native guide actions, commit patch and comment round trip passed")

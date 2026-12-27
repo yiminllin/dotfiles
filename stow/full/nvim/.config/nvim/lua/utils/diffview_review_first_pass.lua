@@ -301,8 +301,9 @@ local function file_tree(hunks)
   return root, by_path, ordered
 end
 
-function M.build(ctx, commit)
-  local catalog, err = chunks.inventory(ctx.root, commit.base, commit.id, ctx.view.path_args, true)
+function M.build(ctx, commit, catalog)
+  local err
+  if not catalog then catalog, err = chunks.inventory(ctx.root, commit.base, commit.id, ctx.view.path_args, true) end
   if not catalog then
     return nil, err
   end
@@ -321,8 +322,7 @@ function M.build(ctx, commit)
     by_path = by_path,
   }
   local function row(label, left, right, kind)
-    if left or right or (kind == "header" and label ~= "") then patch.total = patch.total + 1 end
-    patch.positions[#patch.positions + 1] = math.max(1, patch.total)
+    patch.positions[#patch.positions + 1] = patch.total
     for side, item in pairs({ LEFT = left or false, RIGHT = right or false }) do
       local opposite = side == "LEFT" and right or left
       patch.sides[side][#patch.sides[side] + 1] = item
@@ -375,6 +375,7 @@ function M.build(ctx, commit)
           patch.hunk_end[hunk.id] = #patch.sides.LEFT + count
         end
         for i = 1, count do
+          patch.total = patch.total + (pending.LEFT[i] and 1 or 0) + (pending.RIGHT[i] and 1 or 0)
           row(nil, pending.LEFT[i], pending.RIGHT[i])
           for _, side in ipairs({ "LEFT", "RIGHT" }) do
             local item = pending[side][i]
@@ -589,7 +590,8 @@ local function code_winbar(win, side, file, total, read_hunks)
     local viewed = read_hunks and vim.iter(file.hunks):all(function(id) return read_hunks[id] end)
     text = text .. ("%s   %d/%d"):format(viewed and ("  " .. paper_icon("progress", "viewed")) or "", file.index, total)
   end
-  format.set_code_winbar(win, side, "%#DiffviewReviewWinbarFile#" .. text .. " ", file and file.path)
+  local stats = file and { additions = file.added, deletions = file.removed }
+  format.set_code_winbar(win, side, "%#DiffviewReviewWinbarFile#" .. text .. " ", file and file.path, stats)
 end
 
 sync_file = function(workspace, row, force)
@@ -688,6 +690,11 @@ local function map_sections(workspace, buf)
   vim.keymap.set("n", "<C-j>", require("utils.diffview_review_tui").focus_down, { buffer = buf, desc = "Focus below or open review Pi" })
   vim.keymap.set("n", "<C-h>", "<cmd>wincmd h<cr>", { buffer = buf, desc = "Focus pane to the left" })
   vim.keymap.set("n", "<C-l>", "<cmd>wincmd l<cr>", { buffer = buf, desc = "Focus pane to the right" })
+  for key, direction in pairs({ ["]n"] = 1, ["[n"] = -1 }) do
+    vim.keymap.set("n", key, function()
+      if workspace.view.review_step_recent then workspace.view.review_step_recent(direction) end
+    end, { buffer = buf, desc = "Cycle recent changes" })
+  end
   for key, direction in pairs({ ["]r"] = 1, ["[r"] = -1 }) do
     vim.keymap.set("n", key, function()
       local step = workspace.view.review_step_section
@@ -845,6 +852,7 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
         end
         return {
           root = patch.root,
+          lsp_disabled = workspace.view.review_lsp_disabled,
           revision = half == "LEFT" and patch.commit.base or patch.commit.id,
           path = item.path,
           line = item.line,
@@ -852,10 +860,12 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
           text = item.text:sub(2),
         }
       end)
-      vim.keymap.set("n", "<leader>gdR", function()
-        quit(workspace)
-        require("utils.diffview_review").advance_review()
-      end, { buffer = buf, desc = "Advance review to the local head" })
+      vim.keymap.set("n", "<leader>gdR", function(automatic)
+        if not vim.api.nvim_tabpage_is_valid(workspace.owner) then return end
+        require("utils.diffview_review").advance_review(true, workspace.view, function()
+          M.close(workspace)
+        end, automatic)
+      end, { buffer = buf, desc = "Refresh review from the working copy" })
       vim.keymap.set("n", "<leader>gde", "<Nop>", { buffer = buf })
       vim.keymap.set("n", "C", function()
         if require("utils.diffview_review_tui").close_inline() then return end

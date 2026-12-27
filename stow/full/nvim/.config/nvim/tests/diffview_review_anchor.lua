@@ -38,6 +38,11 @@ assert_equal(resolution.status, "moved", "an insertion above should move the anc
 assert_equal(resolution.line, 3, "an insertion above should relocate the anchor")
 assert_equal(resolution.confidence, "unique-exact", "a unique exact range should resolve confidently")
 
+local fix = anchor.capture({ "a", "b", "old", "c", "d" }, { line = 3 })
+local replacement = { "new", "a", "b", "fixed", "c", "d" }
+assert_equal(anchor.resolve(fix, replacement, true).line, 4, "A replacement between unique anchors follows the fix")
+assert_equal(anchor.resolve(fix, vim.list_extend(vim.deepcopy(replacement), replacement), true).status, "ambiguous")
+
 local moved = {
   "local before = true",
   "local after = true",

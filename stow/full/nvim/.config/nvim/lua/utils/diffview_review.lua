@@ -1598,11 +1598,13 @@ function M.set_active_guide_context(context)
 	active_guide_context = context
 			and {
 				assistant_name = context.assistant_name,
+				auto_guide = context.auto_guide,
 				review_label = context.review_label,
 				base_oid = context.base_oid,
 				context_kind = context.context_kind,
 				diffview_rev_arg = context.diffview_rev_arg,
 				head_oid = context.head_oid or context.pr_head_oid,
+				lsp_disabled = context.lsp_disabled,
 				owner = context.owner,
 				path = context.path,
 				pr_body = context.pr_body,
@@ -1856,6 +1858,38 @@ function M.stop_agent_reply_polling()
 	end
 end
 
+local function guide_busy(status)
+	return status and (status.status == "queued" or status.status == "running")
+end
+
+-- Use the existing service poll to wait for Pi startup and coalesce edits during a Guide update.
+local function update_live_guide(ctx, guide, service_alive)
+	local view, context = ctx.view, active_guide_context
+	if not context.auto_guide or not service_alive or guide or view.review_guide_unavailable then return end
+	local catalog = view.review_chunks and view.review_chunks.catalog
+	if not catalog or #catalog.hunks == 0 then return end
+
+	local agent = require("utils.diffview_review_agent")
+	local status = agent.guide_status(ctx.state_path, view.review_guide_request or view.review_previous_request)
+	if view.review_guide_request then
+		if view.review_guide_retried or not status or status.status ~= "failed" or not status.retryable then return end
+		view.review_retry_at = view.review_retry_at or os.time() + 5
+		if os.time() < view.review_retry_at then return end
+		view.review_guide_retried = true
+	elseif guide_busy(status) then
+		local same = status.base_oid == context.base_oid and status.head_oid == context.head_oid
+		view.review_guide_waiting = not same
+		if same then view.review_guide_request = status.request_id end
+		return
+	end
+
+	local cache = guide_view.cache
+	local previous = cache and cache.path == context.path and cache.previous
+	local refine = previous and previous.context.base_oid == context.base_oid
+	view.review_guide_waiting = nil
+	view.review_guide_unavailable = not M.request_guide(refine and "refine" or "generate", nil, ctx, true)
+end
+
 function M.process_agent_reply_artifacts()
 	if M.agent_reply_processing then
 		return
@@ -1882,14 +1916,9 @@ function M.process_agent_reply_artifacts()
 		local changed, stats = review_agent.ingest(state, ctx.state_path)
 
 		-- A missing service is different from a worker waiting for human input.
-		local service_path = vim.fs.joinpath(vim.fn.fnamemodify(ctx.state_path, ":h"), "review-service.json")
-		local service_ok, service = pcall(function()
-			return vim.json.decode(table.concat(vim.fn.readfile(service_path), "\n"))
-		end)
-		local service_alive = service_ok
-			and type(service) == "table"
-			and vim.fn.localtime() * 1000 - (tonumber(service.updated_at) or 0) < 10000
-		if not service_alive then
+		local service = review_agent.service(ctx.state_path)
+		update_live_guide(ctx, guide, service and service.cwd == ctx.root)
+		if not service then
 			for _, comment in ipairs(review_agent.conversations(state)) do
 				if
 					comment.agent_status == "running"
@@ -1958,7 +1987,7 @@ function M.dispatch_agent_reply(ctx, state, comment, request_body)
 		comment.agent_error = "This Diffview was not opened by the review workflow"
 		if save_state(ctx, state) then
 			M.refresh_visible()
-			notify("Saved locally. Open `review` to use Pi.", vim.log.levels.WARN)
+			notify("Saved locally. Open the task with `c` in TD to use Pi.", vim.log.levels.WARN)
 		end
 		return false
 	end
@@ -1983,6 +2012,8 @@ function M.dispatch_agent_reply(ctx, state, comment, request_body)
 		comment_id = comment.local_id,
 		request_id = comment.agent_request_id,
 		guide_thread = comment.guide_row ~= nil or nil,
+		development = assistant.auto_guide,
+		task_id = vim.env.TD_REVIEW_TASK,
 		guide_instruction = comment.guide_row and (request_body or comment.body) or nil,
 		prompt = prompt,
 		base_oid = assistant.base_oid,
@@ -2718,14 +2749,23 @@ function M.refresh_review()
 	if not require_active_diffview(ctx, "refreshing review") then
 		return
 	end
+	local view = ctx.view
+	if view.review_refreshing then return end
+	view.review_refreshing = true
 	guide_view.cache = nil
-	require("diffview").emit("refresh_files")
-	M.process_agent_reply_artifacts()
-	M.refresh_visible()
-	if active_pr_context(ctx) then
-		M.import_github_comments()
-	end
-	notify("Reloaded local review; the diff boundary was not changed")
+	notify("Refreshing review without changing its boundary")
+	view:update_files(vim.schedule_wrap(function(err)
+		view.review_refreshing = nil
+		if current_view() ~= view then return end
+		if err then
+			notify("Review refresh did not finish", vim.log.levels.WARN)
+			return
+		end
+		M.process_agent_reply_artifacts()
+		M.refresh_visible()
+		if active_pr_context(ctx) then M.import_github_comments() end
+		notify("Review refreshed")
+	end))
 end
 
 local function open_comparison(ctx, revision)
@@ -2736,16 +2776,14 @@ local function open_comparison(ctx, revision)
 	return view ~= ctx.view and view or nil
 end
 
-function M.advance_review()
-	local ctx = current_file_context()
+local function advance_snapshot(ctx, scroll_source, close_scroll, automatic, run)
 	local context = active_guide_context
 	local view = ctx.view
 	if
 		not (
-			view
-			and context
+			context
 			and context.context_kind == "branch"
-			and active_guide_path(ctx)
+			and normalize_dir(context.repo) == ctx.root
 			and view.left
 			and view.left.commit == context.base_oid
 			and view.right
@@ -2759,53 +2797,132 @@ function M.advance_review()
 		return vim.system({ "git", ... }, { cwd = ctx.root, text = true }):wait()
 	end
 	local branch, result = git("branch", "--show-current"), git("rev-parse", "HEAD")
-	local head = vim.trim(result.stdout or "")
+	local commit = vim.trim(result.stdout or "")
 	if
 		branch.code ~= 0
 		or vim.trim(branch.stdout) ~= context.review_label
 		or result.code ~= 0
-		or git("merge-base", "--is-ancestor", context.base_oid, head).code ~= 0
+		or git("merge-base", "--is-ancestor", context.base_oid, commit).code ~= 0
 	then
 		notify("Check out the reviewed branch. The new head must still descend from the pinned base.", vim.log.levels.WARN)
 		return false
 	end
+	local advance = require("utils.diffview_review_advance")
+	local head, snapshot_error = advance.working_head(ctx.root, commit, run)
+	if active_guide_context ~= context then return false end
+	if not head then
+		view.review_outdated = true
+		notify("Cannot read working copy: " .. tostring(snapshot_error), vim.log.levels.ERROR)
+		return false
+	end
+	local session = require("utils.diffview_review_session")
+	local previous = view.review_session
+	-- A commit can change only the revision, not the code on screen. Keep its immutable display pin.
+	if previous and head == commit and head ~= context.head_oid and (previous.head == head or view.review_working_copy)
+		and git("diff", "--quiet", context.head_oid, head, "--").code == 0 then
+		if previous.commit ~= commit then
+			view.review_session = session.advance(previous, commit, head)
+			view.review_session.display = context.head_oid
+			session.save(view.review_session)
+			view.review_working_copy, view.review_recent = false, {}
+			M.refresh_visible()
+		end
+		view.review_outdated = false
+		return false
+	end
+	view.review_outdated = head ~= context.head_oid
 	if head == context.head_oid then
-		notify("The review already points to the local head")
+		if not automatic then notify("The review already matches the working copy") end
 		return false
 	end
-	local status = require("utils.diffview_review_agent").guide_status(ctx.state_path)
-	if status and status.head_oid == context.head_oid and (status.status == "queued" or status.status == "running") then
-		notify("Wait for the running Guide update before advancing the review", vim.log.levels.WARN)
+	local agent = require("utils.diffview_review_agent")
+	local status = agent.guide_status(ctx.state_path, view.review_guide_request)
+	if not context.auto_guide and guide_busy(status) and status.head_oid == context.head_oid then
+		notify("Wait for the Guide update before advancing the review", vim.log.levels.WARN)
 		return false
 	end
-	local prepared, err = require("utils.diffview_review_advance").prepare(
+	local service = previous and agent.service(ctx.state_path)
+	local saved = view.review_session and session.advance(view.review_session, commit, head,
+		service and service.cwd == ctx.root and service.refresh)
+	local prepared, err = advance.prepare(
 		ctx.root,
 		context.base_oid,
 		context.head_oid,
 		head,
 		view.path_args,
-		load_state_with_guide(ctx),
-		is_local_manual_comment
+		function()
+			if active_guide_context ~= context then return end
+			if run and (not require("utils.diffview_review_task").can_refresh(view) or vim.trim(git("rev-parse", "HEAD").stdout) ~= commit) then
+				require("utils.diffview_review_task").defer_refresh(view)
+				return
+			end
+			return load_state_with_guide(ctx)
+		end,
+		is_local_manual_comment,
+		run,
+		saved and saved.baseline or commit,
+		commit
 	)
 	if not prepared then
-		notify("Cannot advance review: " .. tostring(err), vim.log.levels.ERROR)
+		if err then notify("Cannot advance review: " .. tostring(err), vim.log.levels.ERROR) end
 		return false
 	end
+	local source = session.capture(view)
+	if not source and view.cur_entry then
+		source = { path = view.cur_entry.path, side = side_from_current_buffer(view) or "RIGHT", line = vim.fn.line("."), col = 0, offset = 0 }
+	end
+	if source and not scroll_source and ctx.file then source.path = ctx.file end
+	session.relocate(source, prepared.delta)
+	local range
+	if scroll_source then
+		local first = require("utils.diffview_review_first_pass")
+		range = first.build(ctx, { key = "range", base = context.base_oid, id = head }, prepared.catalog)
+	end
+	-- Never publish source patches with the Guide inventory.
+	for _, hunk in ipairs(prepared.catalog.hunks) do hunk.patch = nil end
+	local reopen_dock = view.review_action ~= nil
 	local boundary = context.base_oid .. ".." .. head
 	local next_view = open_comparison(ctx, boundary)
 	if not next_view then
 		return false
 	end
+	next_view.review_range = range
+	next_view.review_session = saved
+	next_view.review_catalog = prepared.catalog
+	next_view.review_recent = prepared.recent
 	if not save_state(ctx, prepared.state) then
 		vim.cmd.DiffviewClose()
 		return false
 	end
-	local next_context = vim.tbl_extend("force", context, { head_oid = head, diffview_rev_arg = boundary })
+	local next_context = vim.tbl_extend("force", context, {
+		head_oid = head, diffview_rev_arg = boundary, working_copy = head ~= commit,
+	})
+	if saved then
+		saved.location = source
+		session.save(saved)
+	end
+	if close_scroll then close_scroll() end
 	view:close()
 	require("diffview.lib").dispose_view(view)
 	M.set_active_guide_context(next_context)
-	next_view.review_tui_guide = active_guide_context
-	if next_context.assistant_name then
+	next_view.review_tui_guide = next_context.path and active_guide_context or false
+	next_view.review_working_copy = next_context.working_copy
+	next_view.review_previous_request = view.review_guide_request or view.review_previous_request
+	if source then next_view.options.selected_file = source.path end
+	local function finish_refresh()
+		if current_view() ~= next_view then return end
+		session.restore(next_view, source, scroll_source and "scrollview" or reopen_dock and "guide" or nil)
+	end
+	next_view.emitter:once("file_open_post", vim.schedule_wrap(finish_refresh))
+	next_view.emitter:once("files_updated", vim.schedule_wrap(function()
+		if next_view.files:len() == 0 then finish_refresh() end
+	end))
+	if vim.env.TD_LOCAL_REVIEW == "1" then
+		require("utils.diffview_review_task").prepare_lsp(next_context)
+	end
+	if next_context.auto_guide then
+		M.start_agent_reply_polling(repo_context(next_view))
+	elseif next_context.assistant_name then
 		M.request_guide(
 			"refine",
 			(
@@ -2816,7 +2933,35 @@ function M.advance_review()
 			):format(context.head_oid, head, vim.json.encode(prepared.changed))
 		)
 	end
-	notify(("Advanced review · kept %d/%d hunks read"):format(prepared.carried, prepared.total))
+	if not automatic then
+		notify(("Refreshed review · kept %d/%d hunks read"):format(prepared.carried, prepared.total))
+	end
+	return true
+end
+
+function M.advance_review(scroll_source, scroll_view, close_scroll, automatic)
+	local ctx = scroll_view and repo_context(scroll_view) or current_file_context()
+	local view = ctx.view
+	if not require_active_diffview(ctx, "refreshing the working copy") then return false end
+	local live = vim.env.TD_LOCAL_REVIEW == "1"
+	if view.review_refreshing then
+		if live then require("utils.diffview_review_task").defer_refresh(view) end
+		return false
+	end
+	local tui = require("utils.diffview_review_tui")
+	view.review_refreshing = true
+	tui.refresh_header(view)
+	local function refresh()
+		local run = live and require("utils.diffview_review_advance").run or nil
+		local ok, result = pcall(advance_snapshot, ctx, scroll_source, close_scroll, automatic, run)
+		view.review_refreshing = nil
+		if not ok or not result then tui.refresh_header(view) end
+		if live then require("utils.diffview_review_task").resume_refresh() end
+		if not ok then error(result) end
+		return result
+	end
+	if not live then return refresh() end
+	require("diffview.async").void(refresh)()
 	return true
 end
 
@@ -2886,6 +3031,7 @@ local function review_source_target()
 	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
 	return {
 		root = ctx.root,
+		lsp_disabled = ctx.view.review_lsp_disabled,
 		revision = file.rev.commit,
 		path = file.path,
 		line = row,
@@ -2905,13 +3051,13 @@ function M.open_review_source()
 	vim.api.nvim_win_set_cursor(0, { target.line, 0 })
 end
 
-function M.request_guide(action, body, ctx)
+function M.request_guide(action, body, ctx, automatic)
 	ctx = ctx or current_file_context()
 	if not require_active_diffview(ctx, "updating the human review guide") then
 		return false
 	end
 	if not (active_guide_context and active_guide_context.assistant_name and active_guide_context.path) then
-		notify("Open this review with `review ...` to generate a guide in the main Pi session", vim.log.levels.WARN)
+		notify("Open the task with `c` in TD to generate a Guide", vim.log.levels.WARN)
 		return false
 	end
 	if
@@ -2934,9 +3080,25 @@ function M.request_guide(action, body, ctx)
 		body = (body or "") .. "\nSection-plan validation: " .. workspace.error
 	end
 	local review_agent = require("utils.diffview_review_agent")
+	if active_guide_context.auto_guide then
+		local pending = ctx.view.review_guide_request or ctx.view.review_previous_request
+		if guide_busy(review_agent.guide_status(ctx.state_path, pending)) then
+			notify("Guide update already in progress")
+			return false
+		end
+		if not chunk_workspace.publish_inventory(workspace and workspace.catalog, active_guide_context.path) then
+			notify("Could not publish the Guide inventory", vim.log.levels.ERROR)
+			return false
+		end
+	end
+	local request_id = review_agent.new_id("guide")
 	local ok, error_message = review_agent.enqueue(ctx.state_path, {
-		request_id = review_agent.new_id("guide"),
+		request_id = request_id,
 		action = action or "generate",
+		development = active_guide_context.auto_guide,
+		task_id = vim.env.TD_REVIEW_TASK,
+		force = not automatic,
+		recent = ctx.view.review_recent,
 		body = body,
 		root = ctx.root,
 		base_oid = active_guide_context.base_oid,
@@ -2946,8 +3108,10 @@ function M.request_guide(action, body, ctx)
 		notify("Guide request unavailable: " .. tostring(error_message), vim.log.levels.WARN)
 		return false
 	end
+	ctx.view.review_guide_unavailable = nil
+	ctx.view.review_guide_request = request_id
 	M.start_agent_reply_polling(ctx)
-	notify("Guide update queued in the main Pi session; continue reviewing")
+	if not automatic then notify("Guide update queued; continue reviewing") end
 	return true
 end
 
@@ -3071,7 +3235,13 @@ function M.diffview_keymaps()
 			end, { desc = "Cycle " .. kind .. " section threads" } })
 		end
 	end
-	table.insert(shared, { "n", "<leader>gdR", M.advance_review, { desc = "Advance review to the local head" } })
+	for key, direction in pairs({ ["]n"] = 1, ["[n"] = -1 }) do
+		table.insert(shared, { "n", key, function()
+			local view = current_view()
+			if view and view.review_step_recent then view.review_step_recent(direction) end
+		end, { desc = "Cycle recent changes" } })
+	end
+	table.insert(shared, { "n", "<leader>gdR", M.advance_review, { desc = "Refresh review from the working copy" } })
 	local view = vim.deepcopy(shared)
 	vim.list_extend(view, {
 		{ "n", "<C-j>", require("utils.diffview_review_tui").focus_down, { desc = "Focus below or open review Pi" } },
@@ -3211,6 +3381,7 @@ function M.open_review_tui(mode, thread_id, stay_in_code)
 			return jump_review_source(ctx, target, state, keep_focus, on_open)
 		end,
 		refresh = M.refresh_visible,
+		retry_guide = function() return M.request_guide("generate", nil, ctx) end,
 		viewed = function(target, viewed)
 			return M.chunk_action(viewed and "viewed" or "unviewed", target, ctx)
 		end,
@@ -3306,6 +3477,10 @@ function M.setup()
 			if startup then
 				local ctx = repo_context(view)
 				if ctx then
+					local context = active_guide_context
+					if context and context.lsp_disabled and active_pr_context_matches_view(context, ctx) then
+						view.review_lsp_disabled = true
+					end
 					if ctx.view and ctx.view.review_tui_guide == nil then
 						ctx.view.review_tui_guide = active_pr_context_matches_view(active_guide_context, ctx)
 							and active_guide_path(ctx) and active_guide_context or false
@@ -3393,8 +3568,8 @@ function M.setup()
 		force = true,
 		desc = "Add a local reply to the review thread at the current line",
 	})
-	vim.api.nvim_create_user_command("DiffviewReviewAdvance", M.advance_review, {
-		desc = "Advance this local branch review to the current commit",
+	vim.api.nvim_create_user_command("DiffviewReviewAdvance", function() M.advance_review() end, {
+		desc = "Refresh this local branch review from the working copy",
 	})
 	vim.api.nvim_create_user_command("DiffviewReviewOpenSource", M.open_review_source, {
 		force = true,

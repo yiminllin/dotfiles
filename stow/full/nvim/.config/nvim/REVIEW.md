@@ -55,6 +55,8 @@ Start with the **Guide**. Select a change to preview the code on both sides.
 
 Mark the thread done when the answer resolves your question. Use **Diffview** to review one section at a time or **Scrollview** to read the whole patch.
 
+Run `scripts/preview-review` in a tmux window to test the current dotfiles branch. It builds TD and Review TUI offline and runs the branch’s Neovim review configuration and Guide service in that window. Guide replies are simulated. Questions stay local. Press `Ctrl-h` from After to focus the Guide. Use `:qa` to exit. Restart the preview after changing the tools.
+
 Treat review files as private. Review can import GitHub comments but never posts them. Automatic Guide updates use model credits.
 
 ## 3. Architecture
@@ -98,6 +100,8 @@ enum Filter { Open, Unread, Done, All }  // Threads only
 | Line 12       |           | Reads pinned code |            | Line 12     |
 +---------------+           +-------------------+            +-------------+
 ```
+
+The counter beside the progress bar shows changed lines through the cursor divided by total changed lines. It counts additions and deletions, not context. The lower bar tracks read progress.
 
 Regrouping hunks preserves review progress. Closing a thread does not mark the code viewed.
 

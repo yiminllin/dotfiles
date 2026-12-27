@@ -45,6 +45,7 @@ local function append_reply(comment, artifact, request_id)
   table.insert(comment.replies, {
     author = type(artifact.author) == "string" and vim.trim(artifact.author) ~= "" and artifact.author or "pi",
     body = vim.trim(artifact.body),
+    changes = artifact.changes,
     created_at = type(artifact.created_at) == "string" and artifact.created_at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
     request_id = request_id,
   })
@@ -62,12 +63,20 @@ function M.reply_dir(state_path)
   return vim.fs.joinpath(vim.fn.fnamemodify(state_path, ":p:h"), "agent-replies")
 end
 
+function M.service(path)
+  local service = read_json(vim.fs.joinpath(vim.fs.dirname(path), "review-service.json"))
+  if service and vim.fn.localtime() * 1000 - (tonumber(service.updated_at) or 0) <= 10000 then return service end
+end
+
 function M.enqueue(state_path, request, directory_name)
   local directory = vim.fn.fnamemodify(state_path, ":p:h")
-  local service = read_json(vim.fs.joinpath(directory, "review-service.json"))
-  if not service or (vim.fn.localtime() * 1000 - (tonumber(service.updated_at) or 0)) > 10000 then
+  local service = M.service(state_path)
+  if not service then
     return false,
-      "Review service is not running; reopen `review` or run /review-service " .. directory .. " in the main Pi session"
+      "Review service is not running; reopen the task with `c` in TD or run /review-service " .. directory .. " in the main Pi session"
+  end
+  if not directory_name and service.threads == false then
+    return false, "Thread workers are offline. Your comment is saved locally."
   end
   if request.root and service.cwd ~= request.root then
     return false, "This review service belongs to another checkout; reopen review with the matching main Pi session"
@@ -84,8 +93,32 @@ function M.enqueue(state_path, request, directory_name)
   return ok, error_message
 end
 
-function M.guide_status(state_path)
-  return read_json(vim.fs.joinpath(vim.fn.fnamemodify(state_path, ":p:h"), "guide-status.json"))
+function M.guide_usage(state_path)
+  local directory = vim.fn.fnamemodify(state_path, ":p:h")
+  local task = vim.env.TD_REVIEW_TASK
+  local file = task and ("guide-usage-" .. task .. ".json") or "guide-usage.json"
+  local usage = read_json(vim.fs.joinpath(directory, file))
+  if usage and type(usage.cost) == "number" and type(usage.tokens) == "number" and type(usage.requests) == "number" then
+    return usage
+  end
+end
+
+function M.guide_status(state_path, request_id)
+  local directory = vim.fn.fnamemodify(state_path, ":p:h")
+  if request_id then
+    local result = read_json(vim.fs.joinpath(directory, "guide-replies", request_id .. ".json"))
+    if result then return result end
+    local request = read_json(vim.fs.joinpath(directory, "guide-requests", request_id .. ".json"))
+    if request then
+      if M.service(state_path) then
+        request.status = "queued"
+      else
+        request.status, request.error = "failed", "Review service stopped before accepting the Guide request"
+      end
+      return request
+    end
+  end
+  return read_json(vim.fs.joinpath(directory, "guide-status.json"))
 end
 
 function M.control(state_path, request_id, action)
@@ -133,7 +166,7 @@ function M.build_prompt(opts)
     "You may read the current worktree and shared guide, including under ~/notes/. Use review_source for the pinned comparison and read/grep/find for current files. Use the supplied thread excerpts and your thread session; do not read the entire shared state. Inspect relevant code and give a source-backed answer.",
     "Answer first in plain English. When helpful, show one small example checked against pinned source. Say when the answer applies and who writes or reads unfamiliar data if relevant. Label untested behavior and link to source.",
     opts.guide_item and "This conversation cannot write files or change Git or GitHub."
-      or "Edit tracked working-tree files only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
+      or "Edit files in the reviewed checkout only if the reviewer asks. Do not edit review artifacts or mutate Git or GitHub.",
     "Only the main review agent owns guide updates. Report any changed understanding in your answer.",
   }, "\n")
 end

@@ -143,8 +143,8 @@ local document = {
   },
 }
 local plan = assert(chunks.plan(catalog, document))
-assert(plan.hunk_index[b.id] == 1 and plan.hunk_index[a[1].id] == 2 and plan.hunk_index[a[2].id] == 1,
-  "Hunk positions follow Guide order and restart in each section")
+assert(catalog.line_counts[catalog.positions["a.lua"].RIGHT[10]] == 2, "A replacement counts both sides")
+assert(catalog.line_counts[catalog.rows] == 8, "Exclude context and metadata from the changed line total")
 assert(plan.owner[a[1].id] ~= plan.owner[a[2].id], "one file can belong to multiple semantic chunks")
 for _, kind in ipairs({ "missing", "duplicate", "unknown", "boundary", "dependency" }) do
   local invalid = vim.deepcopy(document)
@@ -273,20 +273,25 @@ assert(vim.deep_equal(paths, { "b.lua", "a.lua" }), "file panel follows the acti
 local function toggle_hunk()
   vim.api.nvim_feedkeys((vim.g.mapleader or "\\") .. ".", "mx", false)
 end
-assert(vim.w[win].diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true))
+local icon = require("utils.paper_icons")
+local unviewed = "%#DiffviewReviewWinbarUnviewed# " .. icon("progress", "unviewed") .. " "
+local viewed = "%#DiffviewReviewWinbarViewed# " .. icon("progress", "viewed") .. " "
+assert(vim.w[win].diffview_review_code_bar.text:find(unviewed, 1, true))
+ctx.view.review_recent = { [a[1].id] = true }
 toggle_hunk()
 local state = state_module.load(ctx, error)
 assert(state.read_hunks[a[1].id] and not state.viewed["a.lua"], "hunk progress is not whole-file progress")
+assert(ctx.view.review_recent[a[1].id], "Reading a hunk does not commit it")
 assert(chunks.read_count(plan.chunks[1].hunks, state) == 1)
 local winbar = vim.w[win].diffview_review_code_bar.text
 assert(winbar:find("a.lua", 1, true) and not winbar:match("Hunks") and not winbar:match("Sections"),
   "Code headers keep the filename without repeating Guide progress")
-assert(vim.w[win].diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true), "A partially viewed file keeps the open badge")
+assert(vim.w[win].diffview_review_code_bar.text:find(unviewed, 1, true), "A partially viewed file keeps the open badge")
 at_hunk("runtime", a[2])
 toggle_hunk()
-assert(vim.w.diffview_review_code_bar.text:find("%#DiffviewReviewWinbarViewed# ● ", 1, true), "The last viewed hunk fills the file badge")
+assert(vim.w.diffview_review_code_bar.text:find(viewed, 1, true), "The last viewed hunk fills the file badge")
 toggle_hunk()
-assert(vim.w.diffview_review_code_bar.text:find("%#DiffviewReviewWinbarUnviewed# ○ ", 1, true), "Unviewing a hunk resets the badge")
+assert(vim.w.diffview_review_code_bar.text:find(unviewed, 1, true), "Unviewing a hunk resets the badge")
 at_hunk("configuration", a[1])
 vim.api.nvim_set_current_win(win)
 vim.api.nvim_feedkeys("]c", "mx", false)

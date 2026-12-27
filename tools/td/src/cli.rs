@@ -92,6 +92,11 @@ enum Command {
         id: String,
     },
     #[command(hide = true)]
+    ReviewPlan {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    #[command(hide = true)]
     FinishReviewCleanup {
         plan: String,
     },
@@ -137,6 +142,9 @@ pub fn run() -> Result<()> {
     if cli.review_task.is_some() {
         bail!("--review-task cannot be used with a subcommand");
     }
+    if let Command::ReviewPlan { args } = &command {
+        return crate::agent::review_plan::run(args);
+    }
     let tasks = load_tasks(&path)?;
     let writable = |id: &str| -> Result<_> {
         let id = lookup_task_id(&tasks, id)?;
@@ -150,6 +158,7 @@ pub fn run() -> Result<()> {
         Command::AgentSnapshots => {
             return crate::agent::sessions::export(tasks.into_values());
         }
+        Command::ReviewPlan { .. } => unreachable!(),
         Command::List {
             status,
             project,

@@ -49,8 +49,7 @@
 | git-delta | Better git diff | [cargo](../setup.toml) |
 | du-dust | Disk usage analyzer | [cargo](../setup.toml) |
 | fish-git-history | Save worktree labels for Fish Ctrl+R | [fish-tools](../tools/fish-tools), [cargo_local](../setup.toml) |
-| fish-review | Prepare PR worktrees and Rust project targets for Fish and TD | [fish-tools](../tools/fish-tools), [cargo_local](../setup.toml) |
-| td | Task Board and Table with live Pi progress and PR reviews in worktree tmux workspaces | [cargo_local](../setup.toml), [tools/td/README.md](../tools/td/README.md) |
+| td | Task Board and Table with isolated development and PR review workspaces | [cargo_local](../setup.toml), [tools/td/README.md](../tools/td/README.md) |
 | review-tui | Docked Guide and Threads for Diffview reviews | [cargo_local](../setup.toml), [REVIEW.md](../stow/full/nvim/.config/nvim/REVIEW.md) |
 | tex2text | LaTeX to plain text with stacked fractions and inline scripts | [cargo_local](../setup.toml) |
 
