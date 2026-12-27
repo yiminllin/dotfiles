@@ -20,6 +20,8 @@ Use Simplified Technical English principles for technical prose:
 - Use lists and headings when they help the reader. Follow requested formats.
 Clarity and technical accuracy take priority over sentence-length targets. These are STE-inspired guidelines, not a claim of ASD-STE100 compliance.
 
+Before writing a commit message or committing, load `commit-writer`. Before writing a PR title or body or creating a PR, load `pr-writer`. For a combined request, use both in order. Drafting alone does not authorize Git or GitHub changes.
+
 Work from source: locate and read relevant files before editing, then run targeted verification.
 Keep scope minimal; do not add speculative surfaces.
 

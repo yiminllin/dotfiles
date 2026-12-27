@@ -29,7 +29,8 @@ Use this skill when the user wants to:
 
 Do not use this as the primary workflow for:
 
-- public PR-body writing; use `pr-description-chain-writer`
+- commit message writing; use `commit-writer`
+- public PR title and body writing; use `pr-writer`
 - actionable review-comment triage; use `pr-address-comments`
 - private human review guides; use `pr-human-review-guide`
 - broad Jira/project lifecycle coordination; use `project-workflow` first
@@ -108,7 +109,7 @@ After each squash, inspect status, stack order, commit log, and boundary diffs. 
 
 Submit only the narrowest requested scope: a named branch by default, or a branch plus its upstack only when explicitly requested. Before submitting, confirm branch order, starting branch, draft/non-draft intent, title/body readiness, and clean boundary diffs.
 
-Use dry run first when the stack was recently restacked, squashed, or reparented. Prefer non-interactive metadata flags (`--fill` or explicit title/body) rather than allowing prompts. After submission, collect PR URLs and verify head/base refs and intended stack order.
+Use dry run first when the stack was recently restacked, squashed, or reparented. Use `pr-writer` for new PR text. Pass explicit titles and bodies. Use `--fill` only if the resulting text already matches the intended template. After submission, collect PR URLs and verify head/base refs and intended stack order.
 
 ### sync-stack
 

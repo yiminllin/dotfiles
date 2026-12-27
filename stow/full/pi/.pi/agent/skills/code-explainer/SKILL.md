@@ -33,17 +33,20 @@ Follow [Explanation choices](choices.md). When this is the starting skill, ask f
 
 ## Choose the explanation
 
-For public PR bodies, use `../pr-description-chain-writer/SKILL.md`; for private guides, use `../pr-human-review-guide/SKILL.md`. When loaded by either skill, supply explanation procedures without routing back or emitting a separate report.
+For public PR titles and bodies, use `../pr-writer/SKILL.md`; for private guides, use `../pr-human-review-guide/SKILL.md`. When loaded by either skill, supply explanation procedures without routing back or emitting a separate report.
 
-Investigate enough source to choose the view. Load these procedures as needed; they are not separate agents:
+Choose illustrations by the question they answer. Show the problem, the mechanism or both. Prefer a concrete example over a paragraph. Load these procedures as needed; they are not separate agents:
 
 | What the reader needs | Action |
 |---|---|
+| How do I use it? | Show the command, shortcut or API call and its effect. For a UI change, use an available screenshot or a labeled mockup. |
+| What changed? | Compare behavior side by side. Use aligned trees for moves, a table for options or measurements, and before/after pseudocode for algorithms. |
+| Which part changed? | Keep surrounding stages visible. Use the diagram renderer’s changed boxes instead of repeating an almost identical diagram. |
 | A definition, location, narrow behavior, or error cause | Answer directly using the investigation workflows below. |
 | An algorithm, API, type, state transition, or core change | Read `../core-code-extractor/SKILL.md` and follow its snippet procedure. |
 | Architecture, ownership, dependencies, or message/data flow | Read `../code-diagram/SKILL.md` and follow its source-checking and rendering procedure. |
 | Calculation, mapping, or invariant | Use LaTeX when clearer than code; define symbols, units, assumptions and clamps. Keep code for ordering, branching and error behavior. |
-| Timing or spatial relationships | Offer a compact timeline or geometric sketch where it explains more than boxes. |
+| Timing or spatial relationships | Use an event timeline, side-by-side event table or geometric sketch when clearer than boxes. |
 | Both behavior and relationships, or an explicit request for both | Load both specialists; combine complementary views of the same verified scope. |
 
 For terminal formulas, use `tex2text '\frac{a}{b}'` and show the result in a `text` code block. Keep the original LaTeX if requested, if `tex2text` is unavailable, or if the result is unclear or inaccurate.

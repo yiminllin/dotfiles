@@ -26,7 +26,8 @@ Route a one-off leaf request directly instead:
 
 - Jira ticket operation: `/skill:jira-ticket`
 - stack topology or worktree operation: `/skill:stacked-pr-workflow`
-- public PR body draft/update: `/skill:pr-description-chain-writer`
+- commit messages: `/skill:commit-writer`
+- public PR titles and bodies: `/skill:pr-writer`
 - existing review-comment triage: `/skill:pr-address-comments`
 - private PR or local review guide: `/skill:pr-human-review-guide`
 
@@ -134,7 +135,8 @@ review guide, and durable lifecycle-state update. If there are none, say
 
 - Jira status, comment, description, or link: `/skill:jira-ticket`
 - Stack/worktree inspection or mutation planning: `/skill:stacked-pr-workflow`
-- Public PR body or Jira-link drafting: `/skill:pr-description-chain-writer`
+- Commit or message drafting: `/skill:commit-writer`
+- Public PR title, body or Jira-link drafting: `/skill:pr-writer`
 - Existing PR feedback: `/skill:pr-address-comments`
 - Private local review order/guide: `/skill:pr-human-review-guide`
 
