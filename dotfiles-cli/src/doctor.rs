@@ -206,23 +206,27 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
         report.check("GitHub remote", false, "Expected yiminllin/notes");
         report.detail("→ Check the fetch and push destinations for origin");
     }
+    report.activity_header();
+    let mut missed = false;
     for (key, label) in [
-        ("last_fast_sync", "Tasks and scratchpad"),
-        ("last_sync", "Last full sync"),
-        ("last_consolidation", "Last proposal check"),
+        ("last_fast_sync", "Tasks, agents & scratchpads"),
+        ("last_sync", "All notes & memories"),
+        ("last_consolidation", "Memory consolidation"),
     ] {
         if key == "last_consolidation" && scheduler != Scheduler::Systemd {
             continue;
         }
         let recent = state[key]["recent"] == true;
-        report.check(
+        report.activity(
             label,
-            recent,
+            state[key]["schedule"].as_str().unwrap_or(""),
             state[key]["time"].as_str().unwrap_or("Never recorded"),
+            recent,
         );
-        if !recent {
-            report.detail("Check the scheduler and ~/.local/state/notes-sync/<host>/status.json");
-        }
+        missed |= !recent;
+    }
+    if missed {
+        report.detail("Check the scheduler and ~/.local/state/notes-sync/<host>/status.json");
     }
     if let Some(next) = state["next"].as_str() {
         report.info("Next full sync", next);

@@ -58,23 +58,36 @@ def memory(paths, *, check_shared=True):
 
 
 def schedule(status, host, now):
-    hours = [3, 8, 20] if host == sync.FEDORA else [8, 20]
+    night = sync.CONSOLIDATION_HOUR
+    hours = (night, *sync.FULL_HOURS) if host == sync.FEDORA else sync.FULL_HOURS
     # Allow one missed fast poll and 15 minutes for full sync and Fedora maintenance.
     cutoff = now - timedelta(minutes=15)
-    deadlines = {
-        "last_fast_sync": now - timedelta(minutes=2 * sync.POLL_MINUTES),
-        "last_sync": datetime.fromisoformat(sync.due(cutoff, hours)),
-        "last_consolidation": datetime.fromisoformat(sync.due(cutoff, [3])),
+    schedules = {
+        "last_fast_sync": (
+            f"Every {sync.POLL_MINUTES} min",
+            now - timedelta(minutes=2 * sync.POLL_MINUTES),
+        ),
+        "last_sync": (
+            ", ".join(f"{h:02}:00" for h in hours),
+            datetime.fromisoformat(sync.due(cutoff, hours)),
+        ),
     }
-    upcoming = next((h for h in hours if h > now.hour), hours[0])
-    result = {"next": f"{upcoming:02}:00"}
-    for key, earliest in deadlines.items():
+    if host == sync.FEDORA:
+        schedules["last_consolidation"] = (
+            f"Daily at {night:02}:00", datetime.fromisoformat(sync.due(cutoff, [night]))
+        )
+    upcoming = next((h for h in hours if h > now.hour), None)
+    result = {"next": f"Today {upcoming:02}:00" if upcoming is not None else f"Tomorrow {hours[0]:02}:00"}
+    for key, (cadence, earliest) in schedules.items():
+        result[key] = {"schedule": cadence}
         try:
             stamp = datetime.fromisoformat(status.get(key))
             recent = earliest <= stamp <= now
         except (ValueError, TypeError):
             continue
-        result[key] = {"time": stamp.isoformat(sep=" ", timespec="seconds"), "recent": recent}
+        days = (now.date() - stamp.date()).days
+        day = {0: "Today", 1: "Yesterday"}.get(days, stamp.date().isoformat())
+        result[key].update(time=f"{day} {stamp:%H:%M:%S}", recent=recent)
     return result
 
 

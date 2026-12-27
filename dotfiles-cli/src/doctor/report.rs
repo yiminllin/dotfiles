@@ -1,6 +1,9 @@
 use crate::progress::{icons::icon, Progress};
 use std::{env, io::IsTerminal, process::ExitCode};
 
+// Icon, activity, two gaps, schedule and timestamp.
+const TABLE_WIDTH: usize = 3 + 27 + 2 + 19 + 2 + 19;
+
 pub struct Report {
     lines: Vec<String>,
     passed: usize,
@@ -28,15 +31,18 @@ impl Report {
             failed: 0,
             warnings: 0,
             width: if width == 0 {
-                60
+                TABLE_WIDTH
             } else {
-                usize::from(width).clamp(8, 64) - 2
+                usize::from(width).clamp(8, TABLE_WIDTH + 2) - 2
             },
             colors,
             progress: (standalone && crate::progress::interactive()).then(Progress::default),
         };
         report.section("workspace", "board", "Workspace health");
-        report.detail(title);
+        let clock =
+            crate::command::output(std::process::Command::new("date").arg("+%Y-%m-%d %H:%M:%S %Z"))
+                .unwrap_or_default();
+        report.row("", "muted", title, &clock);
         report
     }
 
@@ -79,7 +85,11 @@ impl Report {
     }
 
     fn row(&mut self, glyph: &str, color: &str, label: &str, value: &str) {
-        let left = format!("{}  {label}", self.paint(color, glyph));
+        let left = if glyph.is_empty() {
+            self.paint("muted", &format!("   {label}"))
+        } else {
+            format!("{}  {label}", self.paint(color, glyph))
+        };
         let gap = self
             .width
             .saturating_sub(3 + label.chars().count() + value.chars().count());
@@ -89,7 +99,7 @@ impl Report {
         }
         let value = self.paint(if color == "teal" { "muted" } else { color }, value);
         if gap < 2 {
-            self.lines.push(format!("{left}\n     {value}"));
+            self.lines.push(format!("{left}\n    {value}"));
         } else {
             self.lines.push(format!("{left}{}{value}", " ".repeat(gap)));
         }
@@ -106,6 +116,25 @@ impl Report {
         } else {
             self.failed += 1;
             self.row(icon("status", "failed"), "red", label, value);
+        }
+    }
+
+    pub fn activity_header(&mut self) {
+        self.lines.push(String::new());
+        if self.width >= TABLE_WIDTH {
+            self.detail(&format!(
+                "{:<29}{:<21}{:>19}",
+                "Activity", "Schedule", "Last success"
+            ));
+        }
+    }
+
+    pub fn activity(&mut self, label: &str, schedule: &str, last: &str, ok: bool) {
+        if self.width >= TABLE_WIDTH {
+            self.check(label, ok, &format!("{schedule:<21}{last:>19}"));
+        } else {
+            self.check(label, ok, "");
+            self.row("", "muted", schedule, last);
         }
     }
 

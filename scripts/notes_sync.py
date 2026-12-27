@@ -13,6 +13,8 @@ from pathlib import Path
 
 FEDORA = "home-fedora"
 POLL_MINUTES = 5
+FULL_HOURS = (8, 20)
+CONSOLIDATION_HOUR = 3
 SECRET = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|sk-|AKIA|ASIA)[\w-]{12,}"
     rb'|\b(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|authorization)["\']?\s*[:=]\s*["\']?[^\s"\'$]{5,}'
@@ -361,8 +363,8 @@ def tick(home, host, folder, *, force=False):
         pending.write_text(json.dumps(state, indent=2))
         pending.replace(status)
 
-    slot = due(now, [8, 20])
-    night = due(now, [3])
+    slot = due(now, FULL_HOURS)
+    night = due(now, [CONSOLIDATION_HOUR])
     maintain = not force and host == FEDORA and state.get("night", "") < night
     full = force or maintain or state.get("slot", "") < slot
     interval = now.replace(minute=now.minute - now.minute % POLL_MINUTES, second=0, microsecond=0)
