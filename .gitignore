@@ -1,5 +1,8 @@
 # Dotfiles .gitignore
 
+# Private tools and skills
+/local/
+
 # Sensitive Information
 # Personal API keys and tokens
 pi/.pi/agent/auth.json

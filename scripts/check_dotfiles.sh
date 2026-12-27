@@ -187,11 +187,7 @@ check_pi_safeguards() {
   grep -Fxq '^/\.pi/agent/sessions$' pi/.stow-local-ignore || return 1
 }
 
-check_pi_source_references() {
-  [ -f scripts/phoenix_inspector.py ] || return 1
-  grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-inspector/SKILL.md || return 1
-  grep -q '\$HOME/dotfiles/scripts/phoenix_inspector.py' pi/.pi/agent/skills/phoenix-workflows/SKILL.md || return 1
-
+check_td_session_references() {
   grep -q '@pi_session_id' td/src/agent/sessions.rs || return 1
   grep -q '@pi_agent_name' fish/.config/fish/config.fish || return 1
 }
@@ -244,7 +240,7 @@ run_check "Pi install and update sources" check_pi_install_sources
 run_optional_check "Pi config and APPEND_SYSTEM" check_pi_config
 run_optional_check "Pi skills and prompt templates" check_pi_resources
 run_check "Pi auth and session safeguards" check_pi_safeguards
-run_check "Pi helper and TD session references" check_pi_source_references
+run_check "TD session references" check_td_session_references
 run_optional_check "Pi offline config discovery" check_pi_offline
 
 if [ "$failures" -gt 0 ]; then
