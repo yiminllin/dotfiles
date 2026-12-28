@@ -355,6 +355,17 @@ def due(now, hours):
     ).isoformat()
 
 
+def fetch_dotfiles(home):
+    # td shows how many commits are missing. Never pull, and never hold up notes.
+    try:
+        subprocess.run(
+            ["git", "-C", home / "dotfiles", "fetch", "--quiet"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def tick(home, host, folder, *, force=False):
     now = datetime.now()
     status = folder / "status.json"
@@ -433,6 +444,7 @@ def main():
                 require(not force, "Notes sync is busy. Retry after the current run.")
                 return
             if configured():
+                fetch_dotfiles(home)
                 tick(home, host, folder, force=force)
             else:
                 require(not force, "Notes sync is disabled or the host does not match.")

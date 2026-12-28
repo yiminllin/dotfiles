@@ -913,6 +913,14 @@ pub(super) fn draw(
     } else if heading.width() + reserve > usize::from(header.width) {
         heading.spans.drain(..2);
     }
+    if app.dotfiles_behind > 0 {
+        let arriving = icon("activity", "arriving");
+        let text = format!("    {arriving} dotfiles {} behind", app.dotfiles_behind);
+        let update = text.fg(paper_color("copper", Color::Yellow));
+        if heading.width() + update.width() + reserve <= usize::from(header.width) {
+            heading.push_span(update);
+        }
+    }
     let used = heading.width() + 2;
     frame.render_widget(heading.bg(paper_color("surface", Color::Reset)), header);
     work_view::draw_search(frame, app, header, used);

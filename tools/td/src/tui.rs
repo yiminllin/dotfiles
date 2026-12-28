@@ -89,6 +89,7 @@ pub fn run(
         app.pr_titles = pr_titles::Cache::load(path);
     }
     app.board_sessions.load_cached();
+    app.dotfiles_behind = dotfiles_behind();
     if let Some((width, height)) = desk_size {
         println!("{}", board::popup_height(&mut app, width, height));
         return Ok(());
@@ -164,6 +165,7 @@ struct App {
     view: DashboardView,
     board: Option<board::Board>,
     board_sessions: board::Sessions,
+    dotfiles_behind: usize,
     filter: String,
     project: Option<&'static str>,
     work_category: Option<WorkCategory>,
@@ -342,6 +344,21 @@ fn project_shortcut(project: &str) -> char {
     } else {
         project.chars().next().unwrap_or('-')
     }
+}
+
+/// Commits that `dotfiles sync` would pull. Notes sync fetches them in the background.
+fn dotfiles_behind() -> usize {
+    let Some(home) = std::env::var_os("HOME") else {
+        return 0;
+    };
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(PathBuf::from(home).join("dotfiles"))
+        .args(["rev-list", "--count", "HEAD..@{upstream}"])
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok()?.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 fn project_heading(project: Option<&str>) -> String {
@@ -950,6 +967,7 @@ impl App {
             view: DashboardView::Pending,
             board: None,
             board_sessions: board::Sessions::default(),
+            dotfiles_behind: 0,
             filter: String::new(),
             project: None,
             work_category: None,

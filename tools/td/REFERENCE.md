@@ -99,6 +99,9 @@ known remote agents. Beside Remote, `󰘿` means that the
 server has not confirmed them yet. `󰇚 1 incoming` means that one agent's task has not arrived
 through notes sync. Reopen td after the next sync to load it. Press `L` to expand the roadmap.
 
+`dotfiles 2 behind` in the top line means that `dotfiles sync` has two commits to pull.
+Notes sync checks for them every five minutes. Board counts them when it opens.
+
 Each five-minute notes sync checks pending tasks linked to local tmux sessions.
 It publishes changes in `~/notes/todo/agents-<host>.json`, keyed by session ID.
 Only status and visible progress are shared. Missing tmux data

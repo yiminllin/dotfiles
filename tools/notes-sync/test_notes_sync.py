@@ -146,6 +146,28 @@ class NotesSync(unittest.TestCase):
             ns.main()
             self.assertIsNone(json.loads(status.read_text())["error"])
 
+    def test_fetch_dotfiles_without_pulling(self):
+        # SETUP: ~/dotfiles is one commit behind its remote.
+        os.chdir(self.home)
+        ns.git("init", "-q", "--bare", "-b", "main", "dots")
+        for name in ("author", "dotfiles"):
+            ns.git("clone", "-q", "dots", name)
+            if name == "author":
+                ns.git("-C", name, "commit", "-q", "--allow-empty", "-m", "one")
+                ns.git("-C", name, "push", "-q", "origin", "HEAD:main")
+        before = ns.git("-C", "dotfiles", "rev-parse", "HEAD")
+        ns.git("-C", "author", "commit", "-q", "--allow-empty", "-m", "two")
+        ns.git("-C", "author", "push", "-q", "origin", "HEAD:main")
+
+        # TEST: Fetch, and also run where no checkout exists.
+        ns.fetch_dotfiles(self.home)
+        ns.fetch_dotfiles(self.home / "missing")
+
+        # VERIFY: The missing commit is known, but the checkout did not move.
+        behind = ns.git("-C", "dotfiles", "rev-list", "--count", "HEAD..@{upstream}")
+        self.assertEqual(behind.strip(), b"1")
+        self.assertEqual(ns.git("-C", "dotfiles", "rev-parse", "HEAD"), before)
+
     def test_manual_sync_between_watch_ticks(self):
         config = self.home / ".config/dotfiles"
         config.mkdir(parents=True)
