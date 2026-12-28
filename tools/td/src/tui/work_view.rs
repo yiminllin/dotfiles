@@ -249,13 +249,13 @@ pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("/ / Esc", "Search / Clear applied filter"),
     ("Tab / S-Tab", "Cycle Table task views"),
     (
-        "f0–f6",
-        "Filter by category (Work and Improve; f0 shows all)",
+        "f + digit",
+        "Filter categories: Work 0–5, Improve 0–6 (0 = all)",
     ),
     ("j / k / ↑ / ↓", "Move between tasks (e.g. 5j or 5k)"),
     (
         "gg / G / zz",
-        "First task / Last task / Center selected task",
+        "First task / Last task / Center selected task (Table only)",
     ),
     ("Ctrl-U / Ctrl-D", "Scroll half a page"),
     ("a / e / A", "Add / Edit / Add from template"),
@@ -1056,7 +1056,7 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
         })
         .chain(std::iter::once((
             icon("progress", "done"),
-            "Done",
+            "Complete",
             DONE_SHORTCUT,
             task_done_style(),
         )));
@@ -1238,7 +1238,7 @@ mod tests {
         assert_eq!(loaded.selected_task().unwrap().task.work.prs,
             "https://github.com/example/repo/pull/1 > https://github.com/ZiplineTeam/FlightSystems/pull/2 > https://github.com/ZiplineTeam/FlightSystems/pull/3");
         handle_key(&mut loaded, KeyCode::Char('s')).unwrap();
-        handle_key(&mut loaded, KeyCode::Char('w')).unwrap();
+        handle_key(&mut loaded, KeyCode::Char('o')).unwrap();
         assert!(matches!(loaded.mode, Mode::Normal));
         let task = &loaded.selected_task().unwrap().task;
         assert_eq!(task.status, TaskStatus::Pending);
@@ -1317,7 +1317,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains(">  State:        │ Backlog"));
-            for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
+            for label in ["[B]acklog", "[N]ext", "[D]oing", "[O]n hold"] {
                 assert!(text.contains(label));
             }
             assert!(text.contains("Not a current"));
@@ -1326,7 +1326,7 @@ mod tests {
         for (state, label) in
             TaskState::ALL
                 .iter()
-                .zip(["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"])
+                .zip(["[B]acklog", "[N]ext", "[D]oing", "[O]n hold"])
         {
             handle_key(&mut app, KeyCode::Char(state_shortcut(*state))).unwrap();
             assert_eq!(app.form.state, *state);
@@ -1444,7 +1444,7 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains("Set state"));
-            assert!(text.contains(" [D]one"));
+            assert!(text.contains(" [C]omplete"));
             assert!(text.contains("Enter apply"));
             assert!(text.contains("Esc cancel"));
             assert!(text.contains(""));
@@ -1494,7 +1494,7 @@ mod tests {
         save_form(&mut app, None).unwrap();
         app.select_project(Some("work"));
         let work = app.selected_task().unwrap().task.work.clone();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.view, DashboardView::Done);
         assert_eq!(app.selected_task().unwrap().task.work, work);
@@ -1535,8 +1535,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(text.contains("current: Done"));
-        assert!(text.contains(">  [D]one  "));
-        for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
+        assert!(text.contains(">  [C]omplete  "));
+        for label in ["[B]acklog", "[N]ext", "[D]oing", "[O]n hold"] {
             assert!(text.contains(label));
         }
         handle_key(&mut app, KeyCode::Up).unwrap();
@@ -2233,7 +2233,7 @@ mod tests {
             "Reply to team message"
         );
         handle_key(&mut app, KeyCode::Char('s')).unwrap();
-        handle_key(&mut app, KeyCode::Char('w')).unwrap();
+        handle_key(&mut app, KeyCode::Char('o')).unwrap();
         assert_eq!(app.selected_task().unwrap().task.state, TaskState::Waiting);
         assert_eq!(
             app.selected_task().unwrap().task.status,

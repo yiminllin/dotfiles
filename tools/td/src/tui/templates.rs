@@ -312,7 +312,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 .iter()
                 .enumerate()
                 .position(|(index, template)| {
-                    template.shortcut() == ch || ch.to_digit(10) == Some(index as u32 + 1)
+                    template.shortcut().eq_ignore_ascii_case(&ch)
+                        || ch.to_digit(10) == Some(index as u32 + 1)
                 }),
             _ => None,
         };
@@ -819,14 +820,14 @@ mod tests {
         let id = task.id;
         app.toggle_board();
         assert_eq!(app.selected_task().unwrap().task.id, id);
-        for ch in ['s', 'd', 'y'] {
+        for ch in ['s', 'c', 'y'] {
             key(&mut app, KeyCode::Char(ch));
         }
         assert!(app.visible_tasks().is_empty());
 
         app.toggle_board();
         key(&mut app, KeyCode::Char('s'));
-        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Char('c'));
         let task = &app.selected_task().unwrap().task;
         assert_eq!(task.id, id);
         assert_eq!(task.state, TaskState::Waiting);
@@ -863,7 +864,11 @@ mod tests {
             assert!(text.contains(&format!("{} {label}", template.icon())));
             assert!(text.contains(template.input_hint()));
             assert!(!text.contains("Enter choose"));
-            super::super::handle_key(&mut app, KeyCode::Char(template.shortcut())).unwrap();
+            super::super::handle_key(
+                &mut app,
+                KeyCode::Char(template.shortcut().to_ascii_uppercase()),
+            )
+            .unwrap();
             assert_eq!(app.quick_add.as_ref().unwrap().template, template);
             assert!(matches!(app.mode, Mode::QuickAdd));
             if template == Template::Reading {
@@ -1257,7 +1262,7 @@ mod tests {
                         .map(|cell| cell.symbol())
                         .collect();
                     match app.quick_add.as_ref().unwrap().form.active {
-                        STATE_FIELD => assert!(text.contains("● 󰉢 [s] Backlog")),
+                        STATE_FIELD => assert!(text.contains("● 󰉢 [B]acklog")),
                         LINKS_FIELD => assert!(text.contains("Useful links:")),
                         CATEGORY_FIELD => {
                             let form = &app.quick_add.as_ref().unwrap().form;
@@ -1303,7 +1308,7 @@ mod tests {
         for key in [
             KeyCode::Left,
             KeyCode::Right,
-            KeyCode::Char('i'),
+            KeyCode::Char('d'),
             KeyCode::Char('n'),
         ] {
             ordinary.handle_choice_key(key);
@@ -1317,11 +1322,11 @@ mod tests {
         assert!(rendered.contains("────"));
         assert!(rendered.contains(">  State:        │ Next"));
         assert!(rendered.contains("● 󰓦 [N]ext"));
-        for label in ["[s] Backlog", "[N]ext", "Do[i]ng", "[w] On hold"] {
+        for label in ["[B]acklog", "[N]ext", "[D]oing", "[O]n hold"] {
             assert!(rendered.contains(label));
         }
         let mut small = Terminal::new(TestBackend::new(30, 5)).unwrap();
-        for (key, marker) in [('s', "● 󰉢 [s] Backlog"), ('w', "● 󰏤 [w] On hold")] {
+        for (key, marker) in [('b', "● 󰉢 [B]acklog"), ('o', "● 󰏤 [O]n hold")] {
             super::super::handle_key(&mut app, KeyCode::Char(key)).unwrap();
             small
                 .draw(|frame| super::super::draw(frame, &mut app))
