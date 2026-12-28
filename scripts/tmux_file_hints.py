@@ -9,6 +9,7 @@ import select
 import shlex
 import subprocess
 import sys
+import tempfile
 import termios
 import tty
 import unicodedata
@@ -47,7 +48,8 @@ def resolve_file_link(uri):
             return None
         path = unquote(url.path, errors="strict")
         if path.startswith("/") and not any(c in path for c in "\x00\t\r\n") and Path(path).is_file():
-            return path
+            line = re.fullmatch(r"L([1-9][0-9]*)", url.fragment)
+            return f"{path}:{line[1]}" if line else path
     except (ValueError, OSError):
         pass
     return None
@@ -158,11 +160,17 @@ def open_hint_overlay(pane):
     foreground = "terminal" if foreground == "default" else foreground
     background = "terminal" if background == "default" else background
     style = f"fg={foreground},bg={background}"
-    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--select", pane])
-    subprocess.run([
-        "tmux", "display-popup", "-t", pane, "-E", "-B", "-s", style,
-        "-x", "P", "-y", "P", "-w", width, "-h", height, command,
-    ], check=True)
+    with tempfile.TemporaryDirectory(prefix="tmux-file-hints-") as directory:
+        selection = Path(directory) / "selection"
+        command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--select", str(selection), pane])
+        subprocess.run([
+            "tmux", "display-popup", "-t", pane, "-E", "-B", "-s", style,
+            "-x", "P", "-y", "P", "-w", width, "-h", height, command,
+        ], check=True)
+        if selection.is_file():
+            target = selection.read_text()
+            # Opening inside the popup races with tmux restoring pane focus.
+            subprocess.run([str(OPENER), target], env={**os.environ, "TMUX_PANE": pane}, check=True)
 
 
 def select_file_in_pane(pane):
@@ -194,18 +202,21 @@ def select_file_in_pane(pane):
     finally:
         termios.tcsetattr(input_fd, termios.TCSADRAIN, terminal_settings)
         emit("\x1b[0m\x1b[?7h\x1b[?25h")
-    if target:
-        subprocess.run([str(OPENER), target], env={**os.environ, "TMUX_PANE": pane}, check=True)
+    return target
 
 
 def main():
-    pane = sys.argv[-1]
-    if not re.fullmatch(r"%\d+", pane):
-        raise SystemExit("Usage: tmux_file_hints.py [--select] %pane_id")
-    if len(sys.argv) == 2:
+    args = sys.argv[1:]
+    if not args or not re.fullmatch(r"%\d+", args[-1]):
+        raise SystemExit("Usage: tmux_file_hints.py [--select selection_file] %pane_id")
+    pane = args[-1]
+    if len(args) == 1:
         open_hint_overlay(pane)
+    elif len(args) == 3 and args[0] == "--select":
+        if target := select_file_in_pane(pane):
+            Path(args[1]).write_text(target)
     else:
-        select_file_in_pane(pane)
+        raise SystemExit("Usage: tmux_file_hints.py [--select selection_file] %pane_id")
 
 
 if __name__ == "__main__":

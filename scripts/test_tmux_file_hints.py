@@ -21,6 +21,7 @@ class FileHintsTest(unittest.TestCase):
             for token in (str(path), "./design.md", "design.md", f"file://{path}"):
                 self.assertEqual(hints.resolve_file_target(token, cwd), str(path))
             self.assertEqual(hints.resolve_file_target("design.md:12:3", cwd), f"{path}:12:3")
+            self.assertEqual(hints.resolve_file_target(f"{path.as_uri()}#L12", cwd), f"{path}:12")
             self.assertIsNone(hints.resolve_file_target("missing.md", cwd))
             self.assertIsNone(hints.resolve_file_target(cwd, cwd))
             self.assertIsNone(hints.resolve_file_target("https://example.com/design.md", cwd))
@@ -85,13 +86,15 @@ class OverlayTest(unittest.TestCase):
                 path.parent.mkdir()
                 path.write_text("# Plain path test\n\nThird line.\n")
                 linked = Path(cwd) / "design %20 #1.md"
-                linked.write_text("# Linked file test\n")
+                linked.write_text("# Linked file test\n\nJump target\n")
                 run(
                     hint_server, "-f", "/dev/null", "new-session", "-d",
                     "-x", "110", "-y", "31", "sleep 120",
                 )
                 run(hint_server, "set-option", "-g", "status-position", "top")
                 run(hint_server, "set-option", "-g", "status-right", "fixture")
+                # Recent tmux versions add a status flag while the popup is open.
+                run(hint_server, "set-window-option", "-g", "window-status-current-format", "#I:#W")
                 run(hint_server, "set-window-option", "automatic-rename", "off")
                 run(hint_server, "rename-window", "fixture")
                 run(hint_server, "set-option", "-g", "pane-border-status", "top")
@@ -105,7 +108,7 @@ class OverlayTest(unittest.TestCase):
                 text = (
                     "\x1b[2J\x1b[H\x1b[38;2;12;34;56mCOLOR PRESERVED\x1b[0m\r\n"
                     f"\r\nRead `{path}:3`\r\n\r\n"
-                    f"\x1b]8;id=note;{linked.as_uri()}\x1b\\NOTE LINK\x1b]8;;\x1b\\\r\n"
+                    f"\x1b]8;id=note;{linked.as_uri()}#L3\x1b\\NOTE LINK\x1b]8;;\x1b\\\r\n"
                     "BOTTOM MARKER"
                 )
                 code = f"import sys,time;sys.stdout.write({text!r});sys.stdout.flush();time.sleep(120)"
@@ -124,6 +127,10 @@ class OverlayTest(unittest.TestCase):
 
                 def capture():
                     return run(display_server, "capture-pane", "-p", "-e", "-N", "-t", display_pane)
+
+                def color_sample(text):
+                    row = next(row for row in text.splitlines() if "COLOR PRESERVED" in row)
+                    return row.split("│", 1)[1]  # The border can change when the popup takes focus.
 
                 def hinted_capture():
                     text = capture()
@@ -149,10 +156,8 @@ class OverlayTest(unittest.TestCase):
                 original, hinted = changed_rows[0]
                 column = original.index("Read `") + len("Read `")
                 self.assertEqual(original[:column] + "a" + original[column + 1:], hinted)
-                original_color = next(row for row in before.splitlines() if "COLOR PRESERVED" in row)
-                hint_color = next(row for row in after.splitlines() if "COLOR PRESERVED" in row)
-                self.assertEqual(original_color, hint_color)
-                self.assertIn("38;2;12;34;56", hint_color)
+                self.assertEqual(color_sample(before), color_sample(after))
+                self.assertIn("38;2;12;34;56", color_sample(after))
 
                 run(display_server, "send-keys", "-t", display_pane, "Escape")
                 wait(lambda: plain(capture()) == plain(before))
@@ -169,19 +174,17 @@ class OverlayTest(unittest.TestCase):
                 before = capture()
                 run(display_server, "send-keys", "-t", display_pane, "C-b", "e")
                 after = wait(hinted_capture)
-                original_color = next(row for row in before.splitlines() if "COLOR PRESERVED" in row)
-                hint_color = next(row for row in after.splitlines() if "COLOR PRESERVED" in row)
-                self.assertEqual(original_color, hint_color)
+                self.assertEqual(color_sample(before), color_sample(after))
 
                 # TEST: Select the hidden file target.
                 run(display_server, "send-keys", "-t", display_pane, "s")
-                # VERIFY: Neovim reads the file and takes focus.
-                wait(lambda: len(run(hint_server, "list-panes").splitlines()) == 4)
-                editor_pane = run(hint_server, "list-panes", "-F", "#{pane_id}").splitlines()[-1]
-                wait(lambda: "Linked file test" in run(
-                    hint_server, "capture-pane", "-p", "-t", editor_pane,
-                ))
+                # VERIFY: The popup closes and a separate Neovim pane opens at the link's line.
+                editor_pane = wait(lambda: run(hint_server, "show-option", "-wqv", "@kitty_hint_nvim_pane"))
+                self.assertNotEqual(editor_pane, source_pane)
+                wait(lambda: "Linked file test" in capture())
+                self.assertNotIn("sOTE LINK", plain(capture()))
                 self.assertEqual(run(hint_server, "display-message", "-p", "#{pane_id}"), editor_pane)
+                self.assertEqual(run(hint_server, "display-message", "-p", "-t", editor_pane, "#{cursor_y}"), "2")
         finally:
             for server in (display_server, hint_server):
                 subprocess.run(

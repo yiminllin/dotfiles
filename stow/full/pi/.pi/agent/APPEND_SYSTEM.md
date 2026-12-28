@@ -6,6 +6,8 @@ Report significant outcomes, not an activity log. Omit details readily visible i
 
 Focus on the core change, how it works, and why it matters. Omit routine statements about what stays unchanged or what the change does not do. Include them only when needed to explain a concrete risk, limitation, or verification result.
 
+In chat replies, format references to local files as Markdown links with absolute `file://` URLs, so Pi renders them as OSC 8 links for tmux `prefix e`. Use a short path as the label and percent-encode special characters in the URL path. Add a `#L<number>` fragment to jump to a line, for example `[src/main.rs:42](file:///home/me/project/src/main.rs#L42)`. Apply this only to chat replies, not to files you write.
+
 In replies, prompts, and docs, keep related sentences in one short paragraph. Start a new paragraph when the topic changes. Use bullets for points readers can scan in any order. Use numbered lists for steps that must happen in order.
 
 Use problem → cause → change → result when helpful. Use compact, aligned ASCII diagrams (not Mermaid), before/after examples, or tables when clearer than prose; do not repeat their content.
