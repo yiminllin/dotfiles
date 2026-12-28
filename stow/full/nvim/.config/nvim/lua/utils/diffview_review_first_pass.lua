@@ -751,6 +751,8 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
       vim.api.nvim_win_set_buf(win, buf)
       vim.bo[buf].bufhidden = "wipe"
       vim.bo[buf].modifiable = false
+      -- Move the paired panes and middle gutter together, without animated scroll frames.
+      vim.b[buf].snacks_scroll = false
       vim.wo[win].wrap = false
       vim.wo[win].diff = false
       vim.wo[win].foldenable = false
@@ -785,10 +787,6 @@ function M.open(view, workspace, patch, row, side, add_comment, load_marks)
         end,
       })
       map_sections(workspace, buf)
-      -- Keep the paired buffers and middle gutter in sync without animated intermediate frames.
-      for _, key in ipairs({ "<C-d>", "<C-u>" }) do
-        vim.keymap.set("n", key, key, { buffer = buf })
-      end
       for _, direction in ipairs({ 1, -1 }) do
         local prefix = direction > 0 and "]" or "["
         local tab_key = direction > 0 and "<Tab>" or "<S-Tab>"

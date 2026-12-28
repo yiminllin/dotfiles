@@ -42,11 +42,18 @@ local scroll = require("utils.diffview_review_first_pass")
 local padding = api.nvim_create_namespace("DiffviewReviewFoldSpace")
 local muted, strong = "DiffviewReviewStatusMuted", "DiffviewReviewAttention"
 
-local function header(focused, file, width, mode, server)
+local function header(focused, file, width, mode, server, compact_progress)
   local color = mode == "Scrollview" and "DiffviewReviewScrollMode" or "DiffviewReviewDiffMode"
   local badge = "%#" .. color .. "#" .. (mode == "Scrollview" and " Scrollview " or "  Diffview  ")
   local group = focused and "DiffviewReviewPaneActive" or "DiffviewReviewPaneIdle"
   local progress = server.progress or {}
+  if compact_progress and progress.fraction then
+    local value = progress.position and ("%d/%d"):format(unpack(progress.position))
+      or ("%d%%%%"):format(math.floor(progress.fraction * 100))
+    local text = " " .. paper_icon("progress", "position") .. " " .. value .. " "
+    badge = badge .. "%#DiffviewReviewOpenCount#" .. text
+    width = width - vim.fn.strdisplaywidth(text)
+  end
   if not focused and (server.refreshing or progress.updating ~= nil) then
     local updating = server.refreshing or progress.updating
     local status = updating and "%#DiffviewReviewDiffMode# " .. paper_icon("activity", "running") .. " UPDATING "
@@ -521,6 +528,7 @@ local function draw_progress(put, row, width, space, progress)
     put(track_row, dot, paper_icon("progress", "position"), "DiffviewReviewOpenCount")
     put(track_row, dot + 1, string.rep("─", start + cells - dot - 1), "DiffviewReviewCommentBorder")
   end
+  return true
 end
 
 local function draw(put, dock, panes, progress, counts, file, inline)
@@ -548,9 +556,21 @@ local function draw(put, dock, panes, progress, counts, file, inline)
     end
   end
 
+  local active_file = file
+  for _, row in pairs(rows) do
+    if row.file and row.file.path == active_file then
+      file, counts = nil, nil
+      break
+    end
+  end
+
+  local function file_at(row)
+    return rows[row] and rows[row].file
+  end
   local title = progress and progress.active
   local bar = title and 1 or 0
-  local summary = bar + (progress and progress.fraction and (progress.position and 2 or 1) or 0)
+  local progress_height = progress and progress.fraction and (progress.position and 2 or 1) or 0
+  local summary = bar + progress_height
   local file_row = summary + (progress and progress.summary and 1 or 0)
   -- Reserve both gutters so scrolling past wider line numbers cannot rewrap the path.
   local path_width = math.max(8, width - 20)
@@ -558,6 +578,11 @@ local function draw(put, dock, panes, progress, counts, file, inline)
   while rest and #parts < height - file_row do
     parts[#parts + 1], rest = path_line(rest, path_width)
   end
+  local pin_in_winbar = rest ~= nil
+  for i = file_row, file_row + #parts - 1 do
+    if rows[i] and rows[i].file then pin_in_winbar = true end
+  end
+  if pin_in_winbar then parts, counts = {}, nil end
   local counts_row = file_row + #parts
   local pinned = counts_row + (counts and 1 or 0)
   local spaces = {}
@@ -592,39 +617,60 @@ local function draw(put, dock, panes, progress, counts, file, inline)
     end
     spaces[i] = width - 2 * margin
   end
-  if title then draw_title(put, width, spaces[0], progress, file) end
-  if bar < summary and bar < height then
-    draw_progress(put, bar, width, math.min(spaces[bar], spaces[summary - 1] or width), progress)
+  -- Keep fixed labels off the inline file headers.
+  local function chrome(row, col, text, group)
+    if not file_at(row) then put(row, col, text, group) end
   end
+  local progress_drawn = progress_height > 0 and summary <= height
+    and draw_progress(put, bar, width, math.min(spaces[bar], spaces[summary - 1]), progress)
+  if title then draw_title(progress_drawn and put or chrome, width, spaces[0], progress, active_file) end
   if summary < file_row and summary < height then
-    draw_summary(put, summary, width, spaces[summary], progress.summary)
+    draw_summary(chrome, summary, width, spaces[summary], progress.summary)
   end
-
-  -- Keep the cursor's file fixed even when another file boundary scrolls under it.
-  local path, stats
+  -- Reserve a separator and totals row around each relocated filename.
+  if progress_drawn then
+    local function free(i)
+      local row = rows[i]
+      return spaces[i] > 2 and not (row and (row.file or row.label or row.divider))
+    end
+    local start = pinned
+    for i = 0, summary - 1 do
+      local heading = file_at(i)
+      if heading then
+        rows[i].file = nil
+        while start + 2 < height and not (free(start) and free(start + 1) and free(start + 2)
+          and not file_at(start - 1) and not file_at(start + 3)) do
+          start = start + 1
+        end
+        if start + 2 < height then
+          rows[start + 1] = rows[start + 1] or {}
+          rows[start + 1].file = heading
+          start = start + 3
+        elseif heading.path == active_file then
+          pin_in_winbar = true
+        end
+      end
+    end
+  end
   local deferred = {}
   for i = 0, height - 1 do
     local row = rows[i] or {}
     local space = spaces[i]
     local label, bold = row.label, false
-    if row.file and row.file.path ~= file then
-      path = row.file.label
-      stats = ("%s%d  %s%d"):format(paper_icon("review", "after"), row.file.added, paper_icon("review", "before"), row.file.removed)
-    end
-    if i < pinned then
+    if row.file then
+      label, bold = row.file.label, row.file.path == active_file
+    elseif i < pinned then
       if label and label ~= deferred[#deferred] then table.insert(deferred, label) end
       label = i == counts_row and counts or parts[i - file_row + 1]
       bold = i >= file_row and i < counts_row
     elseif not label and not row.divider and space > 2 then
-      if #deferred > 0 then
-        label = table.remove(deferred, 1)
-      elseif rows[i + 1] and rows[i + 1].file then
+      local previous = file_at(i - 1)
+      if previous then
+        label = ("%s%d  %s%d"):format(paper_icon("review", "after"), previous.added, paper_icon("review", "before"), previous.removed)
+      elseif file_at(i + 1) then
         label = string.rep("─", math.min(space, math.floor(width * 0.7)))
-      elseif path then
-        label, path = path_line(path, space)
-        bold = true
-      elseif stats then
-        label, stats = stats, nil
+      elseif #deferred > 0 then
+        label = table.remove(deferred, 1)
       end
     end
     if label and space > 2 then
@@ -646,6 +692,7 @@ local function draw(put, dock, panes, progress, counts, file, inline)
       )
     end
   end
+  return pin_in_winbar, progress_drawn
 end
 
 local format = require("utils.diffview_review_format")
@@ -850,11 +897,15 @@ function M.attach(server, group)
       return
     end
     border(dock, guide_focused or panes[source] == "RIGHT")
-    local bar = header(guide_focused, server.inline and server.inline.location or file, api.nvim_win_get_width(dock), mode, server)
-    if vim.wo[dock].winbar ~= bar then
-      vim.wo[dock].winbar = bar
+    local function update_header(pin_in_winbar, progress_drawn)
+      local location = server.inline and server.inline.location
+        or ((mode ~= "Scrollview" or guide_focused or pin_in_winbar) and file or nil)
+      local bar = header(guide_focused, location, api.nvim_win_get_width(dock), mode, server,
+        mode == "Scrollview" and not progress_drawn)
+      if vim.wo[dock].winbar ~= bar then vim.wo[dock].winbar = bar end
     end
     if not show then
+      update_header()
       return
     end
     local width, height = api.nvim_win_get_width(dock), api.nvim_win_get_height(dock)
@@ -907,7 +958,7 @@ function M.attach(server, group)
       next_marks[key] = old
     end
     if panes[source] and not server.inline and server.follow_cursor then server.follow_cursor(source) end
-    draw(put, dock, panes, server.progress, counts, file, server.inline)
+    update_header(draw(put, dock, panes, server.progress, counts, file, server.inline))
     for key, old in pairs(marks) do
       if not next_marks[key] then api.nvim_buf_del_extmark(buf, ns, old.id) end
     end
