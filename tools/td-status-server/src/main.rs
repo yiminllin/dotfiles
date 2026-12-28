@@ -89,13 +89,19 @@ impl Access {
             .fetched
             .is_none_or(|at| at.elapsed() >= KEY_REFRESH_INTERVAL);
         if keys.set.find(id).is_none() && may_fetch {
+            let fetched = self.fetch_keys().await;
+            // Set this last: a client that disconnects cancels the download, not later ones.
             keys.fetched = Some(Instant::now());
-            let url = format!("{}/cdn-cgi/access/certs", self.config.team_url);
-            let response = self.http.get(url).send().await?.error_for_status()?;
-            keys.set = response.json().await?;
+            keys.set = fetched?;
         }
         let key = keys.set.find(id).context("unknown signing key")?;
         Ok(DecodingKey::from_jwk(key)?)
+    }
+
+    async fn fetch_keys(&self) -> Result<JwkSet> {
+        let url = format!("{}/cdn-cgi/access/certs", self.config.team_url);
+        let response = self.http.get(url).send().await?.error_for_status()?;
+        Ok(response.json().await?)
     }
 
     async fn host(&self, token: &str) -> Result<&String> {

@@ -20,13 +20,17 @@ pub fn enable(runner: &Runner, platform: &Platform) -> Result<()> {
     }
     let host = host::current(home)?.unwrap_or_default();
     let files = repo.join("tools/td/services");
-    // Restart every time, so the services always run the installed version.
     match host::scheduler(&host) {
         Some(Scheduler::Systemd) => {
             let mut services = vec!["td-report-agents.service"];
+            let mut restart = services.clone();
             if serves {
-                local::install(runner, platform, "td-status-server")?;
-                services.insert(0, "td-status-server.service");
+                let server = "td-status-server.service";
+                services.push(server);
+                // A restart forgets all hosts until they report again, so avoid it.
+                if local::install(runner, platform, "td-status-server")? {
+                    restart.push(server);
+                }
             }
             let units = home.join(".config/systemd/user");
             fs::create_dir_all(&units)?;
@@ -34,8 +38,8 @@ pub fn enable(runner: &Runner, platform: &Platform) -> Result<()> {
                 fs::copy(files.join(service), units.join(service))?;
             }
             runner.check(&mut cmd("systemctl --user daemon-reload"))?;
-            runner.check(cmd("systemctl --user enable").args(&services))?;
-            runner.check(cmd("systemctl --user restart").args(&services))?;
+            runner.check(cmd("systemctl --user enable --now").args(&services))?;
+            runner.check(cmd("systemctl --user restart").args(&restart))?;
         }
         Some(Scheduler::Launchd) => {
             let agents = home.join("Library/LaunchAgents");
