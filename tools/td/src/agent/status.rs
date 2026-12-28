@@ -9,7 +9,9 @@ use std::{
     collections::HashMap,
     env,
     ffi::OsString,
+    fs,
     io::Write,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread::sleep,
@@ -110,7 +112,36 @@ pub(crate) fn report(events: &Path) -> Result<()> {
 pub(crate) type Hosts = HashMap<String, HashMap<String, Remote>>;
 
 pub(crate) fn fetch() -> Result<Hosts> {
-    parse(&request(None)?)
+    let data = request(None)?;
+    let hosts = parse(&data)?;
+    // The cache only speeds up the next start, so failing to write it is fine.
+    let _ = save(&data);
+    Ok(hosts)
+}
+
+/// The last reply, to show something while the first fetch runs.
+pub(crate) fn cached() -> Hosts {
+    let data = cache_path().and_then(|path| fs::read(path).ok());
+    data.and_then(|data| parse(&data).ok()).unwrap_or_default()
+}
+
+fn cache_path() -> Option<PathBuf> {
+    Some(PathBuf::from(env::var_os("HOME")?).join(".cache/td/agents.json"))
+}
+
+fn save(data: &[u8]) -> Result<()> {
+    let path = cache_path().context("missing HOME")?;
+    if fs::read(&path).is_ok_and(|saved| saved == data) {
+        return Ok(());
+    }
+    fs::create_dir_all(path.parent().unwrap())?;
+    // Replace the file in one step, because several td windows can save at once.
+    let temporary = path.with_extension(std::process::id().to_string());
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options.open(&temporary)?.write_all(data)?;
+    fs::rename(temporary, path)?;
+    Ok(())
 }
 
 fn parse(data: &[u8]) -> Result<Hosts> {

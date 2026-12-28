@@ -8,6 +8,7 @@ use crate::{
 };
 use ratatui::style::Stylize;
 use std::{
+    collections::HashSet,
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -63,6 +64,9 @@ pub(super) struct Sessions {
 #[derive(Default)]
 struct RemoteSessions {
     hosts: Hosts,
+    // False while showing cached agents, or the last known ones after a failure.
+    confirmed: bool,
+    linked: bool,
     received: Option<Instant>,
     worker: Option<JoinHandle<anyhow::Result<Hosts>>>,
     checked: Option<Instant>,
@@ -70,30 +74,64 @@ struct RemoteSessions {
 
 impl RemoteSessions {
     fn refresh(&mut self, linked: bool) -> bool {
+        self.linked = linked;
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             let result = self.worker.take().unwrap().join();
             let now = Instant::now();
             self.checked = Some(now);
+            let was_confirmed = self.confirmed;
+            self.confirmed = matches!(result, Ok(Ok(_)));
             let hosts = match result {
                 Ok(Ok(hosts)) => {
                     self.received = Some(now);
-                    hosts
+                    Some(hosts)
                 }
                 // Ride out short failures, but do not show old status as live.
-                _ if self.received.is_some_and(|t| t.elapsed() < REMOTE_EXPIRY) => return false,
-                _ => Hosts::new(),
+                _ if self.received.is_some_and(|t| t.elapsed() < REMOTE_EXPIRY) => None,
+                _ => Some(Hosts::new()),
             };
-            let changed = hosts != self.hosts;
-            self.hosts = hosts;
-            return changed;
+            let changed = hosts.as_ref().is_some_and(|hosts| *hosts != self.hosts);
+            self.hosts = hosts.unwrap_or_else(|| std::mem::take(&mut self.hosts));
+            return changed || self.confirmed != was_confirmed;
         }
-        if linked
-            && self.worker.is_none()
-            && self.checked.is_none_or(|t| t.elapsed() >= REMOTE_INTERVAL)
-        {
+        // Fetch without linked tasks too, to notice agents whose task has not arrived.
+        if self.worker.is_none() && self.checked.is_none_or(|t| t.elapsed() >= REMOTE_INTERVAL) {
             self.worker = Some(std::thread::spawn(status::fetch));
         }
         false
+    }
+
+    /// Agents on other hosts whose task has not arrived through notes sync.
+    fn missing_tasks(&self, tasks: &[TaskView]) -> usize {
+        let known: HashSet<_> = tasks
+            .iter()
+            .filter_map(|view| Some(view.task.agent.as_ref()?.session_id.as_str()))
+            .collect();
+        self.hosts
+            .iter()
+            .filter(|(host, _)| Some(host.as_str()) != crate::data::local_host())
+            .flat_map(|(_, agents)| agents.keys())
+            .filter(|session| !known.contains(session.as_str()))
+            .count()
+    }
+
+    /// Shown after the Remote heading: tasks still on their way, and an unconfirmed status.
+    fn markers(&self, tasks: &[TaskView]) -> Vec<Span<'static>> {
+        let mut markers = Vec::new();
+        let missing = self.missing_tasks(tasks);
+        if missing > 0 {
+            let text = format!("  {} {missing} incoming", icon("activity", "arriving"));
+            markers.push(text.fg(paper_color("blue", Color::Blue)));
+        }
+        if self.fetching() {
+            markers.push(format!("  {}", icon("activity", "fetching")).into());
+        }
+        markers
+    }
+
+    /// Whether the shown agents still wait for a reply from the server.
+    fn fetching(&self) -> bool {
+        self.linked && !self.confirmed
     }
 
     fn runtime<'a>(&'a self, host: &'a str, session: &str) -> Agent<'a> {
@@ -137,8 +175,14 @@ impl Board {
 }
 
 impl Sessions {
+    pub(super) fn load_cached(&mut self) {
+        self.remote.hosts = status::cached();
+    }
+
     pub(super) fn loading(&self) -> bool {
-        self.worker.is_some()
+        // Later fetches can wait for the next tick. The first one should appear at once.
+        let first_fetch = self.remote.worker.is_some() && self.remote.checked.is_none();
+        self.worker.is_some() || first_fetch
     }
 
     fn refresh(&mut self, linked: bool) -> bool {
@@ -960,7 +1004,11 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
         // Empty sections can share a position, including after the last card.
         for i in 0..=column.len() {
             for &(_, label, count) in headings.iter().filter(|h| h.0 == i) {
-                let line = Line::from(format!("── {label} · {count} ──")).fg(muted);
+                let mut line = Line::from(format!("── {label} · {count} ──")).fg(muted);
+                if label == "Remote" {
+                    line.spans
+                        .extend(app.board_sessions.remote.markers(&app.tasks));
+                }
                 rows.push((end, *area, line, false, false));
                 end += 1;
                 gap = count > 0;

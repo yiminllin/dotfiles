@@ -88,6 +88,7 @@ pub fn run(
     if let Some(path) = pr_titles::default_path() {
         app.pr_titles = pr_titles::Cache::load(path);
     }
+    app.board_sessions.load_cached();
     if let Some((width, height)) = desk_size {
         println!("{}", board::popup_height(&mut app, width, height));
         return Ok(());
@@ -1289,7 +1290,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: App) 
                 .is_some_and(templates::QuickAdd::is_saving)
         {
             Some(std::time::Duration::from_millis(50))
-        } else if app.fetches_link_titles() || has_agents {
+        } else if app.fetches_link_titles() || has_agents || app.board.is_some() {
             Some(std::time::Duration::from_secs(1))
         } else if next_repeat.is_some() {
             Some(std::time::Duration::from_secs(30))

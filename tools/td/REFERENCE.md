@@ -94,7 +94,10 @@ to make the task editable everywhere again.
 Board uses the same status badges and layout for local and remote agents.
 It checks local sessions about once a second and reads remote agents from the
 [status server](../td-status-server/README.md) every five seconds. An agent is offline when
-its session closes or its host is silent for 90 seconds. Press `L` to expand the roadmap.
+its session closes or its host is silent for 90 seconds. Board starts with the last
+known remote agents. Beside Remote, `󰘿` means that the
+server has not confirmed them yet. `󰇚 1 incoming` means that one agent's task has not arrived
+through notes sync. Reopen td after the next sync to load it. Press `L` to expand the roadmap.
 
 Each five-minute notes sync checks pending tasks linked to local tmux sessions.
 It publishes changes in `~/notes/todo/agents-<host>.json`, keyed by session ID.

@@ -15,7 +15,9 @@
     "queued": "",
     "running": "",
     "idle": "",
-    "recurring": "↻"
+    "recurring": "↻",
+    "fetching": "󰘿",
+    "arriving": "󰇚"
   },
   "status": {
     "needs_input": "",
