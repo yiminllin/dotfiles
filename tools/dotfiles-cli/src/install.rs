@@ -37,7 +37,7 @@ impl Install<'_> {
             Self::Full => &[
                 SYSTEM,
                 ("Node.js & npm", tools::node),
-                ("Pi installation & login", tools::install_pi),
+                ("Pi setup & Claude Code", tools::install_pi),
                 PREPARE_NOTES,
                 ("Terminal & fonts", tools::desktop),
                 ("Language runtimes", tools::languages),

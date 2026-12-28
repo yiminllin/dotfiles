@@ -172,6 +172,8 @@ To install the optional formatters and linters, run this in Neovim:
 | tmux file hints | `prefix + e`: open visible paths and `file://` hyperlinks in Neovim on the tmux host; requires Python 3 | [tmux_file_hints.py](../scripts/tmux_file_hints.py), [.tmux.conf](../stow/full/tmux/.tmux.conf) |
 | fzf | Fuzzy finder | [install.rs](../tools/dotfiles-cli/src/install.rs) |
 | Pi (`@earendil-works/pi-coding-agent`) | AI coding agent; skills, prompts, Neovim/tmux/Fish workflows, and pre-push documentation check | [packages.rs](../tools/dotfiles-cli/src/packages.rs), [stow/full/pi/.pi/agent](../stow/full/pi/.pi/agent) |
+| [Claude Code](https://code.claude.com/docs/en/setup) | Claude coding CLI and Claude Pro sign-in for Pi Claude Bridge | [tools.rs](../tools/dotfiles-cli/src/install/tools.rs) |
+| [Pi Claude Bridge](https://github.com/elidickinson/pi-claude-bridge) | Claude models in Pi through the Claude Code login | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
 | Pi BTW | Ephemeral side questions without interrupting the main session | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
 | Pi Quiet Tools (`pi-quiet-tools`) | Compact tool output and richer edit/write diffs | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
 | Pi Codemode Index (local extension) | Replace large Codemode previews with line ranges in the saved output | [extension](../stow/full/pi/.pi/agent/lib/codemode-index.ts) |

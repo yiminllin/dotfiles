@@ -261,6 +261,8 @@ pub(super) fn install_pi(ctx: &mut Installer) -> Result<()> {
     let runner = &ctx.runner;
     runner.progress.item("Installing Pi", None);
     runner.check(&mut pi()?)?;
+    runner.progress.item("Installing Claude Code", None);
+    runner.check(&mut cmd("npm install -g @anthropic-ai/claude-code"))?;
     runner.prompt(&mut cmd("bash scripts/setup_pi_login.sh"))
 }
 

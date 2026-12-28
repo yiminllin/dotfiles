@@ -20,20 +20,17 @@ const Task = Type.Object({
   status: StringEnum(["done", "current", "pending"] as const),
 });
 
-const Parameters = Type.Union([
-  Type.Object({
-    action: Type.Literal("set"),
-    goal: Type.String({ minLength: 1, maxLength: 120 }),
-    milestones: Type.Array(Type.Object({
-      label: Type.String({ minLength: 1, maxLength: 100 }),
-      status: StringEnum(["done", "current", "pending"] as const),
-      tasks: Type.Optional(Type.Array(Task, { maxItems: 5 })),
-    }), { minItems: 1 }),
-    now: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
-    blocker: Type.Optional(Type.String({ maxLength: 160 })),
-  }),
-  Type.Object({ action: StringEnum(["get", "clear"] as const) }),
-]);
+const Parameters = Type.Object({
+  action: StringEnum(["set", "get", "clear"] as const),
+  goal: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+  milestones: Type.Optional(Type.Array(Type.Object({
+    label: Type.String({ minLength: 1, maxLength: 100 }),
+    status: StringEnum(["done", "current", "pending"] as const),
+    tasks: Type.Optional(Type.Array(Task, { maxItems: 5 })),
+  }), { minItems: 1 })),
+  now: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+  blocker: Type.Optional(Type.String({ maxLength: 160 })),
+});
 
 interface ProgressItem {
   label: string;
@@ -193,6 +190,9 @@ export default function progressExtension(pi: ExtensionAPI) {
         state = { ...state, plan: null };
         save(ctx, state);
       } else if (params.action === "set") {
+        if (params.goal === undefined || params.milestones === undefined) {
+          throw new Error("Set requires goal and milestones.");
+        }
         if (params.milestones.filter((milestone) => milestone.status === "current").length > 1) {
           throw new Error("Use at most one current milestone.");
         }
