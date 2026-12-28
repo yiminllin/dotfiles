@@ -9,8 +9,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pi-settings"))
 from setup_pi_settings import REPO, agent_dir, setup_settings
 
 TEMPLATE = REPO / "stow/full/pi/.pi/agent/hermes-memory-config.json"

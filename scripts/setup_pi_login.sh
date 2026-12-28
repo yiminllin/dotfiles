@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 
-provider=$(python3 -B tools/pi-memory/setup_pi_settings.py)
+provider=$(python3 -B tools/pi-settings/setup_pi_settings.py)
 check=(pi auth check --provider "$provider" --no-refresh --json)
 # A missing provider also returns 1. Only missing credentials require login.
 if result=$("${check[@]}"); then

@@ -4,7 +4,7 @@ local advance = require("utils.diffview_review_advance")
 local review = require("utils.diffview_review")
 local session = require("utils.diffview_review_session")
 local M = {}
-local root, waiting, branch, pending, starting, guide_path
+local root, waiting, branch, pending, starting, guide_path, waiting_buf
 local idle_at = 0
 local td = vim.env.TD_REVIEW_BIN or "td"
 
@@ -124,7 +124,17 @@ local function show(name, parent)
   session.save(saved)
   waiting = base == head
   if waiting then
-    vim.api.nvim_echo({ { "No changes yet. Return to Review after saving a file." } }, false, {})
+    if not waiting_buf or not vim.api.nvim_buf_is_valid(waiting_buf) then
+      waiting_buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(waiting_buf, 0, -1, false, {
+        "Review",
+        "",
+        "No changes yet.",
+        "Save a change in the worktree to open the diff.",
+      })
+      vim.bo[waiting_buf].modifiable = false
+    end
+    vim.api.nvim_set_current_buf(waiting_buf)
     return
   end
   local paths = repo == "FlightSystems" and { ".", ":!notes", ":!.pi/skills" } or nil
@@ -138,6 +148,8 @@ local function show(name, parent)
   end
   local view = open_diff(ctx, ctx.auto_guide and "guide", saved)
   if view then
+    if waiting_buf and vim.api.nvim_buf_is_valid(waiting_buf) then vim.api.nvim_buf_delete(waiting_buf, {}) end
+    waiting_buf = nil
     view.review_catalog = catalog
     view.review_recent = recent
     view.review_working_copy = saved.head ~= commit

@@ -44,16 +44,13 @@ export default function (pi: ExtensionAPI) {
     const readFiles = [...fileOps.read].filter((path) => !modified.has(path)).sort();
     const modifiedFiles = [...modified].sort();
     const externalize = !!previousDetails?.inventory || JSON.stringify({ readFiles, modifiedFiles }).length >= 4000;
-    // Model-specific reserves set native trigger thresholds, not summary output budgets.
     const settings = SettingsManager.inMemory(pi.getSettings());
-    const summaryReserve = settings.getCompactionSettings().reserveTokens;
 
     const path = externalize ? join(ctx.cwd, ".pi", "compaction-inventories", `${randomUUID()}.json`) : undefined;
     const reference = path ? inventoryReference(path) : undefined;
     const preparation = {
       ...event.preparation,
       fileOps,
-      settings: { ...event.preparation.settings, reserveTokens: summaryReserve },
       previousSummary: externalize && event.preparation.previousSummary
         ? `${withoutInventories(event.preparation.previousSummary)}\n\n${reference}`
         : event.preparation.previousSummary,
