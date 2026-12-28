@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
@@ -29,6 +31,36 @@ def write_settings(path, data):
         pending.replace(path)
 
 
+def model_windows(agent):
+    pi = shutil.which("pi")
+    if pi is None:
+        return None
+    return json.loads(subprocess.check_output([
+        "node", str(Path(__file__).with_name("pi-model-windows.mjs")), pi, str(agent),
+    ], env={**os.environ, "PI_OFFLINE": "1"}, text=True))
+
+
+def generate_compaction_overrides(defaults, old, agent):
+    compaction = defaults.get("compaction", {})
+    percent = compaction.pop("triggerPercent", None)
+    if percent is None:
+        return
+    if type(percent) is not int or not 0 < percent < 100:
+        raise SystemExit("Expected an integer from 1 to 99 for compaction.triggerPercent")
+
+    windows = model_windows(agent)
+    if windows is None:
+        # Settings setup can run before Pi is installed. Keep the last generated defaults.
+        previous = old.get("compaction", {})
+        if "modelOverrides" in previous:
+            compaction["modelOverrides"] = previous["modelOverrides"]
+        return
+    compaction["modelOverrides"] = {
+        model: {"reserveTokens": (window * (100 - percent) + 50) // 100}
+        for model, window in sorted(windows.items())
+    }
+
+
 def setup_settings(agent):
     location = agent.resolve()
     if agent.is_symlink() or REPO in location.parents or location == REPO:
@@ -46,6 +78,7 @@ def setup_settings(agent):
         defaults.pop(key, None)
     current = read_settings(local) if local.exists() else {}
     old = read_settings(previous) if previous.exists() else {}
+    generate_compaction_overrides(defaults, old, agent)
     # Update only defaults the user has not customized. Pi owns all other keys.
     merged = dict(current)
     for key in old.keys() - defaults.keys() - RUNTIME:

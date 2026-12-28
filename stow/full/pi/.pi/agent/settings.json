@@ -5,14 +5,7 @@
   "defaultThinkingLevel": "medium",
   "compaction": {
     "reserveTokens": 16384,
-    "modelOverrides": {
-      "openai-codex/gpt-6.2-sol": {
-        "reserveTokens": 200000
-      },
-      "openai-codex/gpt-6-luna": {
-        "reserveTokens": 108800
-      }
-    }
+    "triggerPercent": 60
   },
   "enabledModels": [
     "openai-codex/gpt-6.2-sol",
@@ -21,7 +14,9 @@
   "packages": [
     "git:github.com/Fatih0234/btw",
     "npm:pi-quiet-tools",
+    "./lib/codemode-index.ts",
     "npm:pi-web-access",
+    "npm:@patrick-lindemann/pi-usage@0.5.3",
     {
       "source": "npm:@gotgenes/pi-permission-system",
       "extensions": []

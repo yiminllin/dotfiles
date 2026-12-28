@@ -2,21 +2,14 @@
 
 ## Automatic trigger
 
-Pi's native automatic compaction triggers just above 60% for the two enabled models:
+`dotfiles sync` converts `compaction.triggerPercent` (60% in this repo) to native
+`compaction.modelOverrides` using Pi's installed and cached catalog. Sync again when the
+catalog changes. Models outside the catalog use Pi's fallback threshold.
 
-| Model | Context window | Trigger |
-|---|---:|---:|
-| `openai-codex/gpt-6.1-sol` | 500,000 | 300,000 |
-| `openai-codex/gpt-6-luna` | 272,000 | 163,200 |
-
-Per-model `compaction.modelOverrides` reserves set the trigger. The extension uses the
-ordinary `compaction.reserveTokens` (16,384) for summary generation, so earlier triggers
-do not increase summary limits. Recent-message retention and configured retries are unchanged.
-Native compaction hooks, including memory flushing, still run. `compaction.enabled: false`
-still disables automatic compaction. Other models retain native fallback thresholds.
-
-A large tool batch can overshoot the trigger. Recalculate the absolute reserves if model
-windows change. The 60% threshold is an experiment, not a proven quality boundary.
+Pi triggers compaction just above the threshold. Large tool batches can overshoot it.
+The reserve sets the trigger, not the summary length. Pi uses the model's output limit
+for summaries, reduced when needed to fit the context window. `compaction.enabled: false`
+disables automatic compaction. The 60% threshold is not a proven quality boundary.
 
 ## File inventories
 

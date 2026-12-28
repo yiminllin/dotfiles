@@ -174,7 +174,9 @@ To install the optional formatters and linters, run this in Neovim:
 | Pi (`@earendil-works/pi-coding-agent`) | AI coding agent; skills, prompts, Neovim/tmux/Fish workflows, and pre-push documentation check | [packages.rs](../tools/dotfiles-cli/src/packages.rs), [stow/full/pi/.pi/agent](../stow/full/pi/.pi/agent) |
 | Pi BTW | Ephemeral side questions without interrupting the main session | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
 | Pi Quiet Tools (`pi-quiet-tools`) | Compact tool output and richer edit/write diffs | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
+| Pi Codemode Index (local extension) | Replace large Codemode previews with line ranges in the saved output | [extension](../stow/full/pi/.pi/agent/lib/codemode-index.ts) |
 | Pi Web Access | Web search, content extraction, GitHub cloning, and video understanding | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
+| [Pi Usage](https://pi.dev/packages/@patrick-lindemann/pi-usage) | Live subscription limits and reset times for signed-in Codex, Claude Code, and OpenCode Go accounts. Use `/usage` to switch between providers. | [stow/full/pi/.pi/agent/settings.json](../stow/full/pi/.pi/agent/settings.json) |
 | Pi Permission System (disabled) | Permission gates; temporarily disabled due to false path prompts | [stow/full/pi/.pi/agent/extensions/pi-permission-system/config.json](../stow/full/pi/.pi/agent/extensions/pi-permission-system/config.json) |
 | Pi Shared Knowledge (local extension) | Adds optional preferences and read-only Markdown matches to Hermes memory search | [extension](../stow/full/pi/.pi/agent/extensions/shared-knowledge/) |
 | Pi Hermes Memory | Persistent memory, session search, and reusable skills | [stow/full/pi/.pi/agent/hermes-memory-config.json](../stow/full/pi/.pi/agent/hermes-memory-config.json) |
@@ -183,7 +185,7 @@ To install the optional formatters and linters, run this in Neovim:
 | Pi Vim (`pi-vim`) | Vim prompt editing. In Normal mode, `G` jumps to the bottom of the fullscreen transcript and `m` toggles a bookmark on the latest reply. | [Pi settings](../stow/full/pi/.pi/agent/settings.json), [binding](../stow/full/pi/.pi/agent/extensions/vim-transcript/binding.ts) |
 | Pi Transcript Prompts (local extension) | Ctrl+r searches prompts in the current session; Enter recalls a prompt without sending it. In pi-vim, this replaces Normal-mode redo. Alt+p opens near the current transcript position. Press `/` to filter, Enter to lock the filter, `j`/`k` to move, and Enter to jump. `m` toggles a bookmark (`Tab` while editing the filter). Alt+m shows only marked messages. | [extension](../stow/full/pi/.pi/agent/extensions/transcript-prompts/index.ts) |
 | Pi Progress (local extension) | Persistent session goals and nested tasks shown in TD | [stow/full/pi/.pi/agent/extensions/progress](../stow/full/pi/.pi/agent/extensions/progress) |
-| Pi Paper Footer (local extension) | Two-row footer with project, branch, model, and color-coded context usage | [extension](../stow/full/pi/.pi/agent/extensions/paper-footer/index.ts) |
+| Pi Paper Footer (local extension) | Project, branch, model, context usage, and the active provider's quota from Pi Usage | [extension](../stow/full/pi/.pi/agent/extensions/paper-footer/index.ts) |
 | Pi Compaction Inventory (local extension) | Externalize large file inventories during compaction and apply configured per-model compaction reserves | [stow/full/pi/.pi/agent/extensions/compaction-inventory](../stow/full/pi/.pi/agent/extensions/compaction-inventory) |
 | keyd | Key remapping (Linux) | [install.rs](../tools/dotfiles-cli/src/install.rs) (Fedora) |
 

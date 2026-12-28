@@ -22,6 +22,9 @@ class MemorySetupTest(unittest.TestCase):
         env = patch.dict(os.environ, PI_CODING_AGENT_DIR=str(self.agent))
         env.start()
         self.addCleanup(env.stop)
+        windows = patch.object(settings, "model_windows", return_value=None)
+        self.model_windows = windows.start()
+        self.addCleanup(windows.stop)
         self.root = self.home / "notes/pi-memory"
         self.store = self.root / "hosts/work-fs"
         self.state = self.home / ".local/state/pi-memory/hosts/work-fs"
@@ -63,6 +66,26 @@ class MemorySetupTest(unittest.TestCase):
             local.symlink_to(self.home / "unrelated")
             with self.assertRaisesRegex(SystemExit, "Unexpected Pi settings link"):
                 settings.setup_settings(self.agent)
+
+    def test_regenerate_compaction_when_catalog_changes(self):
+        # SETUP: Install one generated reserve before the model catalog grows.
+        defaults = self.home / "defaults.json"
+        defaults.write_text('{"compaction": {"reserveTokens": 16384, "triggerPercent": 60}}')
+        with patch.object(settings, "DEFAULTS", defaults):
+            self.model_windows.return_value = {"test/first": 100001}
+            settings.setup_settings(self.agent)
+
+            # TEST: Refresh the catalog, then run setup without Pi available.
+            self.model_windows.return_value = {"test/first": 200000, "test/new": 500000}
+            updated = settings.setup_settings(self.agent)
+            self.model_windows.return_value = None
+            without_pi = settings.setup_settings(self.agent)
+
+            # VERIFY: Pi gets native reserves and keeps them when the catalog is unavailable.
+            self.assertEqual(updated["compaction"], {"reserveTokens": 16384, "modelOverrides": {
+                "test/first": {"reserveTokens": 80000}, "test/new": {"reserveTokens": 200000},
+            }})
+            self.assertEqual(without_pi, updated)
 
     def test_refuse_agent_inside_checkout(self):
         with self.assertRaisesRegex(SystemExit, "Refusing to write"):

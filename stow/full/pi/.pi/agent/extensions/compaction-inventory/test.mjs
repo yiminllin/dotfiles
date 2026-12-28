@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -123,28 +124,36 @@ test("small inventories stay inline and virtual models use the default path", as
   assert.equal(f.requests.length, 1);
 });
 
-test("native settings trigger at 60% for both enabled models without increasing summary budgets", async (t) => {
-  const config = JSON.parse(await readFile(new URL("../../settings.json", import.meta.url), "utf8"));
+test("generated settings trigger at 60% without overriding the model's summary limit", async (t) => {
+  // SETUP: Compile the tracked percentage into an isolated agent's native settings.
+  const agent = await mkdtemp(join(tmpdir(), "pi-compaction-settings-"));
+  t.after(() => rm(agent, { recursive: true, force: true }));
+  const setup = fileURLToPath(new URL("../../../../../../../tools/pi-settings/setup_pi_settings.py", import.meta.url));
+  execFileSync("python3", ["-B", setup], { env: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" } });
+  const config = JSON.parse(await readFile(join(agent, "settings.json"), "utf8"));
   const settings = SettingsManager.inMemory(config);
   for (const [id, contextWindow, threshold] of [
-    ["gpt-6.1-sol", 500000, 300000],
+    ["gpt-6.2-sol", 500000, 300000],
     ["gpt-6-luna", 272000, 163200],
   ]) {
     for (const large of [false, true]) {
       const f = await fixture(t);
       f.ctx.model = { ...f.ctx.model, id, provider: "openai-codex", contextWindow };
-      f.settings.compaction = config.compaction;
       const effective = settings.getCompactionSettings(f.ctx.model);
+      f.event.preparation.settings = effective;
+      if (!large) f.event.preparation.fileOps.read.clear();
+      const original = structuredClone(f.event.preparation);
+
+      // TEST: Run the real compaction hook with the generated trigger settings.
+      const { compaction } = await f.call();
+
+      // VERIFY: The reserve controls the trigger, while Pi chooses the summary limit.
       assert.equal(contextWindow - effective.reserveTokens, threshold);
       assert.equal(shouldCompact(threshold, contextWindow, effective), false);
       assert.equal(shouldCompact(threshold + 1, contextWindow, effective), true);
       assert.equal(effective.keepRecentTokens, 20000);
-      f.event.preparation.settings = effective;
-      if (!large) f.event.preparation.fileOps.read.clear();
-      const original = structuredClone(f.event.preparation);
-      const { compaction } = await f.call();
       assert.equal(compaction.firstKeptEntryId, "retained-message");
-      assert.equal(f.requests[0].options.maxTokens, Math.floor(0.8 * 16384));
+      assert.equal(f.requests[0].options.maxTokens, undefined);
       assert.deepEqual(f.event.preparation, original);
       assert.equal(!!compaction.details.inventory, large);
     }
@@ -152,18 +161,20 @@ test("native settings trigger at 60% for both enabled models without increasing 
   assert.equal(shouldCompact(500000, 500000, { ...settings.getCompactionSettings(), enabled: false }), false);
 });
 
-test("summary reserve remains separately configurable and small inventories carry forward", async (t) => {
+test("small inventories carry forward when later externalized", async (t) => {
+  // SETUP: Start with only a small set of file paths.
   const f = await fixture(t);
-  f.settings.compaction = { reserveTokens: 8192 };
-  f.event.preparation.settings.reserveTokens = 200000;
   f.event.preparation.fileOps.read.clear();
   const first = (await f.call()).compaction;
-  assert.equal(f.requests[0].options.maxTokens, Math.floor(0.8 * 8192));
-  assert.equal(first.details.inventory, undefined);
   f.event.branchEntries = [{ type: "compaction", fromHook: true, details: first.details }];
   f.event.preparation.previousSummary = first.summary;
   f.event.preparation.fileOps = { read: new Set(manyPaths), written: new Set(), edited: new Set() };
+
+  // TEST: Compact again after the file inventory grows.
   const second = (await f.call()).compaction;
+
+  // VERIFY: The first inventory was inline, and its paths survive externalization.
+  assert.equal(first.details.inventory, undefined);
   assert.ok(second.details.modifiedFiles.includes("src/current.rs"));
   assert.ok(second.details.inventory.path);
 });

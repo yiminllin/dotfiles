@@ -14,6 +14,24 @@ function oneLine(text: string): string {
   return text.replace(/[\r\n\t]+/g, " ").trim();
 }
 
+const quotaLabels: Record<string, string> = {
+  "5h": "5-hour",
+  W: "Weekly",
+  M: "Monthly",
+  WS: "Budget left",
+};
+
+function formatQuota(text: string): string {
+  return text
+    .replace(/(5h|WS|W|M) (\d{1,3})% left/g, (_match, label: string, percent: string) => {
+      const filled = Math.round(Math.min(100, Number(percent)) / 10);
+      const bar = "━".repeat(filled) + "┄".repeat(10 - filled);
+      return `${quotaLabels[label]} ${bar} ${percent}%${label === "WS" ? "" : " left"}`;
+    })
+    .replace(/↺(\d+[dhm])(\d+[hm])?/gu, (_match, first: string, second?: string) =>
+      second && !second.startsWith("0") ? `↺ ${first} ${second}` : `↺ ${first}`);
+}
+
 function tokens(count: number): string {
   if (count >= 1_000_000) return `${+(count / 1_000_000).toFixed(1)}M`;
   if (count >= 1_000) return `${+(count / 1_000).toFixed(1)}k`;
@@ -59,10 +77,14 @@ export default function (pi: ExtensionAPI) {
             stats = { key, input, output, cost, cacheHit, percent: ctx.getContextUsage()?.percent };
           }
 
+          const statusesByKey = footerData.getExtensionStatuses();
+          const reviewReady = oneLine(statusesByKey.get("review-service.ready") ?? "");
+          const reviewBadge = reviewReady && [icon("progress", "checked"), reviewReady].filter(Boolean).join(" ");
           const branch = footerData.getGitBranch();
           const cwd = session.getCwd();
           const location = theme.fg("text", oneLine(basename(cwd) || cwd))
-            + (branch ? ` · ${theme.fg("mdQuote", oneLine(branch))}` : "");
+            + (branch ? ` · ${theme.fg("mdQuote", oneLine(branch))}` : "")
+            + (reviewBadge ? theme.fg("dim", ` · ${reviewBadge}`) : "");
           const thinking = model?.reasoning ? ` · ${theme.fg("muted", ctx.thinkingLevel ?? "off")}` : "";
           const modelLabel = theme.fg("accent", oneLine(model?.id ?? "no model")) + thinking;
           const { input, output, cost, cacheHit, percent } = stats;
@@ -72,10 +94,20 @@ export default function (pi: ExtensionAPI) {
           const usage = [context, theme.fg("dim", "·"), theme.fg("text", `${icon("navigation", "up")}${tokens(input)}  ${icon("navigation", "down")}${tokens(output)}`)];
           if (cacheHit !== undefined) usage.push(theme.fg("muted", "cache ") + theme.fg("mdQuote", `${Math.round(cacheHit)}%`));
           if (cost) usage.push(theme.fg("muted", `$${cost.toFixed(3)}`));
-          const usageLine = truncateToWidth(usage.join("  "), width, "…");
-          const lines = [fitRow(location, modelLabel, width), usageLine];
+          const lines = [fitRow(location, modelLabel, width)];
+          let usageLine = usage.join("  ");
+          for (const part of oneLine(statusesByKey.get("pi-usage.quota") ?? "").split(" · ")) {
+            const quota = formatQuota(part);
+            if (!quota) continue;
+            const withQuota = usageLine + theme.fg("dim", "  ·  ") + quota;
+            const fits = visibleWidth(withQuota) <= width;
+            if (!fits) lines.push(truncateToWidth(usageLine, width, "…"));
+            usageLine = fits ? withQuota : quota;
+          }
+          lines.push(truncateToWidth(usageLine, width, "…"));
 
-          const statuses = [...footerData.getExtensionStatuses()]
+          const statuses = [...statusesByKey]
+            .filter(([key]) => key !== "pi-usage.quota" && key !== "review-service.ready")
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([, status]) => oneLine(status))
             .filter(Boolean).join("  ");
