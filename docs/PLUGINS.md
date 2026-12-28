@@ -76,6 +76,7 @@
 | Clipboard | xsel | X11 clipboard (Linux) | [apt, dnf](../setup.toml) |
 | Clipboard | xclip | X11 clipboard (Linux) | [apt, dnf](../setup.toml) |
 | Clipboard | wl-clipboard | Wayland clipboard (Fedora) | [dnf](../setup.toml) |
+| Web | [Nginx](https://nginx.org/) | Serve website files | [dnf](../setup.toml) |
 
 ---
 

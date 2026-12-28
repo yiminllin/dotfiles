@@ -64,6 +64,7 @@ dnf = [
   "nvtop",
   "gh",
   "jq",
+  "nginx",
 
   # Languages / tooling
   "clang",

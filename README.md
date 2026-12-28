@@ -95,7 +95,7 @@ For PRs, open a [Review task in td](tools/td/README.md#task-agents) or inspect t
 | `tools/` | Rust tools, notes sync, and Pi memory tools |
 | `scripts/` | Setup and checks, plus stable helper paths for installed configs |
 | `hardware/` | Keyboard layouts and key remapping |
-| `docs/` | [Plugin inventory](docs/PLUGINS.md) and [retired tools](docs/GONE_BUT_NOT_FORGOTTEN.md) |
+| `docs/` | [Plugin inventory](docs/PLUGINS.md), [retired tools](docs/GONE_BUT_NOT_FORGOTTEN.md), and [Tunnel](docs/CLOUDFLARE_TUNNEL.md) |
 | `local/` | Private tooling. Git ignores it. |
 
 | Where | What lives there | How it stays current |
