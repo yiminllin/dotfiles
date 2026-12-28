@@ -11,6 +11,7 @@ mod packages;
 mod progress;
 mod stow;
 mod sync;
+mod td_status;
 
 use std::{env, process::ExitCode};
 

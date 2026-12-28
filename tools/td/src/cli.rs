@@ -42,6 +42,8 @@ struct Fields {
 enum Command {
     #[command(hide = true)]
     AgentSnapshots,
+    /// Send this host's live agent status to the status server until stopped.
+    ReportAgents,
     List {
         #[arg(long, value_enum, default_value_t = StatusFilter::Pending)]
         status: StatusFilter,
@@ -145,6 +147,9 @@ pub fn run() -> Result<()> {
     if let Command::ReviewPlan { args } = &command {
         return crate::agent::review_plan::run(args);
     }
+    if let Command::ReportAgents = command {
+        return crate::agent::status::report(&path);
+    }
     let tasks = load_tasks(&path)?;
     let writable = |id: &str| -> Result<_> {
         let id = lookup_task_id(&tasks, id)?;
@@ -156,9 +161,10 @@ pub fn run() -> Result<()> {
 
     let (task_id, event) = match command {
         Command::AgentSnapshots => {
-            return crate::agent::sessions::export(tasks.into_values());
+            println!("{}", crate::agent::sessions::export(tasks.into_values())?);
+            return Ok(());
         }
-        Command::ReviewPlan { .. } => unreachable!(),
+        Command::ReportAgents | Command::ReviewPlan { .. } => unreachable!(),
         Command::List {
             status,
             project,

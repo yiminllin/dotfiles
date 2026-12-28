@@ -5,7 +5,7 @@ use crate::{
     doctor, install, local,
     manifest::Manifest,
     packages::Platform,
-    Result, Setup,
+    td_status, Result, Setup,
 };
 use std::{
     env,
@@ -68,6 +68,9 @@ fn apply(runner: &Runner, platform: &Platform, setup: Setup) -> Result<ExitCode>
         for tool in &manifest.tools.cargo_local {
             local::sync(runner, platform, tool)?;
         }
+        runner.progress.syncing("TD status services");
+        td_status::enable(runner, platform)?;
+        runner.progress.done("TD status services", "");
         runner.progress.syncing("Language servers");
         install::language_servers(runner)?;
         runner.progress.done("Language servers", "");

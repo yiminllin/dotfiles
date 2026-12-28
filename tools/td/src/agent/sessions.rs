@@ -5,7 +5,7 @@ use rustix::process::{test_kill_process, Pid};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     io::Write,
     process::{Command, Stdio},
 };
@@ -219,12 +219,16 @@ fn read_snapshots(local: bool) -> Result<Vec<Snapshot>> {
 }
 
 // Only publish structured progress for unambiguous links owned by this host.
-pub(crate) fn export(tasks: impl Iterator<Item = Task>) -> Result<()> {
+pub(crate) fn export(tasks: impl Iterator<Item = Task>) -> Result<String> {
     let host = local_host().context("missing host")?;
     let links = tasks
         .filter(|t| t.status == TaskStatus::Pending && t.agent_host.as_deref() == Some(host))
         .filter_map(|t| t.agent);
-    let sessions = read_snapshots(false)?;
+    let mut sessions = read_snapshots(false)?;
+    // Progress can describe company work, so work machines share only the state.
+    if host.starts_with("work-") {
+        sessions.iter_mut().for_each(|session| session.pin.clear());
+    }
     let mut updates = BTreeMap::new();
     for link in links {
         let mut matches = sessions.iter().filter(|s| s.id == link.session_id);
@@ -235,35 +239,22 @@ pub(crate) fn export(tasks: impl Iterator<Item = Task>) -> Result<()> {
             );
         }
     }
-    println!("{}", serde_json::to_string(&updates)?);
-    Ok(())
+    Ok(serde_json::to_string(&updates)?)
 }
 
-#[derive(Deserialize)]
+#[derive(PartialEq, Deserialize)]
 pub(crate) struct Remote {
     pub state: String,
     pub pin: Vec<ProgressLine>,
 }
 
-pub(crate) fn remote(path: &std::path::Path, host: &str) -> HashMap<String, Remote> {
-    let file = path.join(format!("agents-{host}.json"));
-    if !file
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024)
-    {
-        return HashMap::new();
+impl Remote {
+    pub(crate) fn parse(value: Value) -> Option<Self> {
+        let remote: Self = serde_json::from_value(value).ok()?;
+        // Status uses local badges, but progress contains free text.
+        let safe = |line: &ProgressLine| !line.text.chars().any(char::is_control);
+        remote.pin.iter().all(safe).then_some(remote)
     }
-    let mut entries: HashMap<String, Remote> = std::fs::read(file)
-        .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default();
-    // Status uses local badges, but progress contains free text.
-    entries.retain(|_, item| {
-        item.pin
-            .iter()
-            .all(|line| !line.text.chars().any(char::is_control))
-    });
-    entries
 }
 
 fn state(

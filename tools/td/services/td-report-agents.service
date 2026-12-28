@@ -1,0 +1,11 @@
+[Unit]
+Description=Report TD agent status
+
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.cargo/bin/td report-agents
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

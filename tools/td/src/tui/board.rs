@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    agent::sessions::{ProgressLine, ProgressState, Remote, Snapshot as Session},
+    agent::{
+        sessions::{ProgressLine, ProgressState, Remote, Snapshot as Session},
+        status::{self, Hosts},
+    },
     data::Task,
 };
 use ratatui::style::Stylize;
@@ -10,6 +13,8 @@ use std::{
 };
 
 const COLUMNS: [TaskState; 3] = [TaskState::Next, TaskState::InProgress, TaskState::Waiting];
+const REMOTE_INTERVAL: Duration = Duration::from_secs(5);
+const REMOTE_EXPIRY: Duration = Duration::from_secs(90);
 
 pub(super) fn eligible(task: &Task) -> bool {
     task.status == TaskStatus::Pending
@@ -48,11 +53,56 @@ pub(super) struct Board {
 #[derive(Default)]
 pub(super) struct Sessions {
     sessions: Option<Vec<Session>>,
-    remote: HashMap<String, HashMap<String, Remote>>,
-    remote_checked: Option<Instant>,
+    remote: RemoteSessions,
     stale: bool,
     worker: Option<JoinHandle<Option<Vec<Session>>>>,
     checked: Option<Instant>,
+}
+
+/// Agents of other hosts, from the status server.
+#[derive(Default)]
+struct RemoteSessions {
+    hosts: Hosts,
+    received: Option<Instant>,
+    worker: Option<JoinHandle<anyhow::Result<Hosts>>>,
+    checked: Option<Instant>,
+}
+
+impl RemoteSessions {
+    fn refresh(&mut self, linked: bool) -> bool {
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            let result = self.worker.take().unwrap().join();
+            let now = Instant::now();
+            self.checked = Some(now);
+            let hosts = match result {
+                Ok(Ok(hosts)) => {
+                    self.received = Some(now);
+                    hosts
+                }
+                // Ride out short failures, but do not show old status as live.
+                _ if self.received.is_some_and(|t| t.elapsed() < REMOTE_EXPIRY) => return false,
+                _ => Hosts::new(),
+            };
+            let changed = hosts != self.hosts;
+            self.hosts = hosts;
+            return changed;
+        }
+        if linked
+            && self.worker.is_none()
+            && self.checked.is_none_or(|t| t.elapsed() >= REMOTE_INTERVAL)
+        {
+            self.worker = Some(std::thread::spawn(status::fetch));
+        }
+        false
+    }
+
+    fn runtime<'a>(&'a self, host: &'a str, session: &str) -> Agent<'a> {
+        match self.hosts.get(host) {
+            // This host never reported, or the server is unreachable.
+            None => Agent::Remote(host),
+            Some(agents) => agents.get(session).map_or(Agent::Offline, Agent::Snapshot),
+        }
+    }
 }
 
 impl Rank {
@@ -141,11 +191,7 @@ impl Sessions {
             return Agent::Unlinked;
         };
         if let Some(host) = task.remote_agent() {
-            return self
-                .remote
-                .get(host)
-                .and_then(|entries| entries.get(&link.session_id))
-                .map_or(Agent::Remote(host), Agent::Snapshot);
+            return self.remote.runtime(host, &link.session_id);
         }
         let Some(sessions) = &self.sessions else {
             return Agent::Unknown;
@@ -160,20 +206,6 @@ impl Sessions {
 }
 
 impl App {
-    pub(super) fn reload_remote(&mut self) {
-        let sessions = &mut self.board_sessions;
-        sessions.remote.clear();
-        for view in &self.tasks {
-            if let Some(host) = view.task.remote_agent().filter(|_| eligible(&view.task)) {
-                sessions
-                    .remote
-                    .entry(host.to_owned())
-                    .or_insert_with(|| crate::agent::sessions::remote(&self.path, host));
-            }
-        }
-        sessions.remote_checked = Some(Instant::now());
-    }
-
     pub(super) fn refresh_agents(&mut self, linked: bool) -> bool {
         let changed = self.board_sessions.refresh(linked && self.board.is_some());
         let Some(board) = &self.board else {
@@ -182,14 +214,10 @@ impl App {
         if changed && board.order.is_none() {
             self.sort_board();
         }
-        if !self.board_sessions.remote.is_empty()
-            && self
-                .board_sessions
-                .remote_checked
-                .is_some_and(|t| t.elapsed() >= Duration::from_secs(60))
-        {
-            let selected = self.selected_task().map(|view| view.task.id);
-            self.reload_remote();
+        let remote = |view: &TaskView| view.task.remote_agent().is_some() && eligible(&view.task);
+        let linked = self.tasks.iter().any(remote);
+        let selected = self.selected_task().map(|view| view.task.id);
+        if self.board_sessions.remote.refresh(linked) {
             self.follow_selection(selected);
             return true;
         }

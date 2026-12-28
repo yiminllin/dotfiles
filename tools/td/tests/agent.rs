@@ -65,7 +65,7 @@ fn done_only_removes_safe_managed_review_worktrees() {
     git(&repo, &["commit", "-qm", "reviewed head"]);
     let head = git(&repo, &["rev-parse", "HEAD"]);
     let tmux = home.join("tmux");
-    fs::write(&tmux, "#!/bin/sh\ncase \"$4\" in *pane_current_path*) if test -n \"$REVIEW_EDITOR\"; then printf '@99\\t%s\\tnvim\\n' \"$REVIEW_EDITOR\"; fi;; esac\n").unwrap();
+    fs::write(&tmux, "#!/bin/sh\n[ \"$1\" != -u ] || shift\ncase \"$4\" in *pane_current_path*) if test -n \"$REVIEW_EDITOR\"; then printf '@99\\t%s\\tnvim\\n' \"$REVIEW_EDITOR\"; fi;; esac\n").unwrap();
     fs::set_permissions(&tmux, fs::Permissions::from_mode(0o755)).unwrap();
     let events = home.join("events.jsonl");
     let link_review = |worktree: &Path| {
@@ -331,7 +331,7 @@ fn opens_new_resumes_saved_and_focuses_only_live_matching_sessions() {
     .unwrap();
     fs::set_permissions(&sessionizer, fs::Permissions::from_mode(0o755)).unwrap();
     let stub = dir.path().join("tmux");
-    fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\ncase \"$1\" in\nlist-panes) cat \"$PANES\";;\nlist-windows) printf '󰚩 agent-1\\n󰚩 agent-3\\n󰚩 review-1\\n';;\nnew-window) printf '%%42\\n';;\nesac\n").unwrap();
+    fs::write(&stub, "#!/bin/sh\n[ \"$1\" != -u ] || shift\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\ncase \"$1\" in\nlist-panes) cat \"$PANES\";;\nlist-windows) printf '󰚩 agent-1\\n󰚩 agent-3\\n󰚩 review-1\\n';;\nnew-window) printf '%%42\\n';;\nesac\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
     let git = dir.path().join("git");
     fs::write(
@@ -590,7 +590,7 @@ fn done_confirms_before_closing_only_the_owned_window_or_linked_pane() {
             ],
         ));
         let stub = dir.path().join("tmux");
-        fs::write(&stub, "#!/bin/sh\ncase \"$1\" in\nlist-panes)\n  if [ \"$LINKED\" = 1 ]; then printf '%%7\\texisting\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi\n  if [ \"$OTHER\" = 1 ]; then printf '%%8\\tswitched\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi;;\nlist-windows) printf '@8\\tother\\n@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
+        fs::write(&stub, "#!/bin/sh\n[ \"$1\" != -u ] || shift\ncase \"$1\" in\nlist-panes)\n  if [ \"$LINKED\" = 1 ]; then printf '%%7\\texisting\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi\n  if [ \"$OTHER\" = 1 ]; then printf '%%8\\tswitched\\t%s\\t%s\\t%s\\t@9\\n' \"$OWNER_PID\" \"$CWD\" \"$OWNED\"; fi;;\nlist-windows) printf '@8\\tother\\n@9\\t%s\\n' \"$OWNED\";;\nkill-*) printf '%s:%s' \"$1\" \"$3\" > \"$KILLED\";;\nesac\n").unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
         let done = |answer: &[u8]| {
             let mut child = Command::new(env!("CARGO_BIN_EXE_td"))

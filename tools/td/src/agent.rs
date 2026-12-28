@@ -13,6 +13,7 @@ pub(crate) mod development;
 pub(crate) mod review_plan;
 mod review_worktree;
 pub(crate) mod sessions;
+pub(crate) mod status;
 pub(crate) use review_worktree::Cleanup;
 
 fn has_session(task: &Task, session: &str) -> bool {
@@ -133,7 +134,8 @@ pub fn link_running(path: &Path, id: Uuid, selected: AgentSession) -> Result<()>
 }
 
 fn tmux(args: &[&str]) -> Result<String> {
-    tmux_output(Command::new("tmux").args(args))
+    // Background services may have no UTF-8 locale. tmux then replaces separators with "_".
+    tmux_output(Command::new("tmux").arg("-u").args(args))
 }
 
 fn tmux_output(command: &mut Command) -> Result<String> {

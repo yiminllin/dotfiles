@@ -50,6 +50,7 @@
 | du-dust | Disk usage analyzer | [cargo](../setup.toml) |
 | fish-git-history | Save worktree labels for Fish Ctrl+R | [fish-tools](../tools/fish-tools), [cargo_local](../setup.toml) |
 | td | Task Board and Table with isolated development and PR review workspaces | [cargo_local](../setup.toml), [tools/td/README.md](../tools/td/README.md) |
+| td-status-server | Share live agent status between hosts (home-fedora only) | [td_status.rs](../tools/dotfiles-cli/src/td_status.rs), [README](../tools/td-status-server/README.md) |
 | review-tui | Docked Guide and Threads for Diffview reviews | [cargo_local](../setup.toml), [REVIEW.md](../stow/full/nvim/.config/nvim/REVIEW.md) |
 | tex2text | LaTeX to plain text with stacked fractions and inline scripts | [cargo_local](../setup.toml) |
 

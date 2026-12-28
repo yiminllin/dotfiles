@@ -87,13 +87,14 @@ popup, invoke sessionizer, or create workspace windows.
 
 The log containing the latest link identifies the agent's host. The dashboard
 shows the current host and uses monochrome work/home icons. A dot marks a
-remote link without a snapshot. A linked task is read-only on other machines.
+remote link whose host does not report status. A linked task is read-only on other machines.
 Desk and the CLI tell you which host to use. Unlink the agent on that host
 to make the task editable everywhere again.
 
 Board uses the same status badges and layout for local and remote agents.
-It checks local sessions about once a second and rereads synced remote
-snapshots every minute. Press `L` to expand the roadmap.
+It checks local sessions about once a second and reads remote agents from the
+[status server](../td-status-server/README.md) every five seconds. An agent is offline when
+its session closes or its host is silent for 90 seconds. Press `L` to expand the roadmap.
 
 Each five-minute notes sync checks pending tasks linked to local tmux sessions.
 It publishes changes in `~/notes/todo/agents-<host>.json`, keyed by session ID.

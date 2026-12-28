@@ -1013,7 +1013,6 @@ impl App {
 
     fn reload(&mut self) -> Result<()> {
         self.tasks = sorted_task_views(load_tasks(&self.path)?.into_values());
-        self.reload_remote();
         self.selected_line = 0;
         self.selected = self
             .selected

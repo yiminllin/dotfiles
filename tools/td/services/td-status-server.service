@@ -1,0 +1,11 @@
+[Unit]
+Description=TD status server
+
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.cargo/bin/td-status-server %h/.config/td/status-server.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -3,7 +3,7 @@ mod tools;
 use crate::command::{cmd, Runner};
 use crate::manifest::Manifest;
 use crate::packages::{find, install_group, Os, Package, Platform};
-use crate::{config::Config, doctor, host, notes, Result, Setup};
+use crate::{config::Config, doctor, host, notes, td_status, Result, Setup};
 use std::{env, fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::ExitCode};
 pub use tools::{language_servers, prepend};
 
@@ -49,6 +49,7 @@ impl Install<'_> {
                 ("Neovim & language servers", neovim),
                 ("tmux plugins", tools::tmux_plugins),
                 ENABLE_NOTES,
+                ("TD status services", enable_td_status),
                 ("Health check", health),
             ],
             Self::Minimal => &[SYSTEM, ("fzf & config", minimal)],
@@ -212,6 +213,10 @@ fn enable_notes(installer: &mut Installer) -> Result<()> {
         notes::enable(&installer.runner, &installer.platform.home, name)?;
     }
     Ok(())
+}
+
+fn enable_td_status(ctx: &mut Installer) -> Result<()> {
+    td_status::enable(&ctx.runner, ctx.platform)
 }
 
 fn configure(installer: &mut Installer) -> Result<()> {
