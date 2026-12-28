@@ -71,6 +71,7 @@ pub fn run(
             .collect()
     });
     let mut app = App::new(path)?;
+    app.board_sessions.load_cached();
     if let Some(id) = review_task {
         app.focus_task(id);
     } else if let Some(session) = pi_session {
@@ -88,7 +89,6 @@ pub fn run(
     if let Some(path) = pr_titles::default_path() {
         app.pr_titles = pr_titles::Cache::load(path);
     }
-    app.board_sessions.load_cached();
     app.dotfiles_behind = dotfiles_behind();
     if let Some((width, height)) = desk_size {
         println!("{}", board::popup_height(&mut app, width, height));
