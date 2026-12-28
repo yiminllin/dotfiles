@@ -209,7 +209,7 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
     report.activity_header();
     let mut missed = false;
     for (key, label) in [
-        ("last_fast_sync", "Tasks, agents & scratchpads"),
+        ("last_fast_sync", "Tasks & scratchpads"),
         ("last_sync", "All notes & memories"),
         ("last_consolidation", "Memory consolidation"),
     ] {

@@ -213,44 +213,6 @@ class NotesSync(unittest.TestCase):
             self.assertEqual(sync.call_count, 5)
             model.assert_called_once()
 
-    def test_agent_snapshots_publish_changes_only(self):
-        # SETUP: simulate the installed td without touching live tmux sessions.
-        td = self.home / ".cargo/bin/td"
-        td.parent.mkdir(parents=True)
-        td.write_text('#!/bin/sh\nprintf "%s" "$SNAPSHOTS"\n')
-        td.chmod(0o700)
-        folder = Path("todo")
-        folder.mkdir()
-        path = folder / "agents-work-fs.json"
-        other = folder / "agents-home-fedora.json"
-        other.write_text("{}")
-
-        def poll(entries):
-            with patch.dict(os.environ, SNAPSHOTS=json.dumps(entries)):
-                ns.sync("work-fs", self.state, lambda **kw: self.state.update(kw), full=False)
-            return ns.rev("origin/main")
-
-        # TEST: poll unchanged, unsafe, unavailable and closed sessions.
-        agents = {"a": {"state": "RUN", "pin": []}}
-        first = poll(agents)
-        same = poll(agents)
-        unsafe = poll({"a": {"state": "WAIT", "pin": ["password=synthetic-test"]}})
-        td.chmod(0o600)
-        unavailable = poll({})
-        td.chmod(0o700)
-        closed = poll({})
-        path.write_text("manual")
-        edited = poll(agents)
-
-        # VERIFY: only the first observation and closure update the remote.
-        self.assertEqual([same, unsafe, unavailable], [first] * 3)
-        self.assertNotEqual(first, closed)
-        self.assertEqual(json.loads(ns.git("show", f"{first}:{path}")), agents)
-        self.assertEqual(json.loads(ns.git("show", f"{closed}:{path}")), {})
-        self.assertEqual(edited, closed)
-        self.assertEqual(path.read_text(), "manual")
-        self.assertFalse(ns.git("ls-files", str(other)))
-
     def test_fast_ticks_pull_everything_but_publish_only_tasks_and_scratch(self):
         folder = self.home / "state"
         folder.mkdir()

@@ -40,8 +40,6 @@ struct Fields {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    #[command(hide = true)]
-    AgentSnapshots,
     /// Send this host's live agent status to the status server until stopped.
     ReportAgents,
     List {
@@ -160,10 +158,6 @@ pub fn run() -> Result<()> {
     };
 
     let (task_id, event) = match command {
-        Command::AgentSnapshots => {
-            println!("{}", crate::agent::sessions::export(tasks.into_values())?);
-            return Ok(());
-        }
         Command::ReportAgents | Command::ReviewPlan { .. } => unreachable!(),
         Command::List {
             status,

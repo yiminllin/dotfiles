@@ -102,10 +102,8 @@ through notes sync. Reopen td after the next sync to load it. Press `L` to expan
 `dotfiles 2 behind` in the top line means that `dotfiles sync` has two commits to pull.
 Notes sync checks for them every five minutes. Board counts them when it opens.
 
-Each five-minute notes sync checks pending tasks linked to local tmux sessions.
-It publishes changes in `~/notes/todo/agents-<host>.json`, keyed by session ID.
-Only status and visible progress are shared. Missing tmux data
-leaves the last snapshot in place. A successful scan removes closed sessions.
+On each machine, `td report-agents` sends the status of live agents linked to pending
+tasks. Work machines leave out the progress text.
 
 Each task saves one Pi session ID, worktree path, and agent name. If exactly one
 live Pi pane has that ID, td shows it as active and `c` jumps to it even if its
