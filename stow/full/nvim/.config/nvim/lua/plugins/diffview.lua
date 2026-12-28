@@ -310,7 +310,9 @@ require("diffview").setup({
       end
 
       vim.api.nvim_win_call(winid, function()
-        vim.opt_local.wrap = false
+        local markdown = vim.bo.filetype == "markdown"
+        vim.opt_local.wrap = markdown
+        vim.opt_local.linebreak = markdown
         vim.opt_local.list = false
         vim.opt_local.fillchars:append({ diff = " ", fold = " ", eob = " " })
         if not vim.w.review_indicators then
