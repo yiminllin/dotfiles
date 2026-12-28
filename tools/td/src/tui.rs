@@ -2261,15 +2261,10 @@ fn cycle_state(app: &mut App) -> Result<()> {
 }
 
 const DONE_CHOICE: usize = TaskState::ALL.len();
-const DONE_SHORTCUT: char = 'd';
+const DONE_SHORTCUT: char = 'c';
 
 fn state_shortcut(state: TaskState) -> char {
-    match state {
-        TaskState::None => 's',
-        TaskState::Next => 'n',
-        TaskState::InProgress => 'i',
-        TaskState::Waiting => 'w',
-    }
+    state_name(state).chars().next().unwrap()
 }
 
 fn state_picker_index(task: &crate::data::Task) -> usize {
@@ -3328,11 +3323,11 @@ mod tests {
             load_tasks(&app.path).unwrap()[&id].improve_category,
             ImproveCategory::Td
         );
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         assert_eq!(app.selected_task().unwrap().task.id, id);
-        pick_task_state(&mut app, 's');
+        pick_task_state(&mut app, 'b');
         handle_key(&mut app, KeyCode::Tab).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -3697,7 +3692,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Esc).unwrap();
         app.form.values[0] = "Completed task".into();
         save_form(&mut app, None).unwrap();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         let before = std::fs::read(&app.path).unwrap();
         handle_key(&mut app, KeyCode::Char('m')).unwrap();
         handle_key(&mut app, KeyCode::Char('m')).unwrap();
@@ -3751,7 +3746,7 @@ mod tests {
             app.form.state = state.unwrap_or_default();
             save_form(&mut app, None).unwrap();
             if state.is_none() {
-                pick_task_state(&mut app, 'd');
+                pick_task_state(&mut app, 'c');
             }
         }
 
@@ -3796,7 +3791,7 @@ mod tests {
                 .position(|view| view.task.description == description)
                 .unwrap();
             match description {
-                "done" => pick_task_state(&mut app, 'd'),
+                "done" => pick_task_state(&mut app, 'c'),
                 "pinned" => {
                     handle_key(&mut app, KeyCode::Char('*')).unwrap();
                 }
@@ -3818,7 +3813,7 @@ mod tests {
             handle_key(&mut app, KeyCode::Char('*')).unwrap();
             assert!(!app.selected_task().unwrap().task.pinned);
             if state == TaskState::Next {
-                pick_task_state(&mut app, 'd');
+                pick_task_state(&mut app, 'c');
             }
         }
     }
@@ -3836,7 +3831,7 @@ mod tests {
             app.form.state = state;
             save_form(&mut app, None).unwrap();
             if description == "finished" {
-                pick_task_state(&mut app, 'd');
+                pick_task_state(&mut app, 'c');
             }
         }
         handle_key(&mut app, KeyCode::Char('G')).unwrap();
@@ -3901,13 +3896,13 @@ mod tests {
             .any(|cell| cell.symbol() == "󰐃"));
 
         handle_key(&mut app, KeyCode::Char('*')).unwrap();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         let task = &app.selected_task().unwrap().task;
         assert_eq!(task.id, id);
         assert_eq!(task.status, TaskStatus::Completed);
         assert!(!task.pinned);
 
-        pick_task_state(&mut app, 'w');
+        pick_task_state(&mut app, 'o');
         let task = &app.selected_task().unwrap().task;
         assert_eq!(task.id, id);
         assert_eq!(task.status, TaskStatus::Pending);
@@ -3945,7 +3940,7 @@ mod tests {
         assert!(app.visible_tasks().is_empty());
         handle_key(&mut app, KeyCode::Tab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.visible_tasks().len(), 1);
         assert_eq!(
@@ -4134,7 +4129,7 @@ mod tests {
             .iter()
             .position(|view| view.task.state == TaskState::Next)
             .unwrap();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         let mut wide = Terminal::new(TestBackend::new(80, 15)).unwrap();
         wide.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen: String = wide
@@ -4185,7 +4180,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Backspace).unwrap();
         handle_key(&mut app, KeyCode::Tab).unwrap();
-        handle_key(&mut app, KeyCode::Char('s')).unwrap();
+        handle_key(&mut app, KeyCode::Char('b')).unwrap();
         write_and_quit(&mut app);
         let task = &app.tasks[0].task;
         assert_eq!(task.id, id);
@@ -4580,10 +4575,10 @@ mod tests {
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.form.values[0] = "done task".to_string();
         save_form(&mut app, None).unwrap();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         assert_eq!(app.visible_tasks()[0].task.status, TaskStatus::Completed);
         let before = std::fs::read_to_string(&app.path).unwrap();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         assert!(matches!(app.mode, Mode::Normal));
         handle_key(&mut app, KeyCode::BackTab).unwrap();
         assert_eq!(app.status_name(), "Done");
@@ -4627,7 +4622,7 @@ mod tests {
         }
         app.select_project(Some("work"));
         app.filter = "match done".into();
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         app.filter = "match".into();
         let before = std::fs::read(&app.path).unwrap();
         let check_view = |app: &App, name: &str| {
@@ -4665,14 +4660,14 @@ mod tests {
         }
         app.selected = 1;
         let id = app.selected_task().unwrap().task.id;
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         assert_eq!(app.selected, 0);
         assert_eq!(app.selected_task().unwrap().task.id, id);
         assert_eq!(
             app.selected_task().unwrap().task.status,
             TaskStatus::Completed
         );
-        pick_task_state(&mut app, 's');
+        pick_task_state(&mut app, 'b');
         assert_eq!(app.selected, 1);
         assert_eq!(app.selected_task().unwrap().task.id, id);
         assert_eq!(
@@ -4741,7 +4736,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert_eq!(fs::read(&app.path).unwrap(), before);
 
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         assert!(matches!(app.mode, Mode::ConfirmDone(task) if task == id));
         handle_key(&mut app, KeyCode::Char('y')).unwrap();
         assert_eq!(
@@ -4777,7 +4772,7 @@ mod tests {
         app.form.values = ["wrapped description ".repeat(6), "work".to_string()];
         save_form(&mut app, None).unwrap();
         let id = app.selected_task().unwrap().task.id;
-        pick_task_state(&mut app, 'd');
+        pick_task_state(&mut app, 'c');
         handle_key(&mut app, KeyCode::Char('L')).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -4825,7 +4820,7 @@ mod tests {
         );
         for view in [DashboardView::Pending, DashboardView::Done] {
             app.view = view;
-            pick_task_state(&mut app, 's');
+            pick_task_state(&mut app, 'b');
             let task = &app.tasks[0].task;
             assert_eq!(task.id, id);
             assert_eq!(task.status, TaskStatus::Pending);
@@ -4841,7 +4836,7 @@ mod tests {
                 .all(|row| row[1..79].iter().all(|cell| !cell
                     .modifier
                     .intersects(Modifier::DIM | Modifier::CROSSED_OUT))));
-            pick_task_state(&mut app, 'd');
+            pick_task_state(&mut app, 'c');
         }
     }
 
@@ -4975,7 +4970,7 @@ mod tests {
             handle_key(&mut app, KeyCode::Esc).unwrap();
             assert_eq!(fs::read(&app.path).unwrap(), before);
             handle_key(&mut app, KeyCode::Char('s')).unwrap();
-            handle_key(&mut app, KeyCode::Char('w')).unwrap();
+            handle_key(&mut app, KeyCode::Char('o')).unwrap();
             assert_eq!(app.selected_task().unwrap().task.id, id);
             assert_eq!(app.selected_task().unwrap().task.state, TaskState::Waiting);
             handle_key(&mut app, KeyCode::Char(' ')).unwrap();
@@ -4985,7 +4980,7 @@ mod tests {
                 app.selected_task().unwrap().task.status,
                 TaskStatus::Completed
             );
-            pick_task_state(&mut app, 's');
+            pick_task_state(&mut app, 'b');
             assert_eq!(app.selected_task().unwrap().task.id, id);
             assert_eq!(app.selected_task().unwrap().task.state, TaskState::None);
             assert_eq!(app.selected_task().unwrap().task.work, work);
@@ -4994,7 +4989,7 @@ mod tests {
             handle_key(&mut app, KeyCode::Char('n')).unwrap();
             write_and_quit(&mut app);
             assert_eq!(app.selected_task().unwrap().task.state, TaskState::Next);
-            pick_task_state(&mut app, 'd');
+            pick_task_state(&mut app, 'c');
             app.selected = app
                 .visible_tasks()
                 .iter()
@@ -5003,7 +4998,7 @@ mod tests {
             let before = fs::read(&app.path).unwrap();
             handle_key(&mut app, KeyCode::Char('S')).unwrap();
             assert_eq!(fs::read(&app.path).unwrap(), before);
-            pick_task_state(&mut app, 'w');
+            pick_task_state(&mut app, 'o');
             let restored = app.tasks.iter().find(|view| view.task.id == id).unwrap();
             assert_eq!(restored.task.status, TaskStatus::Pending);
             assert_eq!(restored.task.state, TaskState::Waiting);
@@ -5019,9 +5014,9 @@ mod tests {
         app.form.active = STATE_FIELD;
         for (key, expected) in [
             ('n', TaskState::Next),
-            ('I', TaskState::InProgress),
-            ('w', TaskState::Waiting),
-            ('s', TaskState::None),
+            ('D', TaskState::InProgress),
+            ('o', TaskState::Waiting),
+            ('b', TaskState::None),
         ] {
             handle_key(&mut app, KeyCode::Char(key)).unwrap();
             assert_eq!(app.form.state, expected);

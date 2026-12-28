@@ -134,7 +134,7 @@ launches do not switch or reset an existing checkout. Existing Pi sessions need
 
 ### Completing a task with an agent
 
-`s` → Done (or `td done <task-id>`) asks before closing a linked Pi pane or a
+`s` → `c` (or `td done <task-id>`) asks before closing a linked Pi pane or a
 window owned by td. For paired reviews, the prompt covers both the review and Pi windows.
 Confirming closes all panes in the named windows. If Pi has exited, td can still close the review window. If the window
 contains another live Pi conversation or lacks td's ownership tag, td closes
@@ -239,7 +239,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - In the project picker, use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. `✓` marks the applied project.
 - `j`/`k` or arrows: move one task. Type a count before `j` or `k` to move more (for example, `5j` or `12k`). Esc cancels a pending count.
 - `gg` / `G`: first / last task in the current view
-- `zz`: center the selected task without changing the selection
+- `zz` in Table: center the selected task without changing the selection
 - Ctrl-U / Ctrl-D: move up / down half a page (based on the visible table height)
 - `a`: open the add form with the cursor in Title
 - `A` (Shift+a): add from a preset template
@@ -256,7 +256,7 @@ Press `?` on the dashboard, in Agent settings, or in a task form or Useful links
 - `x`: delete the selected task. Press `y` to confirm or Esc, Enter, or `n` to cancel.
 - `*`: pin or unpin a non-recurring pending task. Board shows a copper pushpin beside the title. Table outlines the pinned group in red.
 - `s`: open the state picker in any project. Use arrows or `j`/`k` to move, Enter to apply, or Esc to cancel. Press the bracketed letter to choose a state. On a completed task, choosing a workflow state reopens it in that state.
-- `S` (Shift+s): advance Backlog → Next → Doing → On hold → Done. On Board, both `S` and `s` → `d` ask before marking a task Done. Press `y` to confirm or `Esc` to cancel. `S` does not reopen completed tasks.
+- `S` (Shift+s): advance Backlog → Next → Doing → On hold → Done. On Board, both `S` and `s` → `c` ask before marking a task Done. Press `y` to confirm or `Esc` to cancel. `S` does not reopen completed tasks.
 - `/`: preview matching tasks as you type. Enter applies the filter; Esc restores the previous filter.
 - Esc on the dashboard: clear an applied filter first. With no filter, return to All projects or quit if already there.
 - `q`: quit from any task list
@@ -282,18 +282,18 @@ quick-add templates keep their minimal fields.
 
 | Picker key | State | Meaning | Background |
 |---|---|---|---|
-| `s` | Backlog | Tracked, but not a current focus | Gray |
+| `b` | Backlog | Tracked, but not a current focus | Gray |
 | `n` | Next | You intend to work on it next | Cyan |
-| `i` | Doing | You are working on it | Purple |
-| `w` | On hold | Waiting on someone or something before continuing | Amber |
-| `d` | Done | Complete the task (dashboard picker only) | Green |
+| `d` | Doing | You are working on it | Purple |
+| `o` | On hold | Waiting on someone or something before continuing | Amber |
+| `c` | Complete | Complete the task (dashboard picker only) | Green |
 
 Tasks on hold stay Pending. Choosing Done replaces the workflow badge with a green Done badge. Choose a workflow state to reopen a Done task. On hold rows are dimmed outside the state badge.
 
 ### Quick-add templates
 
-Press `A` from a task list, then use a shortcut below, a number from `1` to `6`,
-or arrows and Enter. Each template offers State and, when available, Category.
+Press `A` from a task list. Choose a template with a letter (either case),
+a number from `1` to `7`, or arrows and Enter. Each template offers State and, when available, Category.
 
 | Key | Template | Inputs | Presets |
 |---|---|---|---|
@@ -328,7 +328,7 @@ The URL becomes the Description. The optional tag stays on the link.
 
 For a recurring task, press `A`, then `u`. Enter a description, press Tab, and
 pick Daily (`d`), Weekly (`w`), or Monthly (`m`). Save with `:wq`. The task starts
-in **Next**. Mark it Done with `s`, then `d`. Board hides it until its next date.
+in **Next**. Mark it Done with `s`, then `c`. Board hides it until its next date.
 Table shows it as **On hold**. When due, it returns to **Next** with the same ID. The countdown
 starts from the completion date (UTC), not the previous scheduled date. Monthly
 tasks use the last day of the next month if it is shorter.
