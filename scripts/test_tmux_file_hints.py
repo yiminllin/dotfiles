@@ -184,7 +184,7 @@ class OverlayTest(unittest.TestCase):
                 wait(lambda: "Linked file test" in capture())
                 self.assertNotIn("sOTE LINK", plain(capture()))
                 self.assertEqual(run(hint_server, "display-message", "-p", "#{pane_id}"), editor_pane)
-                self.assertEqual(run(hint_server, "display-message", "-p", "-t", editor_pane, "#{cursor_y}"), "2")
+                wait(lambda: run(hint_server, "display-message", "-p", "-t", editor_pane, "#{cursor_y}") == "2")
         finally:
             for server in (display_server, hint_server):
                 subprocess.run(
