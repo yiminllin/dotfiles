@@ -7,6 +7,7 @@ use crate::{
     packages::{find, Platform},
     Result, Setup,
 };
+use report::Activity;
 pub use report::Report;
 use std::{
     env, fs,
@@ -207,7 +208,9 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
         report.detail("→ Check the fetch and push destinations for origin");
     }
     report.activity_header();
-    let mut missed = false;
+    // Only home-fedora never sleeps. Other machines catch up soon after waking.
+    let may_sleep = scheduler != Scheduler::Systemd && state["error"].is_null();
+    let mut seen = Vec::new();
     for (key, label) in [
         ("last_fast_sync", "Tasks & scratchpads"),
         ("last_sync", "All notes & memories"),
@@ -216,17 +219,26 @@ fn check_notes(report: &mut Report, home: &Path, scheduler: Scheduler, state: &s
         if key == "last_consolidation" && scheduler != Scheduler::Systemd {
             continue;
         }
-        let recent = state[key]["recent"] == true;
+        let activity = if state[key]["recent"] == true {
+            Activity::Recent
+        } else if may_sleep && state[key]["within_day"] == true {
+            Activity::Late
+        } else {
+            Activity::Missed
+        };
         report.activity(
             label,
             state[key]["schedule"].as_str().unwrap_or(""),
             state[key]["time"].as_str().unwrap_or("Never recorded"),
-            recent,
+            activity,
         );
-        missed |= !recent;
+        seen.push(activity);
     }
-    if missed {
+    if seen.contains(&Activity::Missed) {
         report.detail("Check the scheduler and ~/.local/state/notes-sync/<host>/status.json");
+    } else if seen.contains(&Activity::Late) {
+        report
+            .detail("Normal after sleep. If it stays late for 10 minutes, run dotfiles sync notes");
     }
     if let Some(next) = state["next"].as_str() {
         report.info("Next full sync", next);

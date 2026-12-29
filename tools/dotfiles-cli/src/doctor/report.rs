@@ -4,6 +4,14 @@ use std::{env, io::IsTerminal, process::ExitCode};
 // Icon, activity, two gaps, schedule and timestamp.
 const TABLE_WIDTH: usize = 3 + 27 + 2 + 19 + 2 + 19;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Activity {
+    Recent,
+    /// Not recent, but the machine may only have been asleep.
+    Late,
+    Missed,
+}
+
 pub struct Report {
     lines: Vec<String>,
     passed: usize,
@@ -132,11 +140,18 @@ impl Report {
         }
     }
 
-    pub fn activity(&mut self, label: &str, schedule: &str, last: &str, ok: bool) {
-        if self.width >= TABLE_WIDTH {
-            self.check(label, ok, &format!("{schedule:<21}{last:>19}"));
+    pub fn activity(&mut self, label: &str, schedule: &str, last: &str, activity: Activity) {
+        let wide = self.width >= TABLE_WIDTH;
+        let value = if wide {
+            format!("{schedule:<21}{last:>19}")
         } else {
-            self.check(label, ok, "");
+            String::new()
+        };
+        match activity {
+            Activity::Late => self.warn(label, &value),
+            _ => self.check(label, activity == Activity::Recent, &value),
+        }
+        if !wide {
             self.row("", "muted", schedule, last);
         }
     }

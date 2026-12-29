@@ -88,7 +88,10 @@ def schedule(status, host, now):
             continue
         days = (now.date() - stamp.date()).days
         day = {0: "Today", 1: "Yesterday"}.get(days, stamp.date().isoformat())
-        result[key].update(time=f"{day} {stamp:%H:%M:%S}", recent=recent)
+        result[key].update(
+            time=f"{day} {stamp:%H:%M:%S}", recent=recent,
+            within_day=now - timedelta(days=1) <= stamp <= now,
+        )
     return result
 
 
