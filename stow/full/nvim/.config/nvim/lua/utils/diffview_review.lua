@@ -3499,7 +3499,12 @@ function M.setup()
 				pending_refresh[view] = nil
 				if not vim.api.nvim_tabpage_is_valid(view.tabpage) then return end
 				if pending.startup then M.apply_highlights() end
-				if current_view() ~= view then return end
+				if current_view() ~= view then
+					if pending.startup and vim.t.review_first_pass_owner == view.tabpage then
+						M.start_agent_reply_polling(repo_context(view))
+					end
+					return
+				end
 				M.refresh_visible()
 				if view.review_after_only then
 					balance_diff_panes()

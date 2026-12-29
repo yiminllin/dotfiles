@@ -16,7 +16,7 @@ td
 
 ## 2. Daily workflow
 
-Start with the **Guide**. Select a change to preview the code on both sides.
+New reviews open in **Scrollview**. Use the **Guide** to preview changes on both sides.
 
 ```text
 ╭─ Review  /  file.rs ───────────────────────────────────────────────────╮

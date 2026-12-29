@@ -77,7 +77,7 @@ for _, value in ipairs({ "first", "second", "third" }) do
   assert(require("utils.diffview_review_lsp").matching_path({ root = root, revision = head, path = "a.lua" }))
   assert(git("-C", root, "diff", "--cached") == "")
   if value == "first" then
-    assert(vim.wait(1000, function() return dock == "guide" end))
+    assert(vim.wait(1000, function() return dock == "scrollview" end))
     assert(#requests() == 0)
     vim.fn.mkdir(dir .. "/guide-replies", "p")
     write("review-service", { cwd = root, updated_at = os.time() * 1000 })

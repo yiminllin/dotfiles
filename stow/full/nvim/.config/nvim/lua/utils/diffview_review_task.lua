@@ -56,7 +56,7 @@ local function stack()
   return parents
 end
 
-local function open_diff(ctx, mode, saved)
+local function open_diff(ctx, saved)
   review.set_active_guide_context(ctx)
   local args = { "--imply-local=false", ctx.diffview_rev_arg }
   if ctx.repo_key == "FlightSystems" then vim.list_extend(args, { "--", ".", ":!notes", ":!.pi/skills" }) end
@@ -67,15 +67,13 @@ local function open_diff(ctx, mode, saved)
   view.review_session = saved
   local location = saved.location
   if location then view.options.selected_file = location.path end
-  if mode or location then
-    local event = (location or mode == "guide") and "file_open_post" or "files_updated"
-    view.emitter:once(
-      event,
-      vim.schedule_wrap(function()
-        if lib.get_current_view() == view then session.restore(view, location, mode) end
-      end)
-    )
-  end
+  local event = location and "file_open_post" or "files_updated"
+  view.emitter:once(
+    event,
+    vim.schedule_wrap(function()
+      if lib.get_current_view() == view then session.restore(view, location, "scrollview") end
+    end)
+  )
   return view
 end
 
@@ -146,7 +144,7 @@ local function show(name, parent)
   for _, hunk in ipairs(catalog.hunks) do
     hunk.patch = nil
   end
-  local view = open_diff(ctx, ctx.auto_guide and "guide", saved)
+  local view = open_diff(ctx, saved)
   if view then
     if waiting_buf and vim.api.nvim_buf_is_valid(waiting_buf) then vim.api.nvim_buf_delete(waiting_buf, {}) end
     waiting_buf = nil
@@ -244,7 +242,7 @@ function M.open()
     assert(ctx.repo == root and git("rev-parse", "HEAD") == ctx.head_oid, "PR checkout changed; reopen from TD")
     pr_stack(ctx, vim.json.decode(vim.env.TD_REVIEW_STACK or "[]"))
     vim.env.TD_REVIEW_STACK = nil
-    open_diff(ctx, "scrollview")
+    open_diff(ctx)
     M.prepare_lsp(ctx)
     return
   end
