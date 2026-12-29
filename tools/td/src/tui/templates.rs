@@ -318,12 +318,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
             _ => None,
         };
         if let Some(index) = selected {
-            let mut quick = QuickAdd::new(Template::ALL[index]);
-            if app.board.is_some() && quick.form.cadence.is_none() {
-                quick.form.state = app.board_state();
-                quick.initial_form.state = quick.form.state;
-            }
-            app.quick_add = Some(quick);
+            app.quick_add = Some(QuickAdd::new(Template::ALL[index]));
             app.mode = Mode::QuickAdd;
         }
         return Ok(());
@@ -965,20 +960,16 @@ mod tests {
     }
 
     #[test]
-    fn board_template_saves_in_the_focused_empty_column() {
-        // SETUP: Focus Doing before any task exists.
+    fn board_template_defaults_to_backlog_from_doing() {
         let dir = tempdir().unwrap();
         let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
         app.toggle_board();
         super::super::handle_key(&mut app, KeyCode::Right).unwrap();
-        // TEST: Save the template without choosing a state.
         enter(&mut app, 'c', "Test the command palette");
+        assert_eq!(app.quick_add.as_ref().unwrap().form.state, TaskState::None);
         run_command(&mut app, ":wq");
-        // VERIFY: The new task inherits the focused column.
-        assert_eq!(
-            app.selected_task().unwrap().task.state,
-            TaskState::InProgress
-        );
+        let tasks = load_tasks(&app.path).unwrap();
+        assert_eq!(tasks.values().next().unwrap().state, TaskState::None);
     }
 
     #[test]

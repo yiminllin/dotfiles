@@ -231,8 +231,8 @@ to reveal category choices.
 - Press `d` to dim or restore a live session. Dimmed rows show `󰒲`. Full cards
   show the actual status and `󰒲 DIM`. Idle time never dims a session.
   To link an existing session, press `C`, select Session ID, and press `Enter`.
-- On Board, `a` and non-recurring `A` templates default to the selected
-  column. On Table they default to Backlog. Merge opens Table.
+- On Board and Table, `a` and non-recurring `A` templates default to Backlog.
+  Use Table to see Backlog tasks. Merge opens Table.
 
 ## TUI keys
 

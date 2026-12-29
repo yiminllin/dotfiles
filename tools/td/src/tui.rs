@@ -1976,7 +1976,6 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             };
             app.form.values[1] = app.project.unwrap_or_default().to_string();
             if app.board.is_some() {
-                app.form.state = app.board_state();
                 if let Some(category) = app.work_category {
                     app.form.work.category = category;
                 }
@@ -3259,7 +3258,7 @@ mod tests {
         };
         key(&mut app, ' ');
         key(&mut app, 'a');
-        assert_eq!(app.form.state, TaskState::Next);
+        app.form.state = TaskState::Next;
         app.form.title = "Check sync".into();
         app.form.values[0] = "Check the timing".into();
         app.form.work.prs = "12345".into();
@@ -3274,7 +3273,7 @@ mod tests {
         // VERIFY: The task in Next is untouched.
         assert_eq!(fs::read(&path).unwrap(), saved);
         key(&mut app, 'a');
-        assert_eq!(app.form.state, TaskState::InProgress);
+        app.form.state = TaskState::InProgress;
         app.form.title = "Instrument tests".into();
         write_and_quit(&mut app);
         key(&mut app, 'h');
@@ -3304,6 +3303,20 @@ mod tests {
         assert_eq!(app.selected_task().unwrap().task.id, id);
         key(&mut app, 'e');
         assert!(matches!(app.mode, Mode::Form(Some(task)) if task == id));
+    }
+
+    #[test]
+    fn board_add_defaults_to_backlog_from_doing() {
+        let dir = tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        app.toggle_board();
+        handle_key(&mut app, KeyCode::Right).unwrap();
+        handle_key(&mut app, KeyCode::Char('a')).unwrap();
+        assert_eq!(app.form.state, TaskState::None);
+        app.form.title = "Check sync".into();
+        write_and_quit(&mut app);
+        let tasks = load_tasks(&app.path).unwrap();
+        assert_eq!(tasks.values().next().unwrap().state, TaskState::None);
     }
 
     #[test]

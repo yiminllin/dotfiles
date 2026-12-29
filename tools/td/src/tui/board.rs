@@ -289,10 +289,6 @@ impl App {
         self.follow_selection(id);
     }
 
-    pub(super) fn board_state(&self) -> TaskState {
-        COLUMNS[self.board_column(&self.visible_tasks())]
-    }
-
     fn board_column(&self, tasks: &[&TaskView]) -> usize {
         let state = self
             .board
