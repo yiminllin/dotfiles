@@ -3,8 +3,9 @@
 ## Automatic trigger
 
 `dotfiles sync` converts `compaction.triggerPercent` (60% in this repo) to native
-`compaction.modelOverrides` using Pi's installed and cached catalog. Sync again when the
-catalog changes. Models outside the catalog use Pi's fallback threshold.
+`compaction.modelOverrides` using Pi's installed and cached catalog and the installed
+Claude Bridge extension. Sync again after installing Claude Bridge or changing its context
+window settings. Models without an override use Pi's fallback threshold.
 
 Pi triggers compaction just above the threshold. Large tool batches can overshoot it.
 The reserve sets the trigger, not the summary length. Pi uses the model's output limit

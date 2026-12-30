@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [, , pi, agent] = process.argv;
+process.env.PI_CODING_AGENT_DIR = agent;
 let root = dirname(realpathSync(pi));
 while (!existsSync(join(root, "dist/core/model-runtime.js"))) {
   const parent = dirname(root);
@@ -27,6 +28,21 @@ const runtime = await ModelRuntime.create({
   modelsStore,
   allowModelNetwork: false,
 });
+
+// The bridge declares its context windows when Pi loads the extension.
+const bridge = join(agent, "npm", "node_modules", "pi-claude-bridge");
+const manifestPath = join(bridge, "package.json");
+if (existsSync(manifestPath)) {
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const { loadExtensions } = await load("extensions/loader");
+  const entries = manifest.pi.extensions.map((entry) => join(bridge, entry));
+  const { errors, runtime: extensions } = await loadExtensions(entries, process.cwd());
+  for (const { path, error } of errors) console.error(`Cannot load ${path}: ${error}`);
+  for (const { name, config } of extensions.pendingProviderRegistrations) {
+    runtime.registerProvider(name, config);
+  }
+}
+
 const windows = runtime.getModels()
   .filter(({ contextWindow }) => Number.isSafeInteger(contextWindow) && contextWindow > 0)
   .map(({ provider, id, contextWindow }) => [`${provider}/${id}`, contextWindow]);
