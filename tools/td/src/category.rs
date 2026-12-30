@@ -69,6 +69,7 @@ pub(crate) fn options(project: &str) -> &'static [Category] {
                     C::new("gildnug", "gildnug", 'g'),
                     C::new("fallowstead", "fallowstead", 'f'),
                     C::new("yimin.page", "yimin.page", 'y'),
+                    C::new("duck101", "duck101", 'd'),
                     UNCAT,
                 ]
             }
