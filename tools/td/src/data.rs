@@ -66,6 +66,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         improve_category: Option<crate::improve::ImproveCategory>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<bool>,
     },
     TaskAgentLinked {
@@ -152,6 +154,8 @@ pub struct Task {
     pub agent_host: Option<String>,
     pub work: crate::work::WorkDetails,
     pub improve_category: crate::improve::ImproveCategory,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub categories: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cadence: Option<Cadence>,
     #[serde(skip)]
@@ -676,6 +680,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                     agent_host: None,
                     work: crate::work::WorkDetails::default(),
                     improve_category: crate::improve::ImproveCategory::default(),
+                    categories: BTreeMap::new(),
                     cadence: *cadence,
                     waiting_until: None,
                 },
@@ -689,6 +694,7 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
             estimate,
             work,
             improve_category,
+            category,
             pinned,
             ..
         } => {
@@ -708,6 +714,11 @@ fn apply_event(tasks: &mut BTreeMap<Uuid, Task>, envelope: &EventEnvelope) {
                 }
                 if let Some(category) = improve_category {
                     task.improve_category = *category;
+                }
+                if let Some(category) = category {
+                    if let Some(project) = &task.project {
+                        task.categories.insert(project.clone(), category.clone());
+                    }
                 }
                 if let Some(pinned) = pinned {
                     task.pinned = *pinned;

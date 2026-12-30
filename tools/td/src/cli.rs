@@ -300,6 +300,7 @@ pub fn run() -> Result<()> {
                     blocked: None,
                     work,
                     improve_category: None,
+                    category: None,
                     pinned: None,
                 },
             )

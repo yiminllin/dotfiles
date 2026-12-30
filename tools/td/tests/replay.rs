@@ -33,6 +33,7 @@ fn replays_create_update_done_delete_order() {
                 blocked: Some(true),
                 work: None,
                 improve_category: None,
+                category: None,
                 pinned: None,
             },
         ),

@@ -46,70 +46,35 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
         .bg(paper_color("selection", accent()))
         .add_modifier(Modifier::BOLD);
-    const TAB_WIDTH: usize = 12;
-    let category = |index, label: &str, selected| {
+    let tab = |label: String, selected| {
         let style = if selected {
             selected_tab
         } else {
             Style::default().add_modifier(Modifier::DIM)
         };
-        let label = if choosing_category {
-            format!("{index} {label}")
-        } else {
-            label.to_owned()
-        };
-        Span::styled(format!("{label:<TAB_WIDTH$}"), style)
+        Span::styled(label, style)
     };
-    let tabs: Vec<_> = match app.project {
-        Some("work") => std::iter::once(None)
-            .chain(WorkCategory::ALL.into_iter().map(Some))
-            .enumerate()
-            .map(|(i, value)| {
-                let label = match value {
-                    Some(WorkCategory::Design) => "Design",
-                    Some(WorkCategory::Administrative) => "Admin",
-                    Some(WorkCategory::Uncategorized) => "Uncat",
-                    _ => value.map_or("All", WorkCategory::label),
-                };
-                category(i, label, app.work_category == value)
-            })
-            .collect(),
-        Some("improve") => std::iter::once(None)
-            .chain(ImproveCategory::ALL.into_iter().map(Some))
-            .enumerate()
-            .map(|(i, value)| {
-                category(
-                    i,
-                    match value {
-                        Some(ImproveCategory::Uncategorized) => "Uncat",
-                        _ => value.map_or("All", ImproveCategory::label),
-                    },
-                    app.improve_category == value,
-                )
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let tabs = if choosing_category { tabs } else { Vec::new() };
-    let tabs_per_row = ((usize::from(frame.area().width) + 1) / (TAB_WIDTH + 1)).max(1);
-    let tab_lines: Vec<_> = tabs
-        .chunks(tabs_per_row)
-        .map(|tabs| {
-            Line::from(
-                tabs.iter()
-                    .cloned()
-                    .enumerate()
-                    .flat_map(|(index, tab)| {
-                        (index > 0)
-                            .then(|| Span::raw(" "))
-                            .into_iter()
-                            .chain(std::iter::once(tab))
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let tab_height = (tab_lines.len() as u16).min(frame.area().height.saturating_sub(7));
+    let mut tab_lines = Vec::new();
+    if choosing_category {
+        let tabs = std::iter::once(tab("[0] All".into(), app.category_filter.is_none())).chain(
+            category::options(app.project.unwrap_or_default())
+                .iter()
+                .map(|choice| tab(choice.hint(), app.category_filter == Some(*choice))),
+        );
+        let mut line = Line::default();
+        for tab in tabs {
+            if line.width() > 0 {
+                if line.width() + 2 + tab.width() > usize::from(frame.area().width) {
+                    tab_lines.push(std::mem::take(&mut line));
+                } else {
+                    line.push_span("  ");
+                }
+            }
+            line.push_span(tab);
+        }
+        tab_lines.push(line);
+    }
+    let tab_height = (tab_lines.len() as u16).min(frame.area().height.saturating_sub(4));
     let footer_lines = if searching {
         vec![Line::from("Enter apply · Esc cancel")]
     } else if merging {
@@ -143,10 +108,7 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
             scope = format!("{} {host}  {scope}", agent::host_icon(host));
         }
     }
-    let category = app
-        .work_category
-        .map(WorkCategory::label)
-        .or_else(|| app.improve_category.map(ImproveCategory::label));
+    let category = app.category_filter.map(|choice| choice.label);
     if app.board.is_some() {
         board::draw(frame, app, header, body, scope, category);
         if searching {
@@ -1271,16 +1233,16 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            for (index, category) in WorkCategory::ALL.into_iter().enumerate() {
-                let label = format!("[{}] {}", index + 1, category.label());
+            for choice in category::options("work") {
+                let label = choice.hint();
                 assert!(text.contains(&label), "missing {label}");
             }
             assert!(text.contains("Decide later"));
         }
         app.form.state = TaskState::Waiting;
-        for (shortcut, category) in ('1'..='5').zip(WorkCategory::ALL) {
-            handle_key(&mut app, KeyCode::Char(shortcut)).unwrap();
-            assert_eq!(app.form.work.category, category);
+        for choice in category::options("work") {
+            handle_key(&mut app, KeyCode::Char(choice.key)).unwrap();
+            assert_eq!(app.form.category(), *choice);
             assert_eq!(app.form.state, TaskState::Waiting);
             let mut terminal = Terminal::new(TestBackend::new(45, 8)).unwrap();
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
@@ -1290,7 +1252,7 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            assert!(text.contains(&format!("[{shortcut}] {}", category.label())));
+            assert!(text.contains(&choice.hint()));
             assert!(buffer.content.iter().any(|cell| cell.symbol() == "●"
                 && cell.fg == Color::Rgb(85, 100, 102)
                 && cell.bg == Color::Rgb(253, 246, 227)
@@ -1388,7 +1350,7 @@ mod tests {
             app.form.values = [title.into(), "work".into()];
             save_form(&mut app, None).unwrap();
         }
-        app.work_category = Some(WorkCategory::Review);
+        app.category_filter = category::find("work", "review");
         app.selected = 0;
         let id = app.selected_task().unwrap().task.id;
         let expected = app.selected_task().unwrap().task.work.clone();
@@ -2126,9 +2088,9 @@ mod tests {
             app.form.values[0] = format!("New task from view {view}");
             save_form(&mut app, None).unwrap();
             if view == '0' {
-                assert_eq!(app.work_category, None);
+                assert_eq!(app.category_filter, None);
             } else {
-                assert_eq!(app.work_category, Some(WorkCategory::Uncategorized));
+                assert_eq!(app.category_filter, category::find("work", "uncategorized"));
                 assert_eq!(
                     app.selected_task().unwrap().task.description,
                     format!("New task from view {view}")
@@ -2201,16 +2163,17 @@ mod tests {
             .content
             .chunks(32)
             .skip(1)
-            .take(3)
+            .take(4)
             .map(|row| row.iter().map(|cell| cell.symbol()).collect())
             .collect();
         for label in [
-            "0 All",
-            "1 Features",
-            "2 Reviews",
-            "3 Design",
-            "4 Admin",
-            "5 Uncat",
+            "[0] All",
+            "[F]eatures",
+            "[R]eviews",
+            "[D]esign",
+            "[L]earning",
+            "[A]dministrative",
+            "[U]ncategorized",
         ] {
             assert!(
                 tabs.iter().any(|line| line.contains(label)),
@@ -2220,12 +2183,15 @@ mod tests {
         let (y, x) = tabs
             .iter()
             .enumerate()
-            .find_map(|(row, line)| line.find("4 Admin").map(|col| (row + 1, col)))
+            .find_map(|(row, line)| line.find("[A]dministrative").map(|col| (row + 1, col)))
             .unwrap();
         assert_eq!(buffer[(x as u16, y as u16)].bg, accent());
         assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
         assert_eq!(app.project, Some("work"));
-        assert_eq!(app.work_category, Some(WorkCategory::Administrative));
+        assert_eq!(
+            app.category_filter,
+            category::find("work", "administrative")
+        );
         handle_key(&mut app, KeyCode::Char('j')).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         assert_eq!(
@@ -2300,7 +2266,8 @@ mod tests {
             Some(WorkCategory::Feature),
             Some(WorkCategory::Review),
         ] {
-            app.work_category = category;
+            app.category_filter = category
+                .map(|value| category::selected("work", None, value, ImproveCategory::default()));
             let mut expected = Vec::new();
             for label in ["done", "in progress", "next", "no state", "waiting"] {
                 for value in [WorkCategory::Feature, WorkCategory::Review] {
@@ -2350,10 +2317,10 @@ mod tests {
                     .count(),
                 16
             );
-            ["P", "󰔟", "󰓦", "󰏤", "", "0", "1", "2", "3", "4", "5"].map(|symbol| {
-                let row = u16::from(symbol.as_bytes()[0].is_ascii_digit());
+            assert_eq!(buffer[(0, 1)].symbol(), "[");
+            ["P", "󰔟", "󰓦", "󰏤", ""].map(|symbol| {
                 (0..100)
-                    .find(|&x| buffer[(x, row)].symbol() == symbol)
+                    .find(|&x| buffer[(x, 0)].symbol() == symbol)
                     .unwrap()
             })
         };

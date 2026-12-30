@@ -200,8 +200,8 @@ TD opens Board for pending tasks in Next, Doing, and On hold. If none
 qualify or the focused task is outside these columns, it opens Table. Press
 `Space` to switch layouts. Both layouts keep the project,
 category, search, and the selected task when visible.
-Table includes the backlog and completed tasks. Use `f` in Work or Improve
-to reveal category choices.
+Table includes the backlog and completed tasks. Use `f` in Work, Improve, Code,
+Read, or Open source to reveal category shortcuts.
 
 - Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
   vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
@@ -316,7 +316,7 @@ Improve tasks default to Uncategorized.
 Templates with a Title field start there. Press Tab then `i` to type or paste a description.
 PR, Jira, and reading templates start at their required reference. Multiline pasted descriptions stay intact. In Description insert mode, Enter adds a line. In single-line Title, PR, and Jira fields, Enter advances instead. Tab advances without saving; Shift-Tab moves back. Enter on Useful links opens the editor; Tab
 accepts the current link and moves to State. Choose a state with its bracketed letter or the arrows.
-Choose a category with the displayed number or the arrows. Text fields support the same Vim keys.
+Choose a category with the bracketed key or the arrows. Text fields support the same Vim keys.
 Esc leaves insert mode, then `:wq` and Enter save. `:q!` and Enter discard.
 Esc in normal/select mode cancels, with confirmation for unsaved changes.
 Ctrl-S does not save.
@@ -342,26 +342,25 @@ Neither waits for title lookup.
 Saving opens the template's project/category and clears the text filter so the
 new task is visible. Use ordinary `e` afterward to change any other field.
 
-### Improve categories
+### Project categories
 
-Use `p`, then `i` to open Improve. In Improve and Work, press `f` to reveal the category numbers. Press a number to apply the filter or Esc to cancel.
+Press `f`, then the bracketed key to filter. For example, `fs` selects
+`[S]im` in Read. Press `f0` for All, `fu` for Uncategorized, or Esc to cancel.
 
-- `f0` / `f1` / `f2` / `f3` / `f4` / `f5` / `f6`: All / td / nvim / agents / terminal / system / Uncategorized
-- Add or edit an Improve task to choose Category with `1`–`6` or arrows.
-- In Table, Tab / Shift-Tab cycle task views within the selected category; `/` filters descriptions.
+- Work: Features, Reviews, Design, Learning, Administrative
+- Improve: dotfiles, td, nvim, kitty, tmux, fish, review, pi, system
+- Code: your repositories. Use Uncategorized for tasks without a repository.
+- Read: topics first, then languages. Keep reading and note-taking tasks together by topic.
+- Open source: Neovim, Pi, CLI Tools, Interest. Put the upstream repo in the task title or link.
 
-Board adds start in the focused category. Table adds start Uncategorized;
-saving switches the filter to the new task's category.
-Changing projects preserves saved category metadata. Improve categories are separate
-from Work categories and do not affect sorting. `td show` and `td list --json` include
-`improve_category`; category editing is currently TUI-only, like Work metadata.
-Old events need no rewrite: category changes append update events.
+Board adds start in the focused category. Table adds start Uncategorized.
+Changing projects preserves saved category metadata. `td show` and `td list --json`
+include explicit choices in `categories`. Category edits append events without rewriting history.
 
 ### Work dashboard (draft)
 
 Use `p`, then `w` to open Work in either layout.
 
-- `f0` / `f1` / `f2` / `f3` / `f4` / `f5`: All / Features / Reviews / Design and learning / Administrative / Uncategorized
 - `a` / `e`: add / edit; Board adds use the focused category and column.
 - `A`: quick-add from a template with a preset category
 - `r`: refresh the selected task's PR and document titles in the background
@@ -417,9 +416,7 @@ directory to keep test titles separate from your normal cache.
 
 ### Task fields
 
-Add, Edit, Merge, and Quick Add open in centered panels that stay in place as you move between fields. Long descriptions scroll inside their field. Enter a Title, a Description, or both. Description forms start in Description; press Shift-Tab to reach Title. Existing tasks keep their descriptions and start with no title. Work and Improve offer their own category choices. Other projects and tasks without a project show Uncategorized. Work and Improve tasks default to Uncategorized,
-even from a focused category view. Use arrows, `j` / `k`, or Space for category
-and state. Use the displayed number for a category. Use `s` / `n` / `i` / `w` for state. Tab moves between fields. Enter on **Useful links** opens the reference editor.
+Add, Edit, Merge, and Quick Add open in centered panels that stay in place as you move between fields. Long descriptions scroll inside their field. Enter a Title, a Description, or both. Description forms start in Description; press Shift-Tab to reach Title. Existing tasks keep their descriptions and start with no title. Use the bracketed key or arrows for categories. Use arrows, `j` / `k`, or Space for state. Use `s` / `n` / `i` / `w` for state. Tab moves between fields. Enter on **Useful links** opens the reference editor.
 
 - Paste URLs, Jira keys such as `FSW-12345`, or PR numbers such as `#123`.
   A bare number means a FlightSystems PR. Spaces, commas, and newlines separate entries.
