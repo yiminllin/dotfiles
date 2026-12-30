@@ -1,4 +1,5 @@
 pub mod agent;
+mod category;
 pub mod cli;
 pub mod data;
 #[path = "../../../stow/shared/paper/icons.rs"]

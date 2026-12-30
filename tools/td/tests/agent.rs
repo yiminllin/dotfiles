@@ -85,6 +85,7 @@ fn done_only_removes_safe_managed_review_worktrees() {
                     state: None,
                     blocked: None,
                     improve_category: None,
+                    category: None,
                     pinned: None,
                     work: Some(td::work::WorkDetails {
                         category: td::work::WorkCategory::Review,
@@ -483,6 +484,7 @@ echo '{"number":42,"url":"https://github.com/example/repo/pull/42","baseRefName"
                 state: None,
                 blocked: None,
                 improve_category: None,
+                category: None,
                 pinned: None,
                 work: Some(td::work::WorkDetails {
                     category: td::work::WorkCategory::Review,

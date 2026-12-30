@@ -622,19 +622,11 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
     if dim {
         meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
     }
-    let category = match project {
-        "work"
-            if app.work_category.is_none() && task.work.category != WorkCategory::Uncategorized =>
-        {
-            task.work.category.label()
-        }
-        "improve"
-            if app.improve_category.is_none()
-                && task.improve_category != ImproveCategory::Uncategorized =>
-        {
-            task.improve_category.label()
-        }
-        _ => "",
+    let choice = category::for_task(task);
+    let category = if app.category_filter.is_none() && choice.id != "uncategorized" {
+        choice.label
+    } else {
+        ""
     };
     let all_projects = app.project.is_none();
     let name = if all_projects {

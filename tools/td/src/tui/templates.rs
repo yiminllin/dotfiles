@@ -510,10 +510,8 @@ fn finish(app: &mut App, template: Template, mut form: Form, title: Option<Strin
     let project = template.project();
     app.select_project(Some(project));
     app.filter.clear();
-    match project {
-        "improve" => app.improve_category = Some(form.improve_category),
-        "work" => app.work_category = Some(form.work.category),
-        _ => {}
+    if category::options(project).len() > 1 {
+        app.category_filter = Some(form.category());
     }
     app.form = form;
     save_form(app, None)?;
@@ -637,7 +635,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         let (label, value) = match field {
             LINKS_FIELD => (UiField::Links, "Enter to manage"),
             STATE_FIELD => (UiField::State, state_name(state)),
-            CATEGORY_FIELD => (UiField::Category, quick.form.category().label()),
+            CATEGORY_FIELD => (UiField::Category, quick.form.category().label),
             CADENCE_FIELD => (UiField::Cadence, quick.form.cadence.unwrap().label()),
             _ => unreachable!(),
         };
@@ -670,8 +668,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             lines.extend(
                 categories
                     .iter()
-                    .enumerate()
-                    .map(|(index, &category)| form_category_choice(index, category, selected)),
+                    .map(|&category| form_category_choice(category, selected)),
             );
             categories.iter().position(|&category| category == selected)
         }
@@ -1258,13 +1255,7 @@ mod tests {
                         CATEGORY_FIELD => {
                             let form = &app.quick_add.as_ref().unwrap().form;
                             let category = form.category();
-                            let choice = form
-                                .categories()
-                                .iter()
-                                .position(|&value| value == category)
-                                .unwrap()
-                                + 1;
-                            assert!(text.contains(&format!("● [{choice}] {}", category.label())));
+                            assert!(text.contains(&format!("● {}", category.hint())));
                         }
                         _ => {}
                     }
@@ -1339,10 +1330,9 @@ mod tests {
             .unwrap();
         let rendered = text(&terminal);
         assert!(rendered.contains(">   Category:     │ td"));
-        assert!(rendered.contains("● [1] td"));
-        for category in ImproveCategory::ALL {
-            assert!(rendered.contains(category.label()));
-        }
+        assert!(rendered.contains("● [t]d"));
+        assert!(rendered.contains("[d]otfiles"));
+        assert!(rendered.contains("[n]vim"));
         assert!(load_tasks(&app.path).unwrap().is_empty());
     }
 }

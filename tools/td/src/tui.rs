@@ -26,10 +26,12 @@ use crate::data::{
     TaskView,
 };
 
+use crate::category::{self, Category};
 use crate::icons::icon;
 use crate::improve::ImproveCategory;
 use crate::state::TaskState;
 use crate::work::{WorkCategory, WorkDetails};
+use std::collections::BTreeMap;
 
 mod agent;
 mod board;
@@ -168,8 +170,7 @@ struct App {
     dotfiles_behind: usize,
     filter: String,
     project: Option<&'static str>,
-    work_category: Option<WorkCategory>,
-    improve_category: Option<ImproveCategory>,
+    category_filter: Option<Category>,
     state_selected: usize,
     project_selected: usize,
     input: String,
@@ -196,7 +197,6 @@ const PROJECTS: &[&str] = &[
     "improve",
     "work",
     "code",
-    "note",
     "read",
     "opensource",
     "recurring",
@@ -215,34 +215,6 @@ const TASK_FIELDS: [UiField; 6] = [
     UiField::Category,
     UiField::Title,
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Category {
-    Work(WorkCategory),
-    Improve(ImproveCategory),
-    Uncategorized,
-}
-
-impl Category {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Work(category) => category.label(),
-            Self::Improve(category) => category.label(),
-            Self::Uncategorized => "Uncategorized",
-        }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::Work(WorkCategory::Feature) => "Build, fix or investigate",
-            Self::Work(WorkCategory::Review) => "Review PRs or design docs; track replies",
-            Self::Work(WorkCategory::Design) => "Explore ideas or learn",
-            Self::Work(WorkCategory::Administrative) => "Tickets, messages, housekeeping",
-            Self::Work(WorkCategory::Uncategorized) => "Decide later",
-            _ => "",
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 enum UiField {
@@ -411,6 +383,7 @@ struct Form {
     motions: TextMotions,
     work: WorkDetails,
     improve_category: ImproveCategory,
+    categories: BTreeMap<String, String>,
     cadence: Option<crate::data::Cadence>,
     references: Option<references::ReferenceEditor>,
 }
@@ -422,7 +395,8 @@ impl Form {
             || self.state != initial.state
             || self.cadence != initial.cadence
             || self.work != initial.work
-            || (self.values[1] == "improve" && self.improve_category != initial.improve_category)
+            || self.improve_category != initial.improve_category
+            || self.category() != initial.category()
     }
 
     fn options(&self) -> &[&str] {
@@ -432,30 +406,31 @@ impl Form {
         }
     }
 
-    fn categories(&self) -> Vec<Category> {
-        match self.values[PROJECT_FIELD].as_str() {
-            "work" => WorkCategory::ALL.into_iter().map(Category::Work).collect(),
-            "improve" => ImproveCategory::ALL
-                .into_iter()
-                .map(Category::Improve)
-                .collect(),
-            _ => vec![Category::Uncategorized],
-        }
+    fn categories(&self) -> &'static [Category] {
+        category::options(&self.values[PROJECT_FIELD])
     }
 
     fn category(&self) -> Category {
-        match self.values[PROJECT_FIELD].as_str() {
-            "work" => Category::Work(self.work.category),
-            "improve" => Category::Improve(self.improve_category),
-            _ => Category::Uncategorized,
-        }
+        let project = &self.values[PROJECT_FIELD];
+        category::selected(
+            project,
+            self.categories.get(project),
+            self.work.category,
+            self.improve_category,
+        )
     }
 
     fn set_category(&mut self, category: Category) {
-        match category {
-            Category::Work(value) => self.work.category = value,
-            Category::Improve(value) => self.improve_category = value,
-            Category::Uncategorized => {}
+        let project = &self.values[PROJECT_FIELD];
+        if self.categories().len() == 1 || self.category() == category {
+            return;
+        }
+        self.categories
+            .insert(project.clone(), category.id.to_string());
+        match project.as_str() {
+            "work" => self.work.category = category::legacy_work(category.id),
+            "improve" => self.improve_category = category::legacy_improve(category.id),
+            _ => {}
         }
     }
     fn focus(&mut self, active: usize) {
@@ -519,9 +494,11 @@ impl Form {
 
     fn handle_choice_key(&mut self, key: KeyCode) {
         match key {
-            KeyCode::Char(ch @ '1'..='9') if self.active == CATEGORY_FIELD => {
-                if let Some(category) = self.categories().get((ch as u8 - b'1') as usize).copied() {
-                    self.set_category(category);
+            KeyCode::Char(ch) if self.active == CATEGORY_FIELD => {
+                if let Some(choice) = category::shortcut(&self.values[PROJECT_FIELD], ch) {
+                    self.set_category(choice);
+                } else if matches!(ch, 'j' | 'k' | ' ') {
+                    self.choose(ch != 'k');
                 }
             }
             KeyCode::Down if self.active == PROJECT_FIELD => self.choose(true),
@@ -970,8 +947,7 @@ impl App {
             dotfiles_behind: 0,
             filter: String::new(),
             project: None,
-            work_category: None,
-            improve_category: None,
+            category_filter: None,
             state_selected: 0,
             project_selected: 0,
             input: String::new(),
@@ -1100,14 +1076,9 @@ impl App {
                         && self.project.is_none_or(|project| {
                             view.task.project.as_deref().unwrap_or_default() == project
                         })
-                        && (self.project != Some("improve")
-                            || self
-                                .improve_category
-                                .is_none_or(|category| view.task.improve_category == category))
-                        && (self.project != Some("work")
-                            || self
-                                .work_category
-                                .is_none_or(|category| view.task.work.category == category))
+                        && self
+                            .category_filter
+                            .is_none_or(|choice| category::for_task(&view.task) == choice)
                         && (view
                             .task
                             .title
@@ -1195,8 +1166,7 @@ impl App {
             None
         };
         self.project = project;
-        self.work_category = None;
-        self.improve_category = None;
+        self.category_filter = None;
         self.mode = Mode::Normal;
         self.focus_dashboard_start();
         if selected.is_some() {
@@ -1858,6 +1828,18 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         Mode::Normal => {}
     }
 
+    if list_prefix == Some('f') {
+        if let KeyCode::Char(ch) = key {
+            if ch == '0' {
+                app.category_filter = None;
+                app.reset_selection();
+            } else if let Some(choice) = category::shortcut(app.project.unwrap_or_default(), ch) {
+                app.category_filter = Some(choice);
+                app.reset_selection();
+            }
+        }
+        return Ok(false);
+    }
     if app.board.is_some() && app.board_key(key, move_count.max(1), list_prefix)? {
         return Ok(false);
     }
@@ -1870,25 +1852,8 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
         app.selected_line = 0;
     }
     match key {
-        KeyCode::Char('f') if matches!(app.project, Some("work" | "improve")) => {
+        KeyCode::Char('f') if category::options(app.project.unwrap_or_default()).len() > 1 => {
             app.list_prefix = Some('f');
-        }
-        KeyCode::Char(ch @ '0'..='6')
-            if list_prefix == Some('f') && app.project == Some("improve") =>
-        {
-            app.improve_category = ch
-                .to_digit(10)
-                .and_then(|index| index.checked_sub(1))
-                .map(|index| ImproveCategory::ALL[index as usize]);
-            app.reset_selection();
-        }
-        KeyCode::Char(ch @ '0'..='5')
-            if list_prefix == Some('f') && app.project == Some("work") =>
-        {
-            app.work_category = (ch as usize - '0' as usize)
-                .checked_sub(1)
-                .map(|index| WorkCategory::ALL[index]);
-            app.reset_selection();
         }
         KeyCode::Char('s') if app.selected_task().is_some() => open_state_picker(app),
         KeyCode::Char('S') => cycle_state(app)?,
@@ -1906,6 +1871,7 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                         blocked: None,
                         work: None,
                         improve_category: None,
+                        category: None,
                         pinned: Some(!view.task.pinned),
                     },
                 )?;
@@ -1932,7 +1898,6 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
                 .unwrap_or(1)
                 .saturating_sub(1);
         }
-        KeyCode::Esc if list_prefix == Some('f') => {}
         KeyCode::Esc if !app.filter.is_empty() => {
             app.filter.clear();
             app.reset_selection();
@@ -1976,11 +1941,8 @@ fn handle_key(app: &mut App, key: KeyCode) -> Result<bool> {
             };
             app.form.values[1] = app.project.unwrap_or_default().to_string();
             if app.board.is_some() {
-                if let Some(category) = app.work_category {
-                    app.form.work.category = category;
-                }
-                if let Some(category) = app.improve_category {
-                    app.form.improve_category = category;
+                if let Some(category) = app.category_filter {
+                    app.form.set_category(category);
                 }
             }
             app.initial_form = app.form.clone();
@@ -2068,6 +2030,7 @@ fn open_task_form(app: &mut App, id: Uuid) {
             cadence: task.cadence,
             work: task.work.clone(),
             improve_category: task.improve_category,
+            categories: task.categories.clone(),
             ..Form::default()
         };
         app.initial_form = app.form.clone();
@@ -2086,6 +2049,7 @@ fn work_update(work: WorkDetails) -> Event {
         blocked: None,
         work: Some(work),
         improve_category: None,
+        category: None,
         pinned: None,
     }
 }
@@ -2113,6 +2077,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     work.jira = hyperlinks::normalize_jira(&work.jira);
     work.prs = hyperlinks::normalize_prs(&work.prs);
     let save_details = is_work || work != app.initial_form.work;
+    let category = app.form.categories.get(&project).cloned();
     let event = if id.is_some() {
         Event::TaskUpdated {
             description: Some(description),
@@ -2125,6 +2090,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
             blocked: None,
             work: save_details.then(|| work.clone()),
             improve_category: is_improve.then_some(app.form.improve_category),
+            category: category.clone(),
             pinned: None,
         }
     } else {
@@ -2145,7 +2111,7 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     if id.is_none() && (save_details || work != WorkDetails::default()) {
         events.push(new_envelope(task_id, "tui", work_update(work))?);
     }
-    if id.is_none() && is_improve {
+    if id.is_none() && (is_improve || category.is_some()) {
         events.push(new_envelope(
             task_id,
             "tui",
@@ -2158,7 +2124,8 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
                 state: None,
                 blocked: None,
                 work: None,
-                improve_category: Some(app.form.improve_category),
+                improve_category: is_improve.then_some(app.form.improve_category),
+                category,
                 pinned: None,
             },
         )?);
@@ -2170,21 +2137,14 @@ fn save_form(app: &mut App, id: Option<Uuid>) -> Result<()> {
     }
     append_events(&app.path, &events)?;
     app.merge_ids.clear();
-    let reveal_improve_category = id.is_none()
-        && is_improve
-        && app.project == Some("improve")
-        && app.improve_category.is_some();
-    if reveal_improve_category {
-        app.improve_category = Some(app.form.improve_category);
-        app.table_state = TableState::default();
-    }
-    let reveal_new_category = reveal_improve_category
-        || (id.is_none() && is_work && app.project == Some("work") && app.work_category.is_some());
+    let reveal_new_category = id.is_none()
+        && app.project == Some(app.form.values[PROJECT_FIELD].as_str())
+        && app.category_filter.is_some();
     if id.is_none() {
         app.view = DashboardView::Pending;
     }
-    if reveal_new_category && is_work {
-        app.work_category = Some(app.form.work.category);
+    if reveal_new_category {
+        app.category_filter = Some(app.form.category());
         app.table_state = TableState::default();
     }
     app.reload()?;
@@ -2249,6 +2209,7 @@ fn set_selected_state(app: &mut App, state: TaskState) -> Result<()> {
             blocked: None,
             work: None,
             improve_category: None,
+            category: None,
             pinned: None,
         };
         let mut events = Vec::new();
@@ -2914,11 +2875,7 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
                 continue;
             }
             frame.render_widget(
-                Paragraph::new(form_category_choice(
-                    choice,
-                    categories[choice],
-                    form.category(),
-                )),
+                Paragraph::new(form_category_choice(categories[choice], form.category())),
                 row,
             );
             continue;
@@ -2927,7 +2884,7 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
         let reference_labels;
         let value = match index {
             STATE_FIELD => state_name(form.state),
-            CATEGORY_FIELD => form.category().label(),
+            CATEGORY_FIELD => form.category().label,
             LINKS_FIELD => {
                 reference_labels = references::summary(&form.work);
                 if reference_labels.is_empty() {
@@ -3063,25 +3020,29 @@ fn form_field_line(
     Line::from(spans)
 }
 
-fn form_category_choice(index: usize, category: Category, selected: Category) -> Line<'static> {
+fn form_category_choice(category: Category, selected: Category) -> Line<'static> {
     let marker = if category == selected {
         icon("navigation", "chosen")
     } else {
         " "
     };
     let style = form_option_style(category == selected);
-    let label = category.label();
-    let mut spans = vec![Span::styled(format!("    {marker} "), style)];
-    spans.extend(choice_label(
-        &format!("{label:<17} "),
-        (b'1' + index as u8) as char,
-        style,
-    ));
-    spans.push(Span::styled(
-        category.description(),
-        Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
-    ));
-    Line::from(spans)
+    let description = match category.label {
+        "Features" => "Build, fix or investigate",
+        "Reviews" => "Review PRs or design docs",
+        "Design" => "Explore or plan a change",
+        "Learning" => "Understand a topic or system",
+        "Administrative" => "Tickets, messages, housekeeping",
+        "Uncategorized" => "Decide later",
+        _ => "",
+    };
+    Line::from(vec![
+        Span::styled(format!("    {marker} {:<18}", category.hint()), style),
+        Span::styled(
+            description,
+            Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
+        ),
+    ])
 }
 
 fn form_option_style(selected: bool) -> Style {
@@ -3340,7 +3301,8 @@ mod tests {
         }
         let id = app.selected_task().unwrap().task.id;
         handle_key(&mut app, KeyCode::Char('e')).unwrap();
-        app.form.improve_category = ImproveCategory::Td;
+        app.form
+            .set_category(category::find("improve", "td").unwrap());
         write_and_quit(&mut app);
         handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('1')).unwrap();
@@ -3378,13 +3340,11 @@ mod tests {
         assert!(!screen.contains("Proj"));
         app.select_project(Some("work"));
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
-        assert_eq!(app.form.categories().len(), WorkCategory::ALL.len());
+        assert_eq!(app.form.categories().len(), category::options("work").len());
         app.form.values[1] = "code".into();
         app.form.focus(CATEGORY_FIELD);
-        for key in [KeyCode::Char('2'), KeyCode::Down, KeyCode::Char('1')] {
-            handle_key(&mut app, key).unwrap();
-            assert_eq!(app.form.category().label(), "Uncategorized");
-        }
+        handle_key(&mut app, KeyCode::Char('y')).unwrap();
+        assert_eq!(app.form.category().id, "yimin.page");
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let screen: String = terminal
             .backend()
@@ -3393,7 +3353,17 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("[1] Uncategorized"));
+        assert!(screen.contains("[y]imin.page"));
+        app.form.values[0] = "Update personal site".into();
+        write_and_quit(&mut app);
+        app.select_project(Some("code"));
+        for ch in ['f', 'y'] {
+            handle_key(&mut app, KeyCode::Char(ch)).unwrap();
+        }
+        assert_eq!(
+            app.selected_task().unwrap().task.description,
+            "Update personal site"
+        );
     }
 
     #[test]
@@ -3436,7 +3406,10 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('a')).unwrap();
         app.form.values[0] = "New uncategorized task".into();
         save_form(&mut app, None).unwrap();
-        assert_eq!(app.improve_category, Some(ImproveCategory::Uncategorized));
+        assert_eq!(
+            app.category_filter,
+            category::find("improve", "uncategorized")
+        );
         assert_eq!(app.visible_tasks().len(), 2);
         handle_key(&mut app, KeyCode::Char('e')).unwrap();
         app.form.active = CATEGORY_FIELD;
@@ -3450,16 +3423,16 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(!screen.contains("Category: number"));
-        assert!(screen.contains("[6] Uncategorized"));
+        assert!(screen.contains("[U]ncategorized"));
         handle_key(&mut app, KeyCode::Right).unwrap();
-        assert_eq!(app.form.improve_category, ImproveCategory::Td);
+        assert_eq!(app.form.category().id, "dotfiles");
         assert!(app.form.has_changes(&app.initial_form));
         handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::ConfirmDiscard(_)));
         handle_key(&mut app, KeyCode::Char('y')).unwrap();
         handle_key(&mut app, KeyCode::Char('f')).unwrap();
         handle_key(&mut app, KeyCode::Char('0')).unwrap();
-        assert_eq!(app.improve_category, None);
+        assert_eq!(app.category_filter, None);
     }
 
     #[test]
