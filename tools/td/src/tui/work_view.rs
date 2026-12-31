@@ -1118,7 +1118,8 @@ mod tests {
         app.tasks.last_mut().unwrap().task.state = TaskState::Next;
         app.open_linked_task("linked-session");
         app.toggle_board();
-        assert_eq!(app.project, Some("work"));
+        assert_eq!(app.project, None);
+        assert_eq!(app.category_filter, None);
         assert_eq!(app.selected_task().unwrap().task.id, id);
     }
 

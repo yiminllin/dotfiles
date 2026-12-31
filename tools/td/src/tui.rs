@@ -988,15 +988,7 @@ impl App {
             return;
         };
         let status = task.status;
-        let project = if board::eligible(task) {
-            PROJECTS
-                .iter()
-                .copied()
-                .find(|&p| Some(p) == task.project.as_deref())
-        } else {
-            None
-        };
-        self.select_project(project);
+        self.select_project(None);
         self.view = DashboardView::from_status(status);
         self.selected = self
             .visible_tasks()
