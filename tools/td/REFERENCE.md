@@ -206,6 +206,7 @@ Read, or Open source to reveal category shortcuts.
 - Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
   vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
 - Doing always shows Local, Remote and Inactive, including zero counts.
+  Only the focused task shows its project and category badge. Other-host tasks are dimmed when not focused.
 - At 128 columns or wider, Doing takes half the width and pairs active cards within each section.
   The colored rail matches the agent status. The border shows selection.
   Next and On hold use compact rows except for pins and expanded tasks.
@@ -577,7 +578,8 @@ and run `./td/target/debug/td`, or reinstall with `cargo install --path ./td --l
 
 ## tmux popup
 
-Prefix + `t` opens Desk at 85% of the terminal width. Board fits the tallest
+Prefix + `t` opens Desk at 85% of the terminal width with no project or category filter.
+If the current pane or window links to a task, Desk selects it. Board fits the tallest
 column plus two spare lines, normally between 40% and 75% of terminal height.
 Table opens at 75%. The popup keeps its opening height until you close it,
 including when you switch layouts with Space. Press `q` from the task list

@@ -298,9 +298,9 @@ class AgentPopupTests(unittest.TestCase):
                 tmux("set-option", "-wut", agent_pane, "@td_review_task")
                 send(b"\x02t")
                 wait_for(b"Board")
-                self.assertNotIn(b"All projects", b"".join(chunks))
+                wait_for(b"All projects")
                 send(b"C")
-                wait_for(b"review-123")  # Desk selected the launched task from its window tag.
+                wait_for(b"review-123")  # Desk still selects the linked task.
                 tmux("display-popup", "-C")
                 tmux("set-option", "-wt", agent_pane, "@td_review_task", task)
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_run_state", "RUN")
@@ -319,6 +319,7 @@ class AgentPopupTests(unittest.TestCase):
                 chunks.clear()
                 # TEST: Open the compact board.
                 send(b"\x02t")
+                wait_for(b"All projects")
                 # VERIFY: Only the current milestone shows; subtasks do not count.
                 wait_for(b"Trace active work")
                 wait_for(b"1/3")

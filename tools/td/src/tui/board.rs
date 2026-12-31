@@ -582,7 +582,7 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
         .title
         .as_deref()
         .unwrap_or_else(|| task.description.trim().lines().next().unwrap_or_default());
-    let label = if project.is_empty() || icon == project {
+    let label = if task.state == TaskState::InProgress || project.is_empty() || icon == project {
         title.to_owned()
     } else {
         format!("{icon} {title}")
@@ -606,7 +606,14 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
     line
 }
 
-fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) -> Card {
+fn card(
+    app: &App,
+    task: &Task,
+    width: usize,
+    selected: bool,
+    expanded: bool,
+    agent: Agent<'_>,
+) -> Card {
     let project = task.project.as_deref().unwrap_or_default();
     let dim = matches!(agent, Agent::Live(session) if session.dimmed);
     let mut lines = Vec::new();
@@ -629,7 +636,10 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
         ""
     };
     let all_projects = app.project.is_none();
-    let name = if all_projects {
+    let doing = task.state == TaskState::InProgress;
+    let name = if doing && !selected {
+        ""
+    } else if all_projects {
         project_name(project)
     } else {
         category
@@ -643,7 +653,12 @@ fn card(app: &App, task: &Task, width: usize, expanded: bool, agent: Agent<'_>) 
         };
         if all_projects && !category.is_empty() {
             let both = format!("{label} / {category}");
-            if meta.width() + Line::from(both.as_str()).width() + 3 <= width {
+            let available = if doing {
+                width
+            } else {
+                width.saturating_sub(meta.width() + 1)
+            };
+            if Line::from(both.as_str()).width() + 2 <= available {
                 label = both;
             }
         }
@@ -1016,14 +1031,21 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let agent = app.board_sessions.runtime(task);
                 let selected = index == app.selected && board.empty.is_none();
                 let inactive = agent.compact_marker().is_some();
-                let side = wide && state != TaskState::InProgress;
-                if (inactive || side) && !task.is_pinned_pending() && !(selected && expanded) {
+                let doing = state == TaskState::InProgress;
+                let side = wide && !doing;
+                if (inactive || side)
+                    && !task.is_pinned_pending()
+                    && !(selected && (expanded || doing))
+                {
                     if selected {
                         focus = Some((end, 1));
                         arrow = Some(end);
                     }
                     heights[index] = 1;
-                    let line = compact_task(task, agent, area.width as usize - 2);
+                    let mut line = compact_task(task, agent, area.width as usize - 2);
+                    if doing && task.remote_agent().is_some() {
+                        line = line.dim();
+                    }
                     rows.push((end, *area, line, selected, false));
                     end += 1;
                     gap = true;
@@ -1033,7 +1055,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let cell = if in_grid { lanes[lane] } else { *area };
                 let rail = (!inactive && cell.width >= 7).then(|| agent.status().1);
                 let width = cell.width as usize - 2 - 2 * usize::from(rail.is_some());
-                let card = card(app, task, width, selected && expanded, agent);
+                let card = card(app, task, width, selected, selected && expanded, agent);
                 cards.push((index, cell, card, selected, rail));
             }
             let Some(height) = cards.iter().map(|(_, _, c, _, _)| c.lines.len()).max() else {
@@ -1053,6 +1075,9 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                     outlines.push((cell, start, height, muted));
                 }
                 let indent = 2 * usize::from(rail.is_some());
+                let dim_remote = state == TaskState::InProgress
+                    && !selected
+                    && tasks[index].task.remote_agent().is_some();
                 targets.extend(
                     card.links
                         .into_iter()
@@ -1062,6 +1087,9 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 for (i, mut line) in card.lines.into_iter().enumerate() {
                     if let Some(color) = rail {
                         line.spans.insert(0, "▌ ".fg(color));
+                    }
+                    if dim_remote {
+                        line = line.dim();
                     }
                     rows.push((start + i, cell, line, selected, card.dim));
                 }
@@ -1170,6 +1198,80 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
     board.grid = wide;
     board.offsets = offsets;
     tallest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn doing_shows_only_the_focused_tag_and_dims_unfocused_remote_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().join("events.jsonl")).unwrap();
+        for title in ["Alpha task", "Beta task"] {
+            app.form.values = [title.into(), "work".into()];
+            app.form.state = TaskState::InProgress;
+            save_form(&mut app, None).unwrap();
+        }
+        let beta = &mut app
+            .tasks
+            .iter_mut()
+            .find(|view| view.task.description == "Beta task")
+            .unwrap()
+            .task;
+        beta.work.category = crate::work::WorkCategory::Review;
+        beta.agent = Some(crate::agent::AgentSession {
+            session_id: "remote-session".into(),
+            worktree: dir.path().into(),
+            name: String::new(),
+        });
+        let host = if crate::data::local_host() == Some("other") {
+            "remote"
+        } else {
+            "other"
+        };
+        beta.agent_host = Some(host.into());
+        let beta = beta.id;
+        app.board_sessions.remote.hosts.insert(
+            host.into(),
+            HashMap::from([(
+                "remote-session".into(),
+                Remote {
+                    state: "RUN".into(),
+                    pin: Vec::new(),
+                },
+            )]),
+        );
+        app.toggle_board();
+        let mut terminal = Terminal::new(TestBackend::new(150, 25)).unwrap();
+        for focus_remote in [false, true] {
+            app.selected = app
+                .visible_tasks()
+                .iter()
+                .position(|view| (view.task.id == beta) == focus_remote)
+                .unwrap();
+            terminal
+                .draw(|frame| {
+                    layout_columns(&mut app, frame.area(), Some(frame));
+                })
+                .unwrap();
+            let screen = terminal.backend().buffer();
+            let labels = screen
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert_eq!(labels.matches("Work").count(), 1);
+            assert_eq!(labels.contains("Reviews"), focus_remote);
+            let remote_title = screen
+                .content()
+                .iter()
+                .find(|cell| cell.symbol() == "B")
+                .unwrap();
+            assert_eq!(remote_title.modifier.contains(Modifier::DIM), !focus_remote);
+        }
+    }
 }
 
 fn draw_outlines(frame: &mut Frame, offset: usize, outlines: Vec<(Rect, usize, usize, Color)>) {
