@@ -36,7 +36,8 @@ impl Sessions {
 
     pub(super) fn cell(&self, task: &crate::data::Task) -> Cell<'static> {
         if let Some(host) = task.remote_agent() {
-            return Cell::from(format!("{} ·", host_icon(host)))
+            let lock = icon("status", "read_only");
+            return Cell::from(format!("{} {lock}", host_icon(host)))
                 .style(Style::default().fg(paper_color("muted", Color::DarkGray)));
         }
         let (label, color) = match &task.agent {

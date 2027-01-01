@@ -45,6 +45,8 @@ pub(super) struct Board {
     pub(super) empty: Option<TaskState>,
     pub(super) offsets: [usize; 3],
     grid: bool,
+    // First rendered line of each task, before scrolling its column.
+    card_starts: Vec<usize>,
     pub(super) expanded: Option<Uuid>,
     // Live progress changes every second; only snapshot the order on entry or r.
     order: Option<HashMap<String, Rank>>,
@@ -310,7 +312,46 @@ impl App {
         } else if !down && self.selected_line > 0 {
             self.selected_line = self.selected_line.saturating_sub(step);
         } else {
-            self.move_card(0, if down { 1 } else { -1 });
+            let tasks = self.visible_tasks();
+            let column = self.board_column(&tasks);
+            let board = self.board.as_ref().unwrap();
+            let rows = self.board_rows(
+                &tasks,
+                COLUMNS[column],
+                board.grid,
+                board.expanded.is_some(),
+            );
+            let Some(row) = rows.iter().position(|row| row.contains(&self.selected)) else {
+                return;
+            };
+            let Some(&start) = board.card_starts.get(self.selected) else {
+                return;
+            };
+            let line = start + self.selected_line;
+            let dest = if down {
+                let target = line + step;
+                (row + 1..rows.len())
+                    .find(|&i| board.card_starts[rows[i][0]] >= target)
+                    .unwrap_or(rows.len() - 1)
+            } else {
+                let target = line.saturating_sub(step);
+                (0..row)
+                    .rev()
+                    .find(|&i| board.card_starts[rows[i][0]] <= target)
+                    .unwrap_or(0)
+            };
+            if dest != row {
+                let lane = usize::from(rows[row].get(1) == Some(&self.selected));
+                self.selected = rows[dest][lane.min(rows[dest].len() - 1)];
+                self.selected_line = 0;
+                let board = self.board.as_mut().unwrap();
+                board.expanded = None;
+                board.offsets[column] = if down {
+                    board.offsets[column] + step
+                } else {
+                    board.offsets[column].saturating_sub(step)
+                };
+            }
         }
     }
 
@@ -576,22 +617,10 @@ impl Agent<'_> {
 }
 
 fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
-    let project = task.project.as_deref().unwrap_or_default();
-    let icon = project_entry(project);
     let title = task
         .title
         .as_deref()
         .unwrap_or_else(|| task.description.trim().lines().next().unwrap_or_default());
-    let label = if task.state == TaskState::InProgress || project.is_empty() || icon == project {
-        title.to_owned()
-    } else {
-        format!("{icon} {title}")
-    };
-    let (status, color, _) = agent.status();
-    let label = match &task.agent_host {
-        Some(host) => format!("{} {label}", agent::host_icon(host)),
-        None => label,
-    };
     // Doing also has faded remote cards, so inactive tasks go one step lighter there.
     let disabled = if task.state == TaskState::InProgress {
         paper_color("border_strong", Color::Gray)
@@ -599,15 +628,27 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
         paper_color("disabled", Color::DarkGray)
     };
     let (marker, fg) = match agent.compact_marker() {
-        Some(symbol) => (symbol.fg(disabled), disabled),
-        None => (
-            status.chars().next().unwrap().to_string().bold().fg(color),
-            paper_color("ink", Color::Reset),
-        ),
+        Some(symbol) => (Span::raw(symbol), disabled),
+        None => {
+            let (status, color, _) = agent.status();
+            (
+                status.chars().next().unwrap().to_string().bold().fg(color),
+                paper_color("ink", Color::Reset),
+            )
+        }
     };
-    let mut line = work_view::compact_line(&label, width.saturating_sub(4)).fg(fg);
+    let lock = task
+        .remote_agent()
+        .map_or(" ", |_| icon("status", "read_only"));
+    let mut line = Line::raw(" ").fg(fg);
+    for span in [marker, Span::raw(lock)] {
+        let padding = 2usize.saturating_sub(span.width());
+        line.push_span(span);
+        line.push_span(" ".repeat(padding));
+    }
+    let title_width = width.saturating_sub(line.width() + 1);
     line.spans
-        .splice(..0, [Span::raw(" "), marker, Span::raw(" ")]);
+        .extend(work_view::compact_line(title, title_width).spans);
     line
 }
 
@@ -625,7 +666,12 @@ fn card(
     let quiet = task.state == TaskState::InProgress && !selected;
     let mut lines = Vec::new();
     let (label, _, style) = agent.status();
-    let mut meta = Line::from(Span::styled(format!("{label:<10}"), style));
+    let status = if task.remote_agent().is_some() {
+        format!("{} {label:<10}", icon("status", "read_only"))
+    } else {
+        format!("{label:<10}")
+    };
+    let mut meta = Line::from(Span::styled(status, style));
     if dim {
         meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
     }
@@ -978,6 +1024,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
     };
     let areas = Layout::horizontal(widths).spacing(1).split(area);
     let mut heights = vec![0; tasks.len()];
+    let mut card_starts = vec![0; tasks.len()];
     let mut links = Vec::new();
     let mut offsets = board.offsets;
     let page = usize::from(area.height - 2);
@@ -1045,6 +1092,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let side = wide && state != TaskState::InProgress;
                 if (inactive || side) && !task.is_pinned_pending() && !selected {
                     heights[index] = 1;
+                    card_starts[index] = end;
                     let line = compact_task(task, agent, area.width as usize - 2);
                     rows.push((end, *area, line, false, false));
                     end += 1;
@@ -1065,6 +1113,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
             let start = end + usize::from(gap);
             for (index, cell, mut card, selected, pinned, rail) in cards {
                 heights[index] = height.saturating_sub(page) + 1;
+                card_starts[index] = start;
                 if selected {
                     focus = Some((start, height));
                 }
@@ -1187,6 +1236,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
         board.expanded = None;
     }
     board.grid = wide;
+    board.card_starts = card_starts;
     board.offsets = offsets;
     tallest
 }

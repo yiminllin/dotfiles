@@ -23,6 +23,7 @@
     "needs_input": "",
     "blocked": "",
     "conflict": "",
+    "read_only": "",
     "failed": "",
     "cancelled": "",
     "online": "●",

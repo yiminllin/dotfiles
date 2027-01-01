@@ -86,10 +86,10 @@ in the current terminal, including inside the td popup; it does not open a neste
 popup, invoke sessionizer, or create workspace windows.
 
 The log containing the latest link identifies the agent's host. The dashboard
-shows the current host and uses monochrome work/home icons. A dot marks a
-remote link whose host does not report status. A linked task is read-only on other machines.
-Desk and the CLI tell you which host to use. Unlink the agent on that host
-to make the task editable everywhere again.
+shows the current host and uses monochrome work/home icons. A lock (``) in
+Board or Table marks a task linked on another host. Press `e` to see which host
+can edit it. Unlink the agent there to make the task editable everywhere again.
+On compact Board cards, a dot means TD has no status for the remote session.
 
 Board uses the same status badges and layout for local and remote agents.
 It checks local sessions about once a second and reads remote agents from the
