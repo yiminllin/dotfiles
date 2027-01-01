@@ -45,6 +45,8 @@ pub(super) struct Board {
     pub(super) empty: Option<TaskState>,
     pub(super) offsets: [usize; 3],
     grid: bool,
+    // First rendered line of each task, before scrolling its column.
+    card_starts: Vec<usize>,
     pub(super) expanded: Option<Uuid>,
     // Live progress changes every second; only snapshot the order on entry or r.
     order: Option<HashMap<String, Rank>>,
@@ -310,7 +312,46 @@ impl App {
         } else if !down && self.selected_line > 0 {
             self.selected_line = self.selected_line.saturating_sub(step);
         } else {
-            self.move_card(0, if down { 1 } else { -1 });
+            let tasks = self.visible_tasks();
+            let column = self.board_column(&tasks);
+            let board = self.board.as_ref().unwrap();
+            let rows = self.board_rows(
+                &tasks,
+                COLUMNS[column],
+                board.grid,
+                board.expanded.is_some(),
+            );
+            let Some(row) = rows.iter().position(|row| row.contains(&self.selected)) else {
+                return;
+            };
+            let Some(&start) = board.card_starts.get(self.selected) else {
+                return;
+            };
+            let line = start + self.selected_line;
+            let dest = if down {
+                let target = line + step;
+                (row + 1..rows.len())
+                    .find(|&i| board.card_starts[rows[i][0]] >= target)
+                    .unwrap_or(rows.len() - 1)
+            } else {
+                let target = line.saturating_sub(step);
+                (0..row)
+                    .rev()
+                    .find(|&i| board.card_starts[rows[i][0]] <= target)
+                    .unwrap_or(0)
+            };
+            if dest != row {
+                let lane = usize::from(rows[row].get(1) == Some(&self.selected));
+                self.selected = rows[dest][lane.min(rows[dest].len() - 1)];
+                self.selected_line = 0;
+                let board = self.board.as_mut().unwrap();
+                board.expanded = None;
+                board.offsets[column] = if down {
+                    board.offsets[column] + step
+                } else {
+                    board.offsets[column].saturating_sub(step)
+                };
+            }
         }
     }
 
@@ -983,6 +1024,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
     };
     let areas = Layout::horizontal(widths).spacing(1).split(area);
     let mut heights = vec![0; tasks.len()];
+    let mut card_starts = vec![0; tasks.len()];
     let mut links = Vec::new();
     let mut offsets = board.offsets;
     let page = usize::from(area.height - 2);
@@ -1050,6 +1092,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let side = wide && state != TaskState::InProgress;
                 if (inactive || side) && !task.is_pinned_pending() && !selected {
                     heights[index] = 1;
+                    card_starts[index] = end;
                     let line = compact_task(task, agent, area.width as usize - 2);
                     rows.push((end, *area, line, false, false));
                     end += 1;
@@ -1070,6 +1113,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
             let start = end + usize::from(gap);
             for (index, cell, mut card, selected, pinned, rail) in cards {
                 heights[index] = height.saturating_sub(page) + 1;
+                card_starts[index] = start;
                 if selected {
                     focus = Some((start, height));
                 }
@@ -1192,6 +1236,7 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
         board.expanded = None;
     }
     board.grid = wide;
+    board.card_starts = card_starts;
     board.offsets = offsets;
     tallest
 }
