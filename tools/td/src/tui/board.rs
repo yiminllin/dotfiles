@@ -592,7 +592,12 @@ fn compact_task(task: &Task, agent: Agent<'_>, width: usize) -> Line<'static> {
         Some(host) => format!("{} {label}", agent::host_icon(host)),
         None => label,
     };
-    let disabled = paper_color("disabled", Color::DarkGray);
+    // Doing also has faded remote cards, so inactive tasks go one step lighter there.
+    let disabled = if task.state == TaskState::InProgress {
+        paper_color("border_strong", Color::Gray)
+    } else {
+        paper_color("disabled", Color::DarkGray)
+    };
     let (marker, fg) = match agent.compact_marker() {
         Some(symbol) => (symbol.fg(disabled), disabled),
         None => (
@@ -616,18 +621,29 @@ fn card(
 ) -> Card {
     let project = task.project.as_deref().unwrap_or_default();
     let dim = matches!(agent, Agent::Live(session) if session.dimmed);
+    // Unfocused Doing cards show only what helps to choose the next task.
+    let quiet = task.state == TaskState::InProgress && !selected;
     let mut lines = Vec::new();
     let (label, _, style) = agent.status();
     let mut meta = Line::from(Span::styled(format!("{label:<10}"), style));
+    if dim {
+        meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
+    }
+    let muted = paper_color("muted", Color::DarkGray);
     if let Some(host) = task
         .agent_host
         .as_deref()
         .filter(|_| !matches!(agent, Agent::Remote(_)))
     {
-        meta.push_span(format!(" {}", agent::host_icon(host)));
-    }
-    if dim {
-        meta.push_span(format!(" {} DIM", icon("actions", "dimmed")).bold());
+        let blue = paper_color("blue", Color::Blue);
+        let (name, color) = match task.remote_agent() {
+            Some(_) => (host, muted),
+            None if quiet => ("", blue),
+            None => (host, blue),
+        };
+        let label = format!("{} {name}", agent::host_icon(host));
+        let label = work_view::compact_line(&label, width.saturating_sub(meta.width() + 1));
+        meta.push_span(format!(" {label}").fg(color));
     }
     let choice = category::for_task(task);
     let category = if app.category_filter.is_none() && choice.id != "uncategorized" {
@@ -635,40 +651,24 @@ fn card(
     } else {
         ""
     };
-    let all_projects = app.project.is_none();
-    let doing = task.state == TaskState::InProgress;
-    let name = if doing && !selected {
-        ""
-    } else if all_projects {
-        project_name(project)
-    } else {
-        category
+    let label = match (app.project.is_none(), category) {
+        _ if quiet => String::new(),
+        (true, "") => project_name(project).to_owned(),
+        (true, category) => format!("{} · {category}", project_name(project)),
+        (false, category) => category.to_owned(),
     };
-    if !name.is_empty() {
-        let icon = project_entry(project);
-        let mut label = if icon == project {
-            name.to_owned()
-        } else {
-            format!("{icon} {name}")
-        };
-        if all_projects && !category.is_empty() {
-            let both = format!("{label} / {category}");
-            let available = if doing {
-                width
-            } else {
-                width.saturating_sub(meta.width() + 1)
-            };
-            if Line::from(both.as_str()).width() + 2 <= available {
-                label = both;
-            }
-        }
-        let tag = Span::styled(format!(" {label} "), project_row_style(project));
-        if meta.width() + 1 + tag.width() > width {
-            lines.push(meta);
-            meta = Line::from(tag);
-        } else {
-            meta.push_span(" ");
+    let mut footer = None;
+    if !label.is_empty() {
+        // Right-align the tag beside the status, or below the title if it does not fit.
+        let tag = work_view::compact_line(&label, width);
+        let fits = meta.width() + 2 + tag.width() <= width;
+        let used = if fits { meta.width() } else { 0 };
+        let padding = " ".repeat(width - used - tag.width());
+        let tag = format!("{padding}{tag}").fg(muted);
+        if fits {
             meta.push_span(tag);
+        } else {
+            footer = Some(Line::from(tag));
         }
     }
     lines.push(meta);
@@ -692,6 +692,7 @@ fn card(
         *line = std::mem::take(line).bold();
     }
     lines.extend(text);
+    lines.extend(footer);
     let mut links = Vec::new();
     if expanded {
         for paragraph in body.trim().lines() {
@@ -707,10 +708,14 @@ fn card(
         }
         lines.extend(layout.lines);
     }
-    match agent {
-        Agent::Live(s) => append_progress(&mut lines, &s.pin, task, width, expanded),
-        Agent::Snapshot(s) => append_progress(&mut lines, &s.pin, task, width, expanded),
-        _ => (),
+    let progress = match agent {
+        Agent::Live(s) => Some((&s.pin, s.state)),
+        Agent::Snapshot(s) => Some((&s.pin, s.state.as_str())),
+        _ => None,
+    };
+    if let Some((pin, state)) = progress {
+        let count_only = quiet && state == "RUN";
+        append_progress(&mut lines, pin, task, width, expanded, count_only);
     }
     Card { lines, links, dim }
 }
@@ -764,6 +769,7 @@ fn append_progress(
     task: &Task,
     width: usize,
     expanded: bool,
+    count_only: bool,
 ) {
     let Some((goal, steps)) = pin.split_first() else {
         return;
@@ -788,6 +794,15 @@ fn append_progress(
             .filter(|line| line.state == Some(Done))
             .count();
         let total = milestones.count();
+        let count = format!("{done}/{total}");
+        let muted = paper_color("muted", Color::DarkGray);
+        if count_only && blocker.is_none() {
+            let remaining = width.saturating_sub(lines[0].width());
+            if total > 0 && remaining > count.len() {
+                lines[0].push_span(format!("{count:>remaining$}").fg(muted));
+            }
+            return;
+        }
         let finished = ProgressLine {
             text: "Done".into(),
             state: Some(Done),
@@ -799,7 +814,6 @@ fn append_progress(
             .or((total > 0).then_some(&finished))
             .or(show_goal.then_some(goal));
         if let Some(label) = label {
-            let count = format!("{done}/{total}");
             let show_count = total > 0 && width >= count.len() + 12;
             let label_width = if show_count {
                 width - count.len() - 2
@@ -809,9 +823,7 @@ fn append_progress(
             if let Some(mut line) = progress_lines(label, label_width, false).pop() {
                 if show_count {
                     let remaining = width - line.width();
-                    line.push_span(
-                        format!("{count:>remaining$}").fg(paper_color("muted", Color::DarkGray)),
-                    );
+                    line.push_span(format!("{count:>remaining$}").fg(muted));
                 }
                 lines.push(line);
             }
@@ -976,7 +988,6 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
         let mut rows = Vec::new();
         let mut targets = Vec::new();
         let mut focus = None;
-        let mut arrow = None;
         let mut outlines = Vec::new();
         let column = app.board_rows(&tasks, state, grid, expanded);
         let total = column.iter().map(Vec::len).sum::<usize>();
@@ -1031,46 +1042,34 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                 let agent = app.board_sessions.runtime(task);
                 let selected = index == app.selected && board.empty.is_none();
                 let inactive = agent.compact_marker().is_some();
-                let doing = state == TaskState::InProgress;
-                let side = wide && !doing;
-                if (inactive || side)
-                    && !task.is_pinned_pending()
-                    && !(selected && (expanded || doing))
-                {
-                    if selected {
-                        focus = Some((end, 1));
-                        arrow = Some(end);
-                    }
+                let side = wide && state != TaskState::InProgress;
+                if (inactive || side) && !task.is_pinned_pending() && !selected {
                     heights[index] = 1;
-                    let mut line = compact_task(task, agent, area.width as usize - 2);
-                    if doing && task.remote_agent().is_some() {
-                        line = line.dim();
-                    }
-                    rows.push((end, *area, line, selected, false));
+                    let line = compact_task(task, agent, area.width as usize - 2);
+                    rows.push((end, *area, line, false, false));
                     end += 1;
                     gap = true;
                     continue;
                 }
                 let in_grid = grid && !side && !inactive && !(selected && expanded);
                 let cell = if in_grid { lanes[lane] } else { *area };
-                let rail = (!inactive && cell.width >= 7).then(|| agent.status().1);
+                let rail = (!inactive || selected).then(|| agent.status().1);
                 let width = cell.width as usize - 2 - 2 * usize::from(rail.is_some());
                 let card = card(app, task, width, selected, selected && expanded, agent);
-                cards.push((index, cell, card, selected, rail));
+                let pinned = task.is_pinned_pending() && !inactive;
+                cards.push((index, cell, card, selected, pinned, rail));
             }
-            let Some(height) = cards.iter().map(|(_, _, c, _, _)| c.lines.len()).max() else {
+            let Some(height) = cards.iter().map(|(_, _, c, ..)| c.lines.len()).max() else {
                 continue;
             };
             let start = end + usize::from(gap);
-            for (index, cell, mut card, selected, rail) in cards {
+            for (index, cell, mut card, selected, pinned, rail) in cards {
                 heights[index] = height.saturating_sub(page) + 1;
                 if selected {
                     focus = Some((start, height));
                 }
-                if tasks[index].task.is_pinned_pending() && rail.is_some() {
+                if pinned {
                     outlines.push((cell, start, height, paper_color("red", Color::Red)));
-                } else if selected && rail.is_none() {
-                    arrow = Some(start);
                 } else if selected {
                     outlines.push((cell, start, height, muted));
                 }
@@ -1084,12 +1083,15 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
                         .map(|(r, x, w, url)| (start + r, x + indent, w, url)),
                 );
                 card.lines.resize(height, Line::default());
+                if dim_remote {
+                    // Keep the status badge, the first span, in full color.
+                    let spans = card.lines.iter_mut().flat_map(|line| &mut line.spans);
+                    let faded = paper_color("disabled", Color::DarkGray);
+                    spans.skip(1).for_each(|span| span.style.fg = Some(faded));
+                }
                 for (i, mut line) in card.lines.into_iter().enumerate() {
                     if let Some(color) = rail {
                         line.spans.insert(0, "▌ ".fg(color));
-                    }
-                    if dim_remote {
-                        line = line.dim();
                     }
                     rows.push((start + i, cell, line, selected, card.dim));
                 }
@@ -1144,21 +1146,10 @@ fn layout_columns(app: &mut App, area: Rect, mut frame: Option<&mut Frame>) -> u
             let y = index - *offset;
             let row = Rect::new(cell.x, area.y + 2 + y as u16, cell.width, 1);
             if selected {
-                let background = if arrow.is_some() {
-                    "amber_wash"
-                } else {
-                    "surface"
-                };
                 frame.render_widget(
-                    Block::default().bg(paper_color(background, Color::Indexed(238))),
+                    Block::default().bg(paper_color("surface", Color::Indexed(238))),
                     row,
                 );
-                if arrow == Some(*offset + y) {
-                    frame.render_widget(
-                        icon("navigation", "selected").fg(paper_color("copper", Color::Yellow)),
-                        Rect::new(row.x, row.y, 1, 1),
-                    );
-                }
             }
             let content = Rect::new(row.x + 1, row.y, row.width - 2, 1);
             frame.render_widget(line, content);
@@ -1269,7 +1260,8 @@ mod tests {
                 .iter()
                 .find(|cell| cell.symbol() == "B")
                 .unwrap();
-            assert_eq!(remote_title.modifier.contains(Modifier::DIM), !focus_remote);
+            let faded = paper_color("disabled", Color::DarkGray);
+            assert_eq!(remote_title.fg == faded, !focus_remote);
         }
     }
 }

@@ -206,17 +206,18 @@ Read, or Open source to reveal category shortcuts.
 - Board: `h/l` or left/right arrows move between cards horizontally. `j/k` move
   vertically. Ctrl-H/Ctrl-L jump between Next, Doing, and On hold.
 - Doing always shows Local, Remote and Inactive, including zero counts.
-  Only the focused task shows its project and category badge. Other-host tasks are dimmed when not focused.
+  Only the focused task shows its project and category badge. Other-host tasks are gray when not focused.
+  Unfocused running cards show only the progress count, unless a step is blocked. Unfocused local cards show only the host icon.
 - At 128 columns or wider, Doing takes half the width and pairs active cards within each section.
   The colored rail matches the agent status. The border shows selection.
-  Next and On hold use compact rows except for pins and expanded tasks.
+  Next and On hold use compact rows except for pins and the focused task.
   Below 72 columns, only the focused stage is visible.
 - Each column sorts on entry and on `r`: Input → Error/Conflict → Idle → Running →
   Unknown → Offline → None → Dimmed. Within a group, recurring tasks come first,
   then pinned tasks, then other tasks in their usual order. Live updates do not
   move cards. Press `r` to re-sort without losing the selected task.
-- Offline, unlinked, and dimmed tasks stay on one line when selected. A copper
-  `❯` marks the selection. Press `L` for details. Pinned cards stay full-sized.
+- The focused task is a full card with a border in every column. Other offline,
+  unlinked, and dimmed tasks stay on one line. Press `L` for details. Pinned cards stay full-sized.
   Only active pins have a red outline.
 - If polling fails, `! STALE` marks the last known Pi status and progress.
   Dimming is unavailable until the next successful refresh.
