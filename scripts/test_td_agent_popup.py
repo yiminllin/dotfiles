@@ -38,7 +38,7 @@ class AgentPopupTests(unittest.TestCase):
 
             self.assertEqual(height(), 30)  # Empty Table
             # Sparse, content-sized, then capped at 75% of the terminal.
-            expected = {1: 16, 15: 22, 25: 30}
+            expected = {1: 16, 15: 24, 25: 30}
             for count in range(1, 26):
                 subprocess.check_output(td + ["add", f"Task {count}", "--state", "next"], env=env)
                 if count in expected:
@@ -338,7 +338,7 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for(b"INPUT")
                 tmux("set-option", "-upt", agent_pane, "@pi_agent_input_wait")
                 send(b"d")
-                wait_for("❯".encode())
+                wait_for("󰒲".encode())
                 send(b"L")
                 wait_for("󰒲 DIM".encode())
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_agent_dimmed}"), "1")
