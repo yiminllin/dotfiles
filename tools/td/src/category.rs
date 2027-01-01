@@ -12,6 +12,7 @@ impl Category {
         Self { id, label, key }
     }
 
+    #[cfg(test)]
     pub fn hint(self) -> String {
         let (index, letter) = self
             .label

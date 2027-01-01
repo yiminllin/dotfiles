@@ -432,7 +432,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     .areas(inner);
     for (index, (label, placeholder)) in [
         if form.create {
-            ("Repository", "Choose a repository (Esc, then C to attach)")
+            (
+                "Repository",
+                "Choose a repository ({Esc}, then {C} to attach)",
+            )
         } else {
             ("Worktree", "Choose an existing worktree")
         },
@@ -465,13 +468,12 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         if focused && !value.is_empty() {
             draw_input(frame, "", value, form.cursor, input);
         } else {
-            let text = if value.is_empty() { placeholder } else { value };
-            let style = if value.is_empty() {
-                Style::default().add_modifier(Modifier::DIM)
+            let text = if value.is_empty() {
+                shortcut_line(placeholder).style(Style::default().add_modifier(Modifier::DIM))
             } else {
-                Style::default()
+                Line::raw(value.as_str())
             };
-            frame.render_widget(Paragraph::new(text).style(style), input);
+            frame.render_widget(Paragraph::new(text), input);
             if focused && input.width > 0 {
                 frame.set_cursor_position((input.x, input.y));
             }
@@ -497,8 +499,15 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         ])),
         save,
     );
+    let error_message = if let Some(message) = form.error.strip_suffix(" Esc to close.") {
+        let mut line = shortcut_line(" {Esc} to close.");
+        line.spans.insert(0, Span::raw(message));
+        line
+    } else {
+        Line::raw(form.error.as_str())
+    };
     frame.render_widget(
-        Paragraph::new(form.error.as_str())
+        Paragraph::new(error_message)
             .style(Style::default().fg(paper_color("red", Color::Red)))
             .wrap(ratatui::widgets::Wrap { trim: true }),
         error,
@@ -516,7 +525,6 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
         None if app.review_cleanup.is_some() => " Done + remove worktree? ",
         None => " Mark Done? ",
     };
-    let key = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
     if let Some(cleanup) = &app.review_cleanup {
         let detail = if cleanup.untracked == 0 {
             "Remove the worktree. Keep branches and history.".to_owned()
@@ -530,14 +538,9 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
         if cleanup.bazel_output.is_some() {
             lines.push(Line::from("Also remove this worktree's Bazel outputs."));
         }
-        lines.push(Line::from(vec![
-            Span::styled("y", key),
-            Span::raw(" Remove · "),
-            Span::styled("k", key),
-            Span::raw(" Keep worktree · "),
-            Span::styled("Esc", key),
-            Span::raw(" Cancel"),
-        ]));
+        lines.push(shortcut_line(
+            "{y} Remove · {k} Keep worktree · {Esc} Cancel",
+        ));
         let width = 58;
         let height = lines.len() as u16 + if frame.area().width < width { 4 } else { 2 };
         let inner = sized_popup_panel(frame, title, width, height);
@@ -558,12 +561,7 @@ pub(super) fn draw_confirmation(frame: &mut Frame, app: &App, id: Uuid) {
     let inner = sized_popup_panel(frame, title, width, height);
     let lines = vec![
         work_view::compact_line(name, inner.width.into()),
-        Line::from(vec![
-            Span::styled("y", key),
-            Span::raw(" Confirm · "),
-            Span::styled("Esc", key),
-            Span::raw(" Cancel"),
-        ]),
+        shortcut_line("{y} Confirm · {Esc} Cancel"),
     ];
     frame.render_widget(
         Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),

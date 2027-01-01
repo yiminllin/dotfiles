@@ -535,19 +535,13 @@ fn draw_picker(frame: &mut Frame, selected: usize) {
         let style = if index == selected {
             Style::default()
                 .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
-                .bg(paper_color("selection", accent()))
+                .bg(paper_color("selection", Color::Rgb(250, 226, 191)))
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         };
         let mut label = vec![Span::styled(format!("{} ", template.icon()), style)];
-        let mut shortcut = choice_label(template.label(), template.shortcut(), style);
-        if index == selected {
-            for span in &mut shortcut {
-                span.style = style;
-            }
-        }
-        label.extend(shortcut);
+        label.extend(choice_label(template.label(), template.shortcut(), style));
         for (line, text) in [
             Line::from(label),
             Line::from(Span::styled(
@@ -675,9 +669,9 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         _ => None,
     };
     let message = if quick.is_saving() {
-        "Looking up title… · Esc back"
+        "Looking up title… · {Esc} back"
     } else if quick.confirm_discard {
-        "Discard changes? y discard · Esc keep editing"
+        "Discard changes? {y} discard · {Esc} keep editing"
     } else {
         ""
     };
@@ -724,7 +718,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
             .style(Style::default().fg(paper_color("red", Color::Red))),
         error,
     );
-    draw_popup_help(frame, message, help_area);
+    draw_popup_help(frame, shortcut_line(message), help_area);
 }
 
 fn cadence_shortcut(cadence: Cadence) -> char {
@@ -837,13 +831,11 @@ mod tests {
             terminal
                 .draw(|frame| super::super::draw(frame, &mut app))
                 .unwrap();
-            let text: String = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect();
+            let buffer = terminal.backend().buffer();
+            assert!(buffer.content.iter().any(|cell| cell.symbol() == "["
+                && cell.bg == paper_color("selection", Color::Rgb(250, 226, 191))
+                && cell.fg == choice_key_color()));
+            let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
             let label = match template {
                 Template::PrReview => "[P]R review",
                 Template::Improvement => "[I]mprovement",

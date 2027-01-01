@@ -2334,7 +2334,21 @@ fn focus_style() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-fn draw_popup_help(frame: &mut Frame, help: &str, area: Rect) {
+// Braces mark keys in UI copy. Do not pass user text to this helper.
+fn shortcut_line(text: &str) -> Line<'_> {
+    let mut line = Line::default();
+    for part in text.split_inclusive('}') {
+        if let Some((label, key)) = part.strip_suffix('}').and_then(|part| part.split_once('{')) {
+            line.push_span(label);
+            line.push_span(Span::styled(key, key_style(Style::default())));
+        } else {
+            line.push_span(part);
+        }
+    }
+    line
+}
+
+fn draw_popup_help(frame: &mut Frame, help: Line<'_>, area: Rect) {
     frame.render_widget(
         Paragraph::new(help)
             .style(Style::default().add_modifier(Modifier::DIM))
@@ -2364,7 +2378,7 @@ fn draw_picker_rows(frame: &mut Frame, lines: Vec<Line<'_>>, focus: Option<usize
 }
 
 fn draw_project_picker(frame: &mut Frame, app: &App) {
-    let help = "↑/↓ or j/k move · Enter apply · Esc cancel";
+    let help = shortcut_line("{↑/↓} or {j/k} move · {Enter} apply · {Esc} cancel");
     let lines: Vec<_> = std::iter::once(None)
         .chain(PROJECTS.iter().copied().map(Some))
         .enumerate()
@@ -2394,7 +2408,7 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
             Line::from(spans)
         })
         .collect();
-    let help_width = Line::from(help).width() as u16;
+    let help_width = help.width() as u16;
     let content_width = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
     let width = help_width.max(content_width) + 4; // Borders and horizontal padding.
     let footer_rows = if frame.area().width < help_width + 4 {
@@ -2418,7 +2432,7 @@ fn draw_project_picker(frame: &mut Frame, app: &App) {
 }
 
 fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
-    let help = "↑/↓ or j/k move · Enter open · Esc cancel";
+    let help = shortcut_line("{↑/↓} or {j/k} move · {Enter} open · {Esc} cancel");
     let notes_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("notes");
     let mut lines: Vec<_> = paths
         .iter()
@@ -2437,7 +2451,7 @@ fn draw_note_picker(frame: &mut Frame, paths: &[PathBuf], selected: usize) {
         .map(Line::width)
         .max()
         .unwrap_or(0)
-        .max(Line::from(help).width());
+        .max(help.width());
     let panel = sized_popup_panel(
         frame,
         " Open note in Neovim ",
@@ -2490,9 +2504,11 @@ fn draw(frame: &mut Frame, app: &mut App) {
                 if let Some(host) = app.selected_task().and_then(|v| v.task.remote_agent()) {
                     let area = sized_popup_panel(frame, " Read-only task ", 48, 5);
                     frame.render_widget(
-                        Paragraph::new(format!(
-                            "Open or change this task on {host}.\n\nEsc to close"
-                        ))
+                        Paragraph::new(vec![
+                            Line::raw(format!("Open or change this task on {host}.")),
+                            Line::default(),
+                            shortcut_line("{Esc} to close"),
+                        ])
                         .wrap(ratatui::widgets::Wrap { trim: true }),
                         area,
                     );
@@ -2745,7 +2761,11 @@ fn draw_form_command(frame: &mut Frame, title: &str, command: &str) {
     .areas(inner);
     let label = format!("{} Command: ", icon("navigation", "focused_field"));
     draw_input(frame, &label, command, command.len(), input);
-    draw_popup_help(frame, ":wq save · :q! discard · Esc back", help);
+    draw_popup_help(
+        frame,
+        shortcut_line("{:wq} save · {:q!} discard · {Esc} back"),
+        help,
+    );
 }
 
 const FORM_TEXT_ROWS: usize = 5;
@@ -2804,7 +2824,9 @@ fn draw_form(frame: &mut Frame, form: &Form, title: &str, discard: bool) {
     if discard {
         draw_popup_help(
             frame,
-            "Discard unsaved changes? y discard · n / Esc / Enter keep editing",
+            shortcut_line(
+                "Discard unsaved changes? {y} discard · {n} / {Esc} / {Enter} keep editing",
+            ),
             footer,
         );
     }
@@ -2943,11 +2965,19 @@ fn form_state_choice(choice: usize, selected: TaskState) -> Line<'static> {
     Line::from(spans)
 }
 
-fn choice_label(label: &str, key: char, style: Style) -> Vec<Span<'static>> {
-    let hint_style = style
-        .fg(accent())
+fn choice_key_color() -> Color {
+    paper_color("teal", Color::Rgb(5, 126, 90))
+}
+
+fn key_style(style: Style) -> Style {
+    style
+        .fg(choice_key_color())
         .add_modifier(Modifier::BOLD)
-        .remove_modifier(Modifier::DIM);
+        .remove_modifier(Modifier::DIM)
+}
+
+fn choice_label(label: &str, key: char, style: Style) -> Vec<Span<'static>> {
+    let hint_style = key_style(style);
     if let Some((offset, letter)) = label
         .char_indices()
         .find(|(_, letter)| letter.eq_ignore_ascii_case(&key))
@@ -3001,14 +3031,17 @@ fn form_field_line(
     if width >= 28 {
         spans.push(Span::styled("│ ", form_divider_color()));
     }
-    spans.push(Span::styled(
-        value.to_owned(),
-        if focused {
-            style.add_modifier(Modifier::BOLD)
-        } else {
-            style
-        },
-    ));
+    let value_style = if focused {
+        style.add_modifier(Modifier::BOLD)
+    } else {
+        style
+    };
+    if matches!(field, UiField::Links) && value == "Enter to manage" {
+        spans.push(Span::styled("Enter", key_style(value_style)));
+        spans.push(Span::styled(" to manage", value_style));
+    } else {
+        spans.push(Span::styled(value.to_owned(), value_style));
+    }
     Line::from(spans)
 }
 
@@ -3028,13 +3061,16 @@ fn form_category_choice(category: Category, selected: Category) -> Line<'static>
         "Uncategorized" => "Decide later",
         _ => "",
     };
-    Line::from(vec![
-        Span::styled(format!("    {marker} {:<18}", category.hint()), style),
-        Span::styled(
-            description,
-            Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
-        ),
-    ])
+    let mut spans = choice_label(
+        &format!("    {marker} {:<16}", category.label),
+        category.key,
+        style,
+    );
+    spans.push(Span::styled(
+        description,
+        Style::default().fg(paper_color("muted", Color::Rgb(140, 145, 145))),
+    ));
+    Line::from(spans)
 }
 
 fn form_option_style(selected: bool) -> Style {
@@ -5183,7 +5219,7 @@ mod tests {
         let text: String = improve.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("[I]mprove"));
         assert!(improve.iter().any(|cell| cell.symbol() == "I"
-            && cell.fg == accent()
+            && cell.fg == choice_key_color()
             && cell.modifier.contains(Modifier::BOLD)));
         handle_key(&mut app, KeyCode::Down).unwrap();
         assert_eq!(app.form.values[1], "work");
