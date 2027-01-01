@@ -14,7 +14,7 @@ export DIFFVIEW_PLUGIN="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/core
 [[ -d $DIFFVIEW_PLUGIN ]] || { echo 'Install diffview.nvim first.' >&2; exit 1; }
 export HOME="$preview" XDG_CONFIG_HOME="$preview/.config"
 unset XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME TD_REVIEW_CONTEXT TD_REVIEW_STACK
-export TD_LOCAL_REVIEW=1 TD_REVIEW_BIN="$root/tools/td/target/debug/td" TD_REVIEW_AGENT=preview
+export TD_LOCAL_REVIEW=1 TD_REVIEW_BIN="$root/tools/td/target/debug/td"
 mkdir -p "$HOME/bin" "$XDG_CONFIG_HOME/nvim"
 ln -s "$root/stow/shared/paper/.config/paper" "$XDG_CONFIG_HOME/paper"
 ln -s "$root/stow/full/nvim/.config/nvim/lua" "$XDG_CONFIG_HOME/nvim/lua"

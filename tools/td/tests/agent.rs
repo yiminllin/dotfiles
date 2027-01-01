@@ -264,10 +264,7 @@ fn links_replace_and_unlink_without_losing_task_fields() {
         ],
     ));
     let id = id.trim();
-    for (session, name) in [
-        ("first-session", "review-pr"),
-        ("replacement-session", "review-pr-details"),
-    ] {
+    for session in ["first-session", "replacement-session"] {
         ok(td(
             &events,
             &[
@@ -286,7 +283,6 @@ fn links_replace_and_unlink_without_losing_task_fields() {
         ));
         let task: Value = serde_json::from_str(&ok(td(&events, &["show", id]))).unwrap();
         assert_eq!(task["agent"]["session_id"], session);
-        assert_eq!(task["agent"]["name"], name);
         assert_eq!(
             task["agent"]["worktree"],
             dir.path().canonicalize().unwrap().to_str().unwrap()
@@ -395,32 +391,23 @@ echo '{"number":42,"url":"https://github.com/example/repo/pull/42","baseRefName"
         fs::write(&calls, "").unwrap();
         result
     };
-    let launch = run(&[
-        "agent",
-        id,
-        "--worktree",
-        dir.path().to_str().unwrap(),
-        "--name",
-        "Chosen agent",
-    ]);
+    let launch = run(&["agent", id, "--worktree", dir.path().to_str().unwrap()]);
     assert!(launch.contains("new-window\n-d\n-t\n$19:\n"));
     assert!(launch.contains("list-windows\n-t\n$19\n"));
     assert!(launch.contains("-n\n󰚩 agent-2\n"));
     assert!(launch.contains("automatic-rename\noff\n"));
     assert!(launch.contains("@td_agent_session\n"));
-    assert!(launch.contains("--name\nChosen agent\n"));
-    assert!(launch.contains("@pi_agent_name\nChosen agent\n"));
+    let workspace = dir.path().file_name().unwrap().to_str().unwrap();
+    assert!(launch.contains(&format!("--name\n{workspace}\n")));
     assert!(launch.contains("pi\n--session-id\n"));
     assert!(!launch.contains("Task:"));
     assert!(!launch.contains("Task ID:"));
-    assert!(launch.contains("--name\nChosen agent\nset-option\n"));
     let task: Value = serde_json::from_str(&ok(td(&events, &["show", id]))).unwrap();
-    assert_eq!(task["agent"]["name"], "Chosen agent");
     let session = task["agent"]["session_id"].as_str().unwrap();
     let resume = run(&["agent", id]);
     assert!(resume.contains(&format!("--session-id\n{session}\n")));
     assert!(!resume.contains("Task: "));
-    assert!(resume.contains("--name\nChosen agent\n"));
+    assert!(resume.contains(&format!("--name\n{workspace}\n")));
     for (pid, cwd, focus) in [
         (std::process::id(), dir.path().to_path_buf(), true),
         (std::process::id(), dir.path().join("other"), true),
@@ -533,36 +520,16 @@ echo '{"number":42,"url":"https://github.com/example/repo/pull/42","baseRefName"
     let resumed = run(&["agent", id]);
     assert!(resumed.contains("switch-client\n-t\n%17\n"));
     assert!(!resumed.contains("pr\nview") && !resumed.contains("new-window"));
+}
+
+#[test]
+fn accepts_legacy_links_with_a_name() {
     let legacy: td::agent::AgentSession = serde_json::from_value(serde_json::json!({
-        "session_id": "legacy", "worktree": dir.path(),
+        "session_id": "legacy", "worktree": "/tmp/workspace", "name": "Old label",
     }))
     .unwrap();
-    assert!(legacy.name.is_empty());
-    let mut task = td::data::load_tasks(&events)
-        .unwrap()
-        .into_values()
-        .next()
-        .unwrap();
-    task.work.prs = "https://github.com/example/repo/pull/12345".into();
-    assert_eq!(td::agent::default_name(&task), "review-12345");
-    task.work.prs = "#678 > #789".into();
-    assert_eq!(td::agent::default_name(&task), "review-678");
-    task.work.prs.clear();
-    task.work.jira = "https://example.net/browse/FSW-456".into();
-    assert_eq!(td::agent::default_name(&task), "fsw-456");
-    task.work.jira.clear();
-    task.description = "More details".into();
-    task.title = Some("Simulator Startup / Timeout for slow machines".into());
-    assert_eq!(
-        td::agent::default_name(&task),
-        "simulator-startup-timeout-for"
-    );
-    task.title = None;
-    assert_eq!(td::agent::default_name(&task), "more-details");
-    task.description = "界".repeat(40);
-    assert_eq!(td::agent::default_name(&task).chars().count(), 32);
-    task.description = "…".into();
-    assert_eq!(td::agent::default_name(&task), "agent");
+    assert_eq!(legacy.session_id, "legacy");
+    assert_eq!(legacy.worktree, std::path::Path::new("/tmp/workspace"));
 }
 
 #[test]

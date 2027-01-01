@@ -101,8 +101,8 @@ local function show(name, parent)
     path = path,
     context_kind = "branch",
     review_label = name,
-    assistant_name = live and vim.env.TD_REVIEW_AGENT or nil,
-    auto_guide = live and vim.env.TD_REVIEW_AGENT ~= nil,
+    worker_enabled = live and vim.env.TD_LOCAL_REVIEW == "1",
+    auto_guide = live and vim.env.TD_LOCAL_REVIEW == "1",
     base_oid = base,
     head_oid = head,
     diffview_rev_arg = boundary,
@@ -238,6 +238,7 @@ function M.open()
   root = assert(git("rev-parse", "--show-toplevel"))
   if vim.env.TD_REVIEW_CONTEXT then
     local ctx = vim.json.decode(vim.env.TD_REVIEW_CONTEXT)
+    ctx.worker_enabled = true
     vim.env.TD_REVIEW_CONTEXT = nil
     assert(ctx.repo == root and git("rev-parse", "HEAD") == ctx.head_oid, "PR checkout changed; reopen from TD")
     pr_stack(ctx, vim.json.decode(vim.env.TD_REVIEW_STACK or "[]"))

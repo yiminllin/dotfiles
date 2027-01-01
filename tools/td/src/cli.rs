@@ -75,8 +75,6 @@ enum Command {
         worktree: Option<PathBuf>,
         #[arg(long, requires = "worktree", conflicts_with = "unlink")]
         session: Option<String>,
-        #[arg(long, requires = "worktree", conflicts_with = "unlink")]
-        name: Option<String>,
         #[arg(long, conflicts_with = "worktree")]
         unlink: bool,
         #[arg(long, conflicts_with = "unlink")]
@@ -86,7 +84,7 @@ enum Command {
     ScratchPath {
         session: String,
         #[arg(default_value = "")]
-        board_name: String,
+        folder_name: String,
     },
     Done {
         id: String,
@@ -194,11 +192,11 @@ pub fn run() -> Result<()> {
         }
         Command::ScratchPath {
             session,
-            board_name,
+            folder_name,
         } => {
             println!(
                 "{}",
-                crate::scratch::session_note(&session, &board_name, tasks.values())?.display()
+                crate::scratch::session_note(&session, &folder_name, tasks.values())?.display()
             );
             return Ok(());
         }
@@ -206,7 +204,6 @@ pub fn run() -> Result<()> {
             id,
             worktree,
             session,
-            name,
             unlink,
             link_only,
         } => {
@@ -218,14 +215,10 @@ pub fn run() -> Result<()> {
             if link_only {
                 let worktree =
                     worktree.ok_or_else(|| anyhow::anyhow!("--link-only needs --worktree"))?;
-                let agent = crate::agent::AgentSession::new(
-                    worktree,
-                    session,
-                    name.unwrap_or_else(|| crate::agent::default_name(task)),
-                )?;
+                let agent = crate::agent::AgentSession::new(worktree, session)?;
                 return crate::agent::save_link(&path, id, Some(agent));
             }
-            return crate::agent::open(&path, task, worktree, session, name).map(|_| ());
+            return crate::agent::open(&path, task, worktree, session).map(|_| ());
         }
         Command::Show { id } => {
             let id = lookup_task_id(&tasks, &id)?;

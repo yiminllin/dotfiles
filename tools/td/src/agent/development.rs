@@ -7,9 +7,9 @@ pub(crate) fn create(repo: PathBuf, name: String, id: Uuid) -> Result<AgentSessi
         std::env::var_os("TMUX").is_some(),
         "Open td inside tmux to create a workspace"
     );
-    let mut agent = AgentSession::new(repo, None, name)?;
+    let mut agent = AgentSession::new(repo, None)?;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    agent.worktree = create_in(&agent.worktree, &agent.name, id, &home)?;
+    agent.worktree = create_in(&agent.worktree, &name, id, &home)?;
     Ok(agent)
 }
 
@@ -22,7 +22,7 @@ fn create_in(repo: &Path, name: &str, id: Uuid, home: &Path) -> Result<PathBuf> 
         .to_ascii_lowercase();
     ensure!(
         !slug.is_empty() && slug.len() <= 100,
-        "Choose a short agent name containing letters or digits"
+        "Choose a short workspace name containing letters or digits"
     );
     let common = git(
         repo,
@@ -188,7 +188,6 @@ pub(super) fn open_review(
     let editor = tmux_output(new_window(workspace, "Review", &agent.worktree).args([
         "env",
         &format!("TD_REVIEW_BIN={}", std::env::current_exe()?.display()),
-        &format!("TD_REVIEW_AGENT={}", agent.name),
         &format!("TD_REVIEW_TASK={}", task.id),
         &if let Some(ctx) = review {
             format!("TD_REVIEW_CONTEXT={ctx}")

@@ -286,27 +286,7 @@ fish_add_path -m $HOME/go/bin
 
 # Pi
 abbr -a piu 'command pi update --all'
-function pi --description "Run Pi and name its tmux session for TD"
-    if status is-interactive; and set -q TMUX_PANE; and test -n "$TMUX_PANE"; and command -q tmux
-        # Clear a stale pane name before starting a new Pi session.
-        command tmux set-option -pt "$TMUX_PANE" -u @pi_agent_name >/dev/null 2>/dev/null
-        set -l current_name (command tmux show-option -pv -t "$TMUX_PANE" @pi_agent_name 2>/dev/null | string trim)
-
-        if test -z "$current_name"
-            set -l agent_name
-            read -P "Pi agent name: " agent_name
-            set agent_name (string trim -- "$agent_name")
-
-            if test -z "$agent_name"
-                set agent_name (path basename "$PWD")
-            end
-
-            if test -n "$agent_name"
-                command tmux set-option -pt "$TMUX_PANE" @pi_agent_name "$agent_name" >/dev/null 2>/dev/null
-            end
-        end
-    end
-
+function pi --description "Run Pi with tmux status and workspace scratch paths"
     set -l status_reader "$HOME/.tmux/pi-agent-status"
     set -l status_token
     if set -q TMUX_PANE; and test -n "$TMUX_PANE"; and command -q tmux; and command -q python3; and test -f "$status_reader"
@@ -336,10 +316,6 @@ function pi --description "Run Pi and name its tmux session for TD"
 
     if test -n "$status_token"
         command python3 "$status_reader" stop "$TMUX_PANE" "$status_token" 2>/dev/null
-    end
-
-    if status is-interactive; and set -q TMUX_PANE; and test -n "$TMUX_PANE"; and command -q tmux
-        command tmux set-option -pt "$TMUX_PANE" -u @pi_agent_name >/dev/null 2>/dev/null
     end
 
     return $pi_status

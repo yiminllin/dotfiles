@@ -5,7 +5,7 @@ use rustix::process::{test_kill_process, Pid};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::Write,
     process::{Command, Stdio},
 };
@@ -103,32 +103,56 @@ fn clean(text: &str) -> String {
         .join(" ")
 }
 
-pub(crate) fn select() -> Result<Option<AgentSession>> {
-    let choices = published("#{@pi_agent_name}\x1f#{pane_title}", |s, fields| {
+pub(crate) fn select(tasks: &[Task]) -> Result<Option<AgentSession>> {
+    let by_session: HashMap<&str, &Task> = tasks
+        .iter()
+        .filter_map(|task| {
+            task.agent
+                .as_ref()
+                .map(|agent| (agent.session_id.as_str(), task))
+        })
+        .collect();
+    let rows = published("#{pane_title}", |s, title| {
         if s.worktree.as_os_str().is_empty() {
             return None;
         }
-        let name = clean(
-            fields
-                .split('\x1f')
-                .find(|v| !v.is_empty())
-                .unwrap_or(&s.pane),
-        );
-        let label = format!(
-            "{name}  {}  {}  {}",
-            clean(&s.worktree.to_string_lossy()),
-            clean(&s.session_id),
-            s.pane
-        );
+        let workspace = s
+            .worktree
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| clean(title));
+        let description = by_session
+            .get(s.session_id.as_str())
+            .map(|task| {
+                task.title.as_deref().unwrap_or_else(|| {
+                    task.description
+                        .lines()
+                        .find(|line| !line.trim().is_empty())
+                        .unwrap_or_default()
+                })
+            })
+            .unwrap_or_default();
         Some((
-            label,
+            workspace,
+            clean(description),
             AgentSession {
                 session_id: s.session_id,
                 worktree: s.worktree,
-                name,
             },
         ))
     })?;
+    let width = rows
+        .iter()
+        .map(|(workspace, _, _)| workspace.chars().count())
+        .max()
+        .unwrap_or(12)
+        .max(12);
+    let choices: Vec<(String, AgentSession)> = rows
+        .into_iter()
+        .map(|(workspace, description, agent)| {
+            (format!("{workspace:<width$}  {description}"), agent)
+        })
+        .collect();
     let mut child = Command::new("fzf")
         .args(["--no-multi", "--prompt=Link Pi session > "])
         .stdin(Stdio::piped())
@@ -151,7 +175,7 @@ pub(crate) fn select() -> Result<Option<AgentSession>> {
     let selected = String::from_utf8(output.stdout)?;
     Ok(choices
         .into_iter()
-        .find(|(label, _)| label == selected.trim_end_matches('\n'))
+        .find(|(label, _)| label.trim_end() == selected.trim())
         .map(|(_, agent)| agent))
 }
 

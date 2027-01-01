@@ -117,7 +117,7 @@ function M.sync(ctx, guide, context)
     }
     view.review_chunks = workspace
     -- Live snapshots publish only at dispatch, so an older request keeps its pinned inventory.
-    if context and context.assistant_name and context.path and not context.auto_guide then
+    if context and context.worker_enabled and context.path and not context.auto_guide then
       M.publish_inventory(catalog, context.path)
     end
   end

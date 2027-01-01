@@ -143,8 +143,6 @@ fn rejects_linking_one_session_to_two_tasks() {
                 dir.path().to_str().unwrap(),
                 "--session",
                 "shared",
-                "--name",
-                "Pi",
                 "--link-only",
             ])
             .output()
@@ -169,22 +167,22 @@ fn scratch_paths_are_readable_stable_and_lazy() {
     let id = td(&events, &["add", "Review PR #123 / café"]);
     let id = id.trim();
     let link = |name| {
+        let workspace = home.path().join(name);
+        fs::create_dir(&workspace).unwrap();
         td(
             &events,
             &[
                 "agent",
                 id,
                 "--worktree",
-                home.path().to_str().unwrap(),
+                workspace.to_str().unwrap(),
                 "--session",
                 "linked-session",
-                "--name",
-                name,
                 "--link-only",
             ],
         );
     };
-    link("Review / café");
+    link("Review café");
     let resolve = |id, name| {
         Command::new(env!("CARGO_BIN_EXE_td"))
             .env("HOME", home.path())
@@ -220,9 +218,9 @@ fn scratch_paths_are_readable_stable_and_lazy() {
         fs::create_dir_all(note.parent().unwrap()).unwrap();
         fs::write(note, "existing notes").unwrap();
     }
-    link("Renamed agent");
+    link("New workspace");
     assert_path("linked-session", "", &linked);
-    assert_path("standalone", "Renamed agent", &standalone);
+    assert_path("standalone", "New folder", &standalone);
 }
 
 #[test]

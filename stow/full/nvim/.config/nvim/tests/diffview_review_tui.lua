@@ -68,7 +68,7 @@ bridge.open = function(tab, handler, dispose, selected)
   end
   return bridge.reopen(tab, selected)
 end
-local function open(left, right, label, one_section, assistant_name, context_kind)
+local function open(left, right, label, one_section, worker_enabled, context_kind)
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, "p")
   local path = dir .. "/guide.json"
@@ -139,7 +139,7 @@ local function open(left, right, label, one_section, assistant_name, context_kin
     head_oid = right,
     diffview_rev_arg = left .. ".." .. right,
     review_label = label,
-    assistant_name = assistant_name,
+    worker_enabled = worker_enabled,
     context_kind = context_kind,
   })
   vim.cmd("DiffviewOpen --imply-local=false " .. left .. ".." .. right)

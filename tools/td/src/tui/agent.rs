@@ -71,7 +71,7 @@ impl Sessions {
 #[derive(Default)]
 pub(super) struct AgentForm {
     pub(super) create: bool,
-    values: [String; 3],
+    values: [String; 2],
     active: usize,
     cursor: usize,
     insert: bool,
@@ -101,15 +101,9 @@ pub(super) fn begin(app: &mut App, configure: bool) {
         return;
     };
     app.agent_form = AgentForm::default();
-    app.agent_form.values[1] = crate::agent::default_name(&task);
     if let Some(agent) = &task.agent {
         app.agent_form.values = [
             agent.worktree.display().to_string(),
-            if agent.name.is_empty() {
-                app.agent_form.values[1].clone()
-            } else {
-                agent.name.clone()
-            },
             agent.session_id.clone(),
         ];
     }
@@ -120,7 +114,6 @@ pub(super) fn begin(app: &mut App, configure: bool) {
     }
     if !configure && task.agent.is_none() && crate::agent::review_pr(&task).is_none() {
         app.agent_form.create = true;
-        app.agent_form.values[1].clear();
     }
     app.agent_form.focus(0);
     if !configure && (task.agent.is_some() || crate::agent::review_pr(&task).is_some()) {
@@ -138,7 +131,7 @@ pub(super) fn launch(
         return Ok(false);
     };
     let path = app.path.clone();
-    match crate::agent::open_with_status(&path, &task, None, None, None, || preparing(app)) {
+    match crate::agent::open_with_status(&path, &task, None, None, || preparing(app)) {
         Ok(created_window) => {
             if task.status == TaskStatus::Pending
                 && task.state != TaskState::InProgress
@@ -204,7 +197,9 @@ pub(super) fn pick_session(app: &mut App) -> Result<()> {
         return Ok(());
     };
     let result = (|| -> Result<Option<crate::agent::AgentSession>> {
-        let Some(agent) = crate::agent::sessions::select()? else {
+        let tasks: Vec<crate::data::Task> =
+            app.tasks.iter().map(|view| view.task.clone()).collect();
+        let Some(agent) = crate::agent::sessions::select(&tasks)? else {
             return Ok(None);
         };
         crate::agent::link_running(&app.path, id, agent.clone())?;
@@ -213,11 +208,7 @@ pub(super) fn pick_session(app: &mut App) -> Result<()> {
     match result {
         Ok(Some(agent)) => {
             app.reload_and_follow(id)?;
-            app.agent_form.values = [
-                agent.worktree.display().to_string(),
-                agent.name,
-                agent.session_id,
-            ];
+            app.agent_form.values = [agent.worktree.display().to_string(), agent.session_id];
             app.agent_form.focus(app.agent_form.active);
             app.agent_form.error.clear();
             app.agents.checked_at = None;
@@ -264,7 +255,8 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
         .selected_task()
         .filter(|view| view.task.agent.is_some())
         .map(|view| view.task.id);
-    if let (2, KeyCode::Char('d'), Some(id), false) = (
+    if let (false, 1, KeyCode::Char('d'), Some(id), false) = (
+        app.agent_form.create,
         app.agent_form.active,
         key,
         linked,
@@ -293,20 +285,10 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
         KeyCode::Esc if app.agent_form.motions.pending.take().is_some() => {}
         KeyCode::Esc => app.mode = Mode::Normal,
         KeyCode::Tab | KeyCode::Down => {
-            let next = (app.agent_form.active + 1) % 4;
-            app.agent_form.focus(if app.agent_form.create && next == 2 {
-                3
-            } else {
-                next
-            });
+            app.agent_form.focus((app.agent_form.active + 1) % 3);
         }
         KeyCode::BackTab | KeyCode::Up => {
-            let next = (app.agent_form.active + 3) % 4;
-            app.agent_form.focus(if app.agent_form.create && next == 2 {
-                1
-            } else {
-                next
-            });
+            app.agent_form.focus((app.agent_form.active + 2) % 3);
         }
         KeyCode::F(2) => {
             app.agent_form.motions.pending = None;
@@ -318,30 +300,29 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
                 app.agent_form.pick_requested = true;
                 return Ok(());
             }
-            if app.agent_form.active == 2 {
+            if !app.agent_form.create && app.agent_form.active == 1 {
                 app.agent_form.link_requested = true;
                 return Ok(());
             }
-            if app.agent_form.active != 3 {
-                app.agent_form.focus(3);
+            if app.agent_form.active != 2 {
+                app.agent_form.focus(2);
                 return Ok(());
             }
             let Some(task) = app.selected_task().map(|view| view.task.clone()) else {
                 return Ok(());
             };
             let worktree = PathBuf::from(app.agent_form.values[0].trim());
-            let name = app.agent_form.values[1].clone();
             let result = if app.agent_form.create {
-                crate::agent::development::create(worktree, name, task.id)
-            } else {
-                let id = app.agent_form.values[2].trim();
-                crate::agent::AgentSession::new(
+                crate::agent::development::create(
                     worktree,
-                    (!id.is_empty()).then(|| id.to_owned()),
-                    name,
+                    app.agent_form.values[1].clone(),
+                    task.id,
                 )
+            } else {
+                let id = app.agent_form.values[1].trim();
+                crate::agent::AgentSession::new(worktree, (!id.is_empty()).then(|| id.to_owned()))
             }
-            .and_then(|agent| crate::agent::save_settings(&app.path, &task, agent));
+            .and_then(|agent| crate::agent::save_link(&app.path, task.id, Some(agent)));
             match result {
                 Ok(()) => {
                     app.reload_and_follow(task.id)?;
@@ -373,7 +354,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyCode) -> Result<()> {
 pub(super) const CREATE_SHORTCUTS: &[(&str, &str)] = &[
     ("Enter / F2", "Browse repositories from Repository"),
     ("Tab / Shift-Tab", "Change fields"),
-    ("Enter on Agent name", "Focus Create workspace and open"),
+    ("Enter on Workspace name", "Focus Create workspace and open"),
     (
         "Enter on Create",
         "Create a branch and worktree, then launch",
@@ -390,10 +371,7 @@ pub(super) const SHORTCUTS: &[(&str, &str)] = &[
         "Enter / F2",
         "Browse worktrees (Enter on Worktree; F2 anywhere)",
     ),
-    (
-        "Enter",
-        "Pick a running Pi session on Session ID; advance from Agent name",
-    ),
+    ("Enter", "Pick a running Pi session on Session ID"),
     ("Enter on Save settings", "Save without launching Pi"),
     ("Ctrl-U", "Clear the focused field"),
     (
@@ -425,7 +403,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
     };
     let inner = sized_popup_panel(frame, &title, 72, 12);
     let [fields, divider, save, error] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(2),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(0),
@@ -440,12 +418,15 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         } else {
             ("Worktree", "Choose an existing worktree")
         },
-        ("Agent name", "-"),
-        ("Session ID", "New session (leave blank)"),
+        if form.create {
+            ("Workspace name", "Required")
+        } else {
+            ("Session ID", "New session (leave blank)")
+        },
     ]
     .into_iter()
     .enumerate()
-    .take((fields.height as usize).min(if form.create { 2 } else { 3 }))
+    .take(fields.height as usize)
     {
         let value = &form.values[index];
         let focused = index == form.active;
@@ -456,7 +437,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         };
         let mut spans = vec![
             focus_marker(focused),
-            Span::styled(format!("{label:<12}"), style),
+            Span::styled(format!("{label:<16}"), style),
         ];
         if fields.width >= 28 {
             spans.push(Span::styled("│ ", form_divider_color()));
@@ -481,14 +462,14 @@ pub(super) fn draw(frame: &mut Frame, app: &App) {
         }
     }
     frame.render_widget(Paragraph::new(form_divider(inner.width as usize)), divider);
-    let save_style = if form.active == 3 {
+    let save_style = if form.active == 2 {
         focus_style()
     } else {
         Style::default().add_modifier(Modifier::DIM)
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            focus_marker(form.active == 3),
+            focus_marker(form.active == 2),
             Span::styled(
                 if form.create {
                     "[ Create workspace and open ]"
@@ -576,7 +557,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
-    fn agent_name_can_find_characters_and_resume_inserting() {
+    fn session_id_can_find_characters_and_resume_inserting() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(dir.path().join("tasks.jsonl")).unwrap();
         app.mode = Mode::Agent;
@@ -606,7 +587,7 @@ mod tests {
         let id = app.selected_task().unwrap().task.id;
         super::super::handle_key(&mut app, KeyCode::Char('C')).unwrap();
         app.agent_form.values[0] = dir.path().display().to_string();
-        app.agent_form.focus(3);
+        app.agent_form.focus(2);
         super::super::handle_key(&mut app, KeyCode::Enter).unwrap();
 
         assert!(matches!(app.mode, Mode::Normal));
@@ -650,7 +631,6 @@ mod tests {
                 view.task.agent = Some(crate::agent::AgentSession {
                     session_id: format!("session-{index}"),
                     worktree: worktree.clone(),
-                    name: "agent".into(),
                 });
             }
         }
@@ -770,7 +750,6 @@ mod tests {
                 crate::agent::AgentSession::new(
                     dir.path().to_path_buf(),
                     Some("saved-session".into()),
-                    "Saved name".into(),
                 )
                 .unwrap(),
             ),
@@ -813,28 +792,7 @@ mod tests {
         assert!(!app.agent_form.link_requested);
         assert!(!app.agent_form.pick_requested);
         assert!(matches!(app.mode, Mode::Agent));
-        assert_eq!(app.agent_form.values[1], "Saved name");
-        assert_eq!(app.agent_form.values[2], "saved-session");
-        for name in [
-            "",
-            "review",
-            "审查",
-            "a-long-agent-name-that-scrolls-to-the-tail",
-        ] {
-            app.agent_form.values[1] = name.into();
-            app.agent_form.focus(1);
-            let mut terminal = Terminal::new(TestBackend::new(36, 16)).unwrap();
-            terminal
-                .draw(|frame| super::super::draw(frame, &mut app))
-                .unwrap();
-            assert_eq!(
-                terminal.get_cursor_position().unwrap(),
-                ratatui::layout::Position::new(18 + Line::from(name).width().min(15) as u16, 4)
-            );
-        }
-        app.agent_form.values[1] = "Saved name".into();
-        app.agent_form.active = 0;
-        handle_key(&mut app, KeyCode::Tab).unwrap();
+        assert_eq!(app.agent_form.values[1], "saved-session");
         handle_key(&mut app, KeyCode::Tab).unwrap();
         super::super::handle_key_event(
             &mut app,
@@ -842,7 +800,7 @@ mod tests {
         )
         .unwrap();
         paste(&mut app, "replacement\r\n-session");
-        assert_eq!(app.agent_form.values[2], "replacement-session");
+        assert_eq!(app.agent_form.values[1], "replacement-session");
         let mut terminal = Terminal::new(TestBackend::new(90, 16)).unwrap();
         terminal
             .draw(|frame| super::super::draw(frame, &mut app))
@@ -855,7 +813,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(screen.contains("Pi agent"));
-        assert!(screen.contains("Session ID  │ replacement-session"));
+        assert!(screen.contains("Session ID      │ replacement-session"));
         assert!(screen.contains("Save settings"));
         assert!(!screen.contains("Ctrl-U"));
         super::super::handle_key(&mut app, KeyCode::F(1)).unwrap();
@@ -872,15 +830,14 @@ mod tests {
         assert!(help.contains("[dd on Session ID]"));
         super::super::handle_key(&mut app, KeyCode::Esc).unwrap();
         assert!(matches!(app.mode, Mode::Agent));
-        assert_eq!(app.agent_form.values[2], "replacement-session");
+        assert_eq!(app.agent_form.values[1], "replacement-session");
         assert!(app.hyperlinks.is_empty());
         handle_key(&mut app, KeyCode::Enter).unwrap();
         assert!(app.agent_form.link_requested);
-        assert_eq!(app.agent_form.active, 2);
+        assert_eq!(app.agent_form.active, 1);
         app.agent_form.link_requested = false;
-        app.agent_form.active = 1;
-        handle_key(&mut app, KeyCode::Enter).unwrap();
-        assert_eq!(app.agent_form.active, 3);
+        handle_key(&mut app, KeyCode::Tab).unwrap();
+        assert_eq!(app.agent_form.active, 2);
         assert_eq!(std::fs::read(&path).unwrap(), before);
         clear_field(&mut app);
         paste(&mut app, "ignore button text");
@@ -893,10 +850,9 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         begin(&mut app, true);
         handle_key(&mut app, KeyCode::Tab).unwrap();
-        handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::Esc).unwrap();
         handle_key(&mut app, KeyCode::Char('d')).unwrap();
-        assert_eq!(app.agent_form.values[2], "saved-session");
+        assert_eq!(app.agent_form.values[1], "saved-session");
         assert_eq!(std::fs::read(&path).unwrap(), before);
         handle_key(&mut app, KeyCode::Tab).unwrap();
         handle_key(&mut app, KeyCode::BackTab).unwrap();
@@ -905,7 +861,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         handle_key(&mut app, KeyCode::Char('d')).unwrap();
         assert!(matches!(app.mode, Mode::Agent));
-        assert!(app.agent_form.values[2].is_empty());
+        assert!(app.agent_form.values[1].is_empty());
         assert!(app.tasks[0].task.agent.is_none());
         let unlinked = std::fs::read(&path).unwrap();
         assert_ne!(unlinked, before);
@@ -914,14 +870,13 @@ mod tests {
         assert!(!app.agent_form.pick_requested);
         assert!(app.agent_form.create && app.agent_form.values[1].is_empty());
         begin(&mut app, true);
-        assert_eq!(app.agent_form.values[1], "review");
-        assert!(app.agent_form.values[2].is_empty());
+        assert!(app.agent_form.values[1].is_empty());
         assert_eq!(std::fs::read(path).unwrap(), unlinked);
         handle_key(&mut app, KeyCode::Enter).unwrap();
         assert!(app.agent_form.pick_requested);
         app.agent_form.pick_requested = false;
         app.agent_form.values[0] = dir.path().display().to_string();
-        app.agent_form.active = 3;
+        app.agent_form.active = 2;
         handle_key(&mut app, KeyCode::Enter).unwrap();
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.tasks[0].task.agent.is_some());

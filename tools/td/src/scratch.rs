@@ -28,7 +28,7 @@ fn slug(name: &str) -> String {
         .to_string()
 }
 
-// The directory identifies the note even if the agent is renamed later.
+// The directory identifies the note even if the workspace changes later.
 fn named_note(dir: &Path, caption: &str) -> Result<PathBuf> {
     let mut existing = None;
     match fs::read_dir(dir) {
@@ -67,13 +67,14 @@ pub(crate) fn task_note(task: &Task) -> Result<PathBuf> {
     let name = task
         .agent
         .as_ref()
-        .map_or_else(String::new, |agent| slug(&agent.name));
+        .and_then(|agent| agent.worktree.file_name())
+        .map_or_else(String::new, |name| slug(&name.to_string_lossy()));
     named_note(&dir.join(id), if name.is_empty() { title } else { &name })
 }
 
 pub(crate) fn session_note<'a>(
     session: &str,
-    board_name: &str,
+    folder_name: &str,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> Result<PathBuf> {
     if session.is_empty()
@@ -91,7 +92,7 @@ pub(crate) fn session_note<'a>(
     if legacy.is_file() {
         return Ok(legacy);
     }
-    let name = slug(board_name);
+    let name = slug(folder_name);
     named_note(
         &dir.join(session),
         if name.is_empty() { "pi" } else { &name },

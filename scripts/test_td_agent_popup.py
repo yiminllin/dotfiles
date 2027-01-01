@@ -88,7 +88,6 @@ class AgentPopupTests(unittest.TestCase):
                         + '; exec sleep 60',
                 "pi": 'printf "%s\\n" "$@" > ' + shlex.quote(str(launch))
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_session_id "$2"'
-                      + '; tmux set-option -pt "$TMUX_PANE" @pi_agent_name "$4"'
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_session_owner "$$"'
                       + '; tmux set-option -pt "$TMUX_PANE" @pi_session_cwd "$PWD"'
                       + '; if test -n "$TD_PI_SESSION_ID"; then tmux set-option -pt "$TMUX_PANE" @pi_review_repo "$PWD"; fi; sleep 60',
@@ -187,7 +186,11 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"c")
                 if development:
                     wait_for(b"New task workspace")
-                    send(str(worktree).encode() + b"\tdemo\r\r")
+                    wait_for(b"Workspace name")
+                    send(str(worktree).encode() + b"\t\r\r")
+                    wait_for(re.compile(rb"Choose(?: |\x1b\[C)a(?: |\x1b\[C)short(?: |\x1b\[C)workspace"))
+                    self.assertFalse(launch.exists())
+                    send(b"\x1b[Zdemo\r\r")
                     self.assertEqual(popup.wait(timeout=5), 0)
                     checkout = home / ".pi/task-worktrees" / "example" / "demo"
                     end = time.monotonic() + 5
@@ -215,13 +218,13 @@ class AgentPopupTests(unittest.TestCase):
                     self.assertFalse(checkout.exists())
                     self.assertEqual(git("rev-parse", "td/demo"), head)
                     return
-                wait_for(b"review-123")
+                wait_for_settings()
                 self.assertNotIn(b"Session Finder", b"".join(chunks), "first c must not open a picker")
                 self.assertFalse(launch.exists())
                 send(b"\r")  # Worktree picker is opt-in.
                 wait_for(b"chosen-worktree")
                 send(b"chosen-worktree\r")
-                wait_for(b"review-123")
+                wait_for_settings()
                 self.assertFalse(launch.exists())
                 send(b"\x10")  # Ctrl-P from the agent form, not the underlying shell.
                 wait_for(b"Session Finder")
@@ -231,7 +234,7 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for(b"Session Finder")
                 send(b"\x1b")
                 wait_for_settings()
-                send(b"\t\r")  # Continue from Name to Save settings.
+                send(b"\t\r")  # Continue from Session ID to Save settings.
                 drain(.2)
                 self.assertFalse(launch.exists())
                 self.assertNotIn(b'"state":"in_progress"', events.read_bytes())
@@ -274,7 +277,6 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertTrue(launch.exists(), b"".join(chunks)[-2000:])
                 arguments = launch.read_text().splitlines()
                 self.assertEqual(arguments[:6:2], ["--session-id", "--name", "--review-dir"])
-                self.assertEqual(arguments[3], "review-123")
                 self.assertEqual((root / "prepare-call").read_text().splitlines()[-1], "https://github.com/example/example/pull/123")
                 self.assertEqual(popup.wait(timeout=5), 0)
                 self.assertIn(b'"state":"in_progress"', events.read_bytes())
@@ -282,6 +284,7 @@ class AgentPopupTests(unittest.TestCase):
                 agent_pane = tmux("display-message", "-p", "#{@review_pi}")
                 context = json.loads((root / "review-call").read_text())
                 review_tree = Path(context["repo"])
+                self.assertEqual(arguments[3], review_tree.name)
                 self.assertEqual(context["diffview_rev_arg"], f"{head}..{head}")
                 tmux("select-window", "-t", agent_pane)
                 tmux("kill-pane", "-t", review_pane)
@@ -300,7 +303,7 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for(b"Board")
                 wait_for(b"All projects")
                 send(b"C")
-                wait_for(b"review-123")  # Desk still selects the linked task.
+                wait_for(arguments[1].encode())  # Desk still selects the linked task.
                 tmux("display-popup", "-C")
                 tmux("set-option", "-wt", agent_pane, "@td_review_task", task)
                 tmux("set-option", "-pt", agent_pane, "@pi_agent_run_state", "RUN")
@@ -344,7 +347,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_agent_dimmed}"), "1")
                 self.assertEqual(events.read_bytes(), before_board)
                 send(b"C")
-                wait_for(b"review-123")
+                wait_for(arguments[1].encode())
                 tmux("display-popup", "-C")
                 tmux("kill-pane", "-t", editor)
 
@@ -363,19 +366,12 @@ class AgentPopupTests(unittest.TestCase):
                 send(b"pw")
                 wait_for_agent(True)
 
-                # TEST: Save a new name from settings.
+                # Saving the link must not switch windows or launch Pi.
                 send(b"C")
                 wait_for_settings()
-                send(b"\t\x15Review notes\r\r")
+                send(b"\t\t\r")
                 wait_for_dashboard()
-
-                # VERIFY: Save updates the linked pane without switching windows.
                 self.assertEqual(tmux("list-clients", "-F", "#{session_id}:#{window_id}"), current_window)
-                self.assertEqual(tmux("display-message", "-pt", agent_pane, "#{@pi_agent_name}"), "Review notes")
-                renamed = json.loads(subprocess.check_output(
-                    [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
-                ))["agent"]
-                self.assertEqual(renamed, {**saved, "name": "Review notes"})
 
                 self.assertEqual(task_data()["state"], "next")
                 send(b" ")
@@ -386,7 +382,6 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(launch.read_text().splitlines(), arguments)
                 self.assertEqual(task_data()["state"], "in_progress")
                 self.assertNotIn(b"Preparing PR worktree", b"".join(chunks))
-                arguments[3] = "Review notes"
                 tmux("set-option", "-pt", agent_pane, "@pi_session_cwd", str(review_tree))
 
                 # TEST: The editor was closed while the original Pi session stayed open.
@@ -439,14 +434,14 @@ class AgentPopupTests(unittest.TestCase):
                 wait_for_dashboard()
                 send(b"C")
                 wait_for_settings()
-                send(b"\t\t\r")  # Session ID opens the picker, not Pi.
+                send(b"\t\r")  # Session ID opens the picker, not Pi.
                 wait_for(b"Link Pi session")
                 send(b"\x1b")
                 wait_for_settings()
                 self.assertEqual(events.read_bytes(), before_events)
                 send(b"\r")
                 wait_for(b"Link Pi session")
-                send(b"external-session\r")
+                send(b"external-worktree\r")
                 wait_for_settings()
                 self.assertIsNone(popup.poll(), "linking must stay in td, not jump")
                 # Newer tmux versions represent the popup itself as the active pane.
@@ -454,7 +449,7 @@ class AgentPopupTests(unittest.TestCase):
                 saved = json.loads(subprocess.check_output(
                     [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
                 ))["agent"]
-                self.assertEqual(saved, {"session_id": "external-session", "worktree": str(external), "name": "external"})
+                self.assertEqual(saved, {"session_id": "external-session", "worktree": str(external)})
                 self.assertEqual(launch.read_text(), before_launch, "linking must not launch Pi")
                 self.assertEqual(tmux("display-message", "-pt", target, "#{pane_pid}"), target_pid)
                 send(b"\x1b")  # Leave Insert mode before unlinking.
@@ -470,7 +465,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertEqual(launch.read_text(), before_launch, "unlinking must not launch or stop Pi")
                 send(b"\r")
                 wait_for(b"Link Pi session")
-                send(b"external-session\r")
+                send(b"external-worktree\r")
                 wait_for_settings()
                 relinked = json.loads(subprocess.check_output(
                     [str(BINARY), "--events", str(events), "show", task], env=env, text=True,
@@ -523,7 +518,7 @@ class AgentPopupTests(unittest.TestCase):
                 self.assertNotIn(target, remaining)
                 self.assertIn(sibling, remaining, "an imported session must not close other panes")
                 subprocess.check_call([str(BINARY), "--events", str(events), "agent", task,
-                    "--worktree", str(review_tree), "--session", arguments[1], "--name", "review-123", "--link-only"], env=env)
+                    "--worktree", str(review_tree), "--session", arguments[1], "--link-only"], env=env)
                 tmux("switch-client", "-t", owned_window)
                 editor = tmux("display-message", "-pt", owned_pane, "#{@review_editor}")
                 popup = open_popup()

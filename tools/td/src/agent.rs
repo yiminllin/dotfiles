@@ -45,16 +45,10 @@ pub(crate) fn linked_task<'a>(
 pub struct AgentSession {
     pub session_id: String,
     pub worktree: PathBuf,
-    #[serde(default)]
-    pub name: String,
 }
 
 impl AgentSession {
-    pub fn new(worktree: PathBuf, session_id: Option<String>, name: String) -> Result<Self> {
-        let name = name.trim().replace(['\n', '\r', '\t'], " ");
-        if name.is_empty() || name.chars().any(char::is_control) {
-            bail!("agent name must be nonempty and contain no control characters");
-        }
+    pub fn new(worktree: PathBuf, session_id: Option<String>) -> Result<Self> {
         let worktree = if let Ok(suffix) = worktree.strip_prefix("~") {
             PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(suffix)
         } else {
@@ -75,7 +69,6 @@ impl AgentSession {
         Ok(Self {
             session_id,
             worktree,
-            name,
         })
     }
 }
@@ -107,23 +100,8 @@ pub fn save_link(path: &Path, id: Uuid, agent: Option<AgentSession>) -> Result<(
     )
 }
 
-pub(crate) fn save_settings(path: &Path, task: &Task, agent: AgentSession) -> Result<()> {
-    let renaming = task
-        .agent
-        .as_ref()
-        .is_some_and(|old| old.session_id == agent.session_id && old.name != agent.name);
-    if renaming && std::env::var_os("TMUX").is_some() {
-        if let Some(session) = find_live_session(&live_sessions()?, &agent.session_id)? {
-            save_link(path, task.id, Some(agent.clone()))?;
-            return set_agent_name(&session.pane, &agent.name)
-                .context("Name saved, but tmux name update failed");
-        }
-    }
-    save_link(path, task.id, Some(agent))
-}
-
 pub fn link_running(path: &Path, id: Uuid, selected: AgentSession) -> Result<()> {
-    let agent = AgentSession::new(selected.worktree, Some(selected.session_id), selected.name)?;
+    let agent = AgentSession::new(selected.worktree, Some(selected.session_id))?;
     if !live_sessions()?
         .iter()
         .any(|session| session.matches(&agent))
@@ -144,65 +122,6 @@ fn tmux_output(command: &mut Command) -> Result<String> {
         bail!("tmux: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-}
-
-fn set_agent_name(pane: &str, name: &str) -> Result<()> {
-    // tmux treats a trailing semicolon in an argument as a command separator.
-    let escaped = name.strip_suffix(';').map(|prefix| format!("{prefix}\\;"));
-    let name = escaped.as_deref().unwrap_or(name);
-    tmux(&["set-option", "-pt", pane, "@pi_agent_name", name]).map(|_| ())
-}
-
-pub fn default_name(task: &Task) -> String {
-    use crate::work::{jira_key, pr_number, WorkCategory};
-
-    let split_reference = |ch: char| ch.is_whitespace() || matches!(ch, ';' | ',' | '>');
-    if task.work.category == WorkCategory::Review {
-        if let Some(number) = task.work.prs.split(split_reference).find_map(pr_number) {
-            return format!("review-{number}");
-        }
-    }
-    for reference in task.work.jira.split(split_reference) {
-        if let Some(key) = jira_key(reference) {
-            return key.to_ascii_lowercase().replace('_', "-");
-        }
-        if !reference.is_empty() && reference.bytes().all(|byte| byte.is_ascii_digit()) {
-            return format!("fsw-{reference}");
-        }
-    }
-
-    const MAX_LENGTH: usize = 32;
-    let title = task
-        .title
-        .as_deref()
-        .unwrap_or(&task.description)
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or_default();
-    let mut name = String::new();
-    let mut length = 0;
-    for word in title
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-    {
-        let word = word.to_lowercase();
-        let word_length = word.chars().count();
-        if name.is_empty() {
-            name.extend(word.chars().take(MAX_LENGTH));
-            length = word_length.min(MAX_LENGTH);
-        } else if length + 1 + word_length <= MAX_LENGTH {
-            name.push('-');
-            name.push_str(&word);
-            length += 1 + word_length;
-        } else {
-            break;
-        }
-    }
-    if name.is_empty() {
-        "agent".into()
-    } else {
-        name
-    }
 }
 
 fn review_stack(task: &Task) -> impl Iterator<Item = &str> {
@@ -630,9 +549,8 @@ pub fn open(
     task: &Task,
     worktree: Option<PathBuf>,
     session_id: Option<String>,
-    name: Option<String>,
 ) -> Result<bool> {
-    open_with_status(path, task, worktree, session_id, name, || Ok(()))
+    open_with_status(path, task, worktree, session_id, || Ok(()))
 }
 
 pub(crate) fn open_with_status(
@@ -640,7 +558,6 @@ pub(crate) fn open_with_status(
     task: &Task,
     worktree: Option<PathBuf>,
     session_id: Option<String>,
-    name: Option<String>,
     preparing: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
     require_local(task)?;
@@ -660,17 +577,9 @@ pub(crate) fn open_with_status(
         .context("Another task is launching; retry")?;
     let pr = review_pr(task);
     let mut agent = match (worktree, &task.agent, pr) {
-        (Some(worktree), _, _) => AgentSession::new(
-            worktree,
-            session_id,
-            name.unwrap_or_else(|| default_name(task)),
-        )?,
+        (Some(worktree), _, _) => AgentSession::new(worktree, session_id)?,
         (None, Some(agent), _) => agent.clone(),
-        (None, None, Some(pr)) => AgentSession::new(
-            review_checkout(pr)?,
-            session_id,
-            name.unwrap_or_else(|| default_name(task)),
-        )?,
+        (None, None, Some(pr)) => AgentSession::new(review_checkout(pr)?, session_id)?,
         (None, None, None) => bail!("Choose an existing worktree first (--worktree PATH)"),
     };
     let sessions = live_sessions()?;
@@ -689,16 +598,10 @@ pub(crate) fn open_with_status(
             bail!("saved worktree is missing; choose another existing directory");
         }
     }
-    let name = if agent.name.is_empty() {
-        default_name(task)
-    } else {
-        agent.name.clone()
-    };
     if let Some(session) = running {
         if task.agent.as_ref() != Some(&agent) {
             save_link(path, task.id, Some(agent.clone()))?;
         }
-        set_agent_name(&session.pane, &name)?;
         let editor = development::resume_editor(session, &agent, task)?;
         let target = editor
             .as_deref()
@@ -745,9 +648,8 @@ pub(crate) fn open_with_status(
             }
         }
         let plan = review_plan::prepare(&agent.worktree, pr, Some(task.id))?;
-        let mut context = plan.context()?;
+        let context = plan.context()?;
         agent.worktree = plan.worktree;
-        context["assistant_name"] = serde_json::json!(name);
         Some(context)
     } else {
         None
@@ -765,7 +667,10 @@ pub(crate) fn open_with_status(
         None
     };
     let mut command = new_window(&workspace, &window_name(task, &workspace)?, &agent.worktree);
-    command.args(["pi", "--session-id", &agent.session_id, "--name", &name]);
+    command.args(["pi", "--session-id", &agent.session_id]);
+    if let Some(name) = agent.worktree.file_name() {
+        command.arg("--name").arg(name);
+    }
     if let Some(ctx) = &review {
         let guide = Path::new(ctx["path"].as_str().context("missing Guide path")?);
         let dir = guide.parent().context("missing review directory")?;
@@ -793,7 +698,6 @@ pub(crate) fn open_with_status(
         &agent.session_id,
         review.is_some().then_some(task.id),
     )?;
-    set_agent_name(&pane, &name)?;
     if branch.is_some() || review.is_some() {
         // Keep the original pins on Pi so a closed editor can reopen without fetching.
         let launch = serde_json::json!({

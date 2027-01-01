@@ -1265,7 +1265,6 @@ mod tests {
         beta.agent = Some(crate::agent::AgentSession {
             session_id: "remote-session".into(),
             worktree: dir.path().into(),
-            name: String::new(),
         });
         let host = if crate::data::local_host() == Some("other") {
             "remote"

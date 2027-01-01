@@ -24,7 +24,6 @@ vim.cmd.runtime("plugin/diffview.lua")
 local review = require("utils.diffview_review")
 require("diffview").setup({ use_icons = false, keymaps = review.diffview_keymaps() })
 review.setup()
-vim.env.TD_REVIEW_AGENT = "demo"
 local dir = tmp .. "/notes/projects/" .. vim.fs.basename(tmp) .. "/branch-reviews/td-test"
 local function read(path) return vim.json.decode(vim.fn.readfile(dir .. "/" .. path .. ".json")[1]) end
 local function write(path, data) vim.fn.writefile({ vim.json.encode(data) }, dir .. "/" .. path .. ".json") end
@@ -166,7 +165,6 @@ assert(cycle.baseline == "ab", "Only the first main edit after a visit starts a 
 assert(resume.advance(cycle, "partial", "rest").baseline == "ab", "Partial commits retain the cycle boundary")
 vim.cmd.DiffviewClose()
 vim.api.nvim_del_user_command("ReviewStack")
-vim.env.TD_REVIEW_AGENT = nil
 vim.env.TD_LOCAL_REVIEW = nil
 vim.env.TD_REVIEW_STACK = '["42","43"]'
 snapshot = git("-C", root, "rev-parse", "HEAD")

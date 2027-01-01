@@ -38,7 +38,7 @@ Open a new development task in Desk. Choose a repository and name the agent.
              ▼
 ╭─ New workspace ────────────────────────────────────────────────────────╮
 │ Repository    ~/repo                                                   │
-│ Agent name    task-a                                                   │
+│ Workspace name  task-a                                                │
 │                                                                        │
 │              [ Create workspace and open ]                             │
 ╰────────────────────────────────────────────────────────────────────────╯

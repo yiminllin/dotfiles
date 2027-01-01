@@ -189,7 +189,7 @@ check_pi_safeguards() {
 
 check_td_session_references() {
   grep -q '@pi_session_id' tools/td/src/agent/sessions.rs || return 1
-  grep -q '@pi_agent_name' stow/full/fish/.config/fish/config.fish || return 1
+  grep -q '@pi_session_id' stow/full/tmux/.tmux/pi-scratch || return 1
 }
 
 check_pi_offline() {

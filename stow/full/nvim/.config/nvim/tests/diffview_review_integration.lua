@@ -118,7 +118,7 @@ local function open(head_oid, label)
     base_oid = base,
     head_oid = head_oid,
     diffview_rev_arg = base .. ".." .. head_oid,
-    assistant_name = "offline-fixture",
+    worker_enabled = true,
     review_label = label or "offline-fixture",
   })
   vim.cmd("DiffviewOpen " .. base .. ".." .. head_oid)

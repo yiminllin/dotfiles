@@ -1597,7 +1597,7 @@ function M.set_active_guide_context(context)
 	end
 	active_guide_context = context
 			and {
-				assistant_name = context.assistant_name,
+				worker_enabled = context.worker_enabled,
 				auto_guide = context.auto_guide,
 				review_label = context.review_label,
 				base_oid = context.base_oid,
@@ -1899,7 +1899,7 @@ function M.process_agent_reply_artifacts()
 		view = require("diffview.lib").tabpage_to_view(vim.t.review_first_pass_owner)
 	end
 	local ctx = view and repo_context(view)
-	if not (ctx and active_guide_context and active_guide_context.assistant_name
+	if not (ctx and active_guide_context and active_guide_context.worker_enabled
 		and active_pr_context_matches_view(active_guide_context, ctx)) then
 		return
 	end
@@ -1949,7 +1949,7 @@ function M.process_agent_reply_artifacts()
 end
 
 function M.start_agent_reply_polling(ctx)
-	if not (ctx and ctx.state_path and active_guide_context and active_guide_context.assistant_name) then
+	if not (ctx and ctx.state_path and active_guide_context and active_guide_context.worker_enabled) then
 		return
 	end
 	local review_agent = require("utils.diffview_review_agent")
@@ -1982,7 +1982,7 @@ function M.dispatch_agent_reply(ctx, state, comment, request_body)
 	if assistant == nil then
 		assistant = active_guide_context
 	end
-	if not (assistant and assistant.assistant_name) then
+	if not (assistant and assistant.worker_enabled) then
 		comment.agent_status = "unavailable"
 		comment.agent_error = "This Diffview was not opened by the review workflow"
 		if save_state(ctx, state) then
@@ -2922,7 +2922,7 @@ local function advance_snapshot(ctx, scroll_source, close_scroll, automatic, run
 	end
 	if next_context.auto_guide then
 		M.start_agent_reply_polling(repo_context(next_view))
-	elseif next_context.assistant_name then
+	elseif next_context.worker_enabled then
 		M.request_guide(
 			"refine",
 			(
@@ -3056,7 +3056,7 @@ function M.request_guide(action, body, ctx, automatic)
 	if not require_active_diffview(ctx, "updating the human review guide") then
 		return false
 	end
-	if not (active_guide_context and active_guide_context.assistant_name and active_guide_context.path) then
+	if not (active_guide_context and active_guide_context.worker_enabled and active_guide_context.path) then
 		notify("Open the task with `c` in TD to generate a Guide", vim.log.levels.WARN)
 		return false
 	end

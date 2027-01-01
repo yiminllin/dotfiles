@@ -97,7 +97,7 @@ local function pr_guide_context(root, pr, diffview_rev_arg, base_oid, head_oid)
   end
 
   return {
-    assistant_name = "review-" .. pr_number,
+    worker_enabled = true,
     base_oid = base_oid,
     context_kind = "pr",
     diffview_rev_arg = diffview_rev_arg,

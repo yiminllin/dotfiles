@@ -1118,7 +1118,6 @@ mod tests {
         task.agent = Some(crate::agent::AgentSession {
             session_id: "linked-session".into(),
             worktree: dir.path().into(),
-            name: String::new(),
         });
         // TEST: Open the linked task and render the dashboard.
         app.open_linked_task("linked-session");
@@ -1160,7 +1159,6 @@ mod tests {
             view.task.agent = Some(crate::agent::AgentSession {
                 session_id: "shared".into(),
                 worktree: dir.path().into(),
-                name: "Pi".into(),
             });
         }
         app.open_linked_task("shared");

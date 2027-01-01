@@ -181,7 +181,7 @@ review.set_active_guide_context({
   base_oid = base,
   head_oid = head,
   diffview_rev_arg = base .. ".." .. head,
-  assistant_name = "fixture",
+  worker_enabled = true,
 })
 assert(git("rev-parse", "HEAD") == head)
 vim.cmd("DiffviewOpen --imply-local=false " .. base .. ".." .. head)

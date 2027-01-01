@@ -58,7 +58,7 @@ The full setup installs `td` in `~/.cargo/bin` without sudo. To rebuild this ver
 
 ## Task agents
 
-Press `c` in tmux to open or resume a task. For a new development task, choose a repository and type a stable agent name. Confirm **Create workspace and open**. td creates `td/<name>` from `main` (`develop` for FlightSystems) in `~/.pi/task-worktrees/<repo>/<name>`. It opens Shell, Agent and Review windows and focuses Pi. Review checks for saved edits when Pi finishes and when you return to Review. Recent markers show uncommitted hunks changed in the latest review cycle, including new non-ignored files. A separate Pi worker receives the diff to update the [Guide](../../stow/full/nvim/.config/nvim/REVIEW.md). Keep private files ignored.
+Press `c` in tmux to open or resume a task. For a new development task, choose a repository and type a **Workspace name**. The field starts blank. Confirm **Create workspace and open**. td creates `td/<name>` from `main` (`develop` for FlightSystems) in `~/.pi/task-worktrees/<repo>/<name>`. It opens Shell, Agent and Review windows and focuses Pi. Review checks for saved edits when Pi finishes and when you return to Review. Recent markers show uncommitted hunks changed in the latest review cycle, including new non-ignored files. A separate Pi worker receives the diff to update the [Guide](../../stow/full/nvim/.config/nvim/REVIEW.md). Keep private files ignored.
 
 Use `C` to attach an existing worktree or Pi session instead. Saving settings does not launch anything. A new Pi process cannot use a worktree already linked to another pending local task or occupied by a detected Pi session.
 
@@ -67,13 +67,11 @@ Use `C` to attach an existing worktree or Pi session instead. Saving settings do
   you can type a path instead.
 - **Session ID:** Press `Enter` to search running Pi sessions by name, path,
   or ID. Press `Enter` to link the selection or `Esc` to return to settings
-  without changes. Selection saves its exact ID, worktree, and displayed name,
+  without changes. Selection saves its exact ID and worktree,
   then returns to settings. It does not launch, move, rename, or jump to Pi.
 - **Session ID with a saved link:** In Normal mode, `dd` unlinks it and clears
   the field and Agent column. Pi keeps running, and its history stays intact.
-- **Agent name:** `Enter` focuses **Save settings**. Saving validates and stores
-  the settings without launching Pi. In tmux, saving a new name for a running
-  linked agent updates the tmux pane name immediately.
+- **Save settings:** `Enter` saves the link without launching Pi.
 
 Leave Session ID blank for a new session, or paste a full, exact session ID.
 Text fields start in Insert mode. Press `Esc` for Normal mode and `i` to resume typing.
@@ -105,7 +103,7 @@ Notes sync checks for them every five minutes. Board counts them when it opens.
 On each machine, `td report-agents` sends the status of live agents linked to pending
 tasks. Work machines leave out the progress text.
 
-Each task saves one Pi session ID, worktree path, and agent name. If exactly one
+Each task saves one Pi session ID and worktree path. If exactly one
 live Pi pane has that ID, td shows it as active and `c` jumps to it even if its
 worktree changed. If multiple live panes share the ID, close the extra panes and
 retry. If none are live, `c` uses the saved worktree to restart Pi. If the
@@ -152,7 +150,7 @@ If `bazel-out` points to a verified output base for that worktree under `~/.cach
 Completion keeps the saved session ID and history. To reopen a review after cleanup, select an existing checkout of the repository in `C` settings. If closing fails after completion was saved, td reports that the item is Done but the agent could not be closed.
 
 ```bash
-td agent <task-id> --worktree /path/to/worktree --name "Review startup" # create and open
+td agent <task-id> --worktree /path/to/worktree # create and open
 td agent <task-id>                              # jump or resume
 td agent <task-id> --worktree /path/to/worktree --session <pi-session-id> --link-only
 td agent <task-id> --unlink                     # keep session files
@@ -175,11 +173,11 @@ In a Pi pane, press `tmux prefix + b` to open its Markdown note in the
 **Pi [B]uffer** popup, or `prefix + B` to open it full-screen. Both create the
 same note if needed. Use `:wq` to save and close, or `:q` to close an unchanged note.
 
-New notes use the agent name, for example
-`~/notes/docs/td-scratch/<task-id>/review-123.md`. If there is no saved agent
-name, the note uses the original task title. Standalone notes use
-`~/notes/docs/pi-scratch/<session-id>/`. Renames do not move existing notes,
-and older filenames still work.
+New TD notes use the workspace name, for example
+`~/notes/docs/td-scratch/<task-id>/review-123.md`. If there is no workspace name,
+the note uses the original task title. Standalone notes use the Pi pane's current
+folder name under `~/notes/docs/pi-scratch/<session-id>/`. Existing notes stay
+at their original paths.
 `tmux prefix + N` toggles `~/notes/scratch/<host>.md` from any pane. Reload older Pi sessions
 with `/reload` if they do not publish their tmux pane metadata.
 
