@@ -46,20 +46,26 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
         .fg(paper_color("ink", Color::Rgb(15, 23, 32)))
         .bg(paper_color("selection", accent()))
         .add_modifier(Modifier::BOLD);
-    let tab = |label: String, selected| {
+    let tab = |label, key, selected| {
         let style = if selected {
-            selected_tab
+            selected_tab.bg(paper_color("selection", Color::Rgb(250, 226, 191)))
         } else {
             Style::default().add_modifier(Modifier::DIM)
         };
-        Span::styled(label, style)
+        Line::from(choice_label(label, key, style))
     };
     let mut tab_lines = Vec::new();
     if choosing_category {
-        let tabs = std::iter::once(tab("[0] All".into(), app.category_filter.is_none())).chain(
+        let tabs = std::iter::once(tab("All", '0', app.category_filter.is_none())).chain(
             category::options(app.project.unwrap_or_default())
                 .iter()
-                .map(|choice| tab(choice.hint(), app.category_filter == Some(*choice))),
+                .map(|choice| {
+                    tab(
+                        choice.label,
+                        choice.key,
+                        app.category_filter == Some(*choice),
+                    )
+                }),
         );
         let mut line = Line::default();
         for tab in tabs {
@@ -70,25 +76,26 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
                     line.push_span("  ");
                 }
             }
-            line.push_span(tab);
+            line.spans.extend(tab.spans);
         }
         tab_lines.push(line);
     }
     let tab_height = (tab_lines.len() as u16).min(frame.area().height.saturating_sub(4));
     let footer_lines = if searching {
-        vec![Line::from("Enter apply · Esc cancel")]
+        vec![shortcut_line("{Enter} apply · {Esc} cancel")]
     } else if merging {
-        let summary = format!(
-            "Merge · {} marked · [1] keeps metadata",
-            app.merge_ids.len()
+        let mut summary = shortcut_line("{[1]} keeps metadata");
+        summary.spans.insert(
+            0,
+            Span::raw(format!("Merge · {} marked · ", app.merge_ids.len())),
         );
-        let keys = "m toggle · Enter preview (2+) · Esc cancel";
-        if Line::from(summary.as_str()).width() + 3 + Line::from(keys).width()
-            <= frame.area().width as usize
-        {
-            vec![Line::from(format!("{summary} · {keys}"))]
+        let keys = shortcut_line("{m} toggle · {Enter} preview (2+) · {Esc} cancel");
+        if summary.width() + 3 + keys.width() <= frame.area().width as usize {
+            summary.push_span(" · ");
+            summary.spans.extend(keys.spans);
+            vec![summary]
         } else {
-            vec![Line::from(summary), Line::from(keys)]
+            vec![summary, keys]
         }
     } else {
         Vec::new()
@@ -196,25 +203,22 @@ pub(super) fn draw_dashboard(frame: &mut Frame, app: &mut App) {
 }
 
 fn keycap(key: &str) -> Span<'static> {
-    Span::styled(
-        format!("[{key}]"),
-        Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-    )
+    Span::styled(format!("[{key}]"), key_style(Style::default()))
 }
 
 pub(super) const DASHBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Space", "Switch between Board and Table"),
     ("c / C", "Open workspace / Agent settings"),
-    ("h / l", "Board: left / right; Ctrl-H/L changes stage"),
+    ("h / l", "Board: left / right; {Ctrl-H/L} changes stage"),
     ("d", "Board: dim or restore linked Pi session"),
     ("p", "Switch project"),
     ("/ / Esc", "Search / Clear applied filter"),
     ("Tab / S-Tab", "Cycle Table task views"),
     (
         "f + digit",
-        "Filter categories: Work 0–5, Improve 0–6 (0 = all)",
+        "Filter categories: Work {0–5}, Improve {0–6} ({0} = all)",
     ),
-    ("j / k / ↑ / ↓", "Move between tasks (e.g. 5j or 5k)"),
+    ("j / k / ↑ / ↓", "Move between tasks (e.g. {5j} or {5k})"),
     (
         "gg / G / zz",
         "First task / Last task / Center selected task (Table only)",
@@ -247,13 +251,21 @@ pub(super) fn draw_shortcuts(
     let lines: Vec<_> = shortcuts
         .iter()
         .skip(scroll as usize)
-        .map(|&(key, label)| Line::from(vec![keycap(key), Span::raw(format!(" {label}"))]))
+        .map(|&(key, label)| {
+            let mut line = Line::from(vec![keycap(key), Span::raw(" ")]);
+            line.spans.extend(shortcut_line(label).spans);
+            line
+        })
         .collect();
     frame.render_widget(
         Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),
         body,
     );
-    draw_popup_help(frame, "↑/↓ or j/k scroll · Esc close", footer);
+    draw_popup_help(
+        frame,
+        shortcut_line("{↑/↓} or {j/k} scroll · {Esc} close"),
+        footer,
+    );
 }
 
 pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
@@ -464,7 +476,19 @@ pub(super) fn draw_task_table(frame: &mut Frame, app: &mut App, body: Rect) {
         } else {
             "No matching tasks."
         };
-        for line in wrap_description(message, text_width).lines {
+        for mut line in wrap_description(message, text_width).lines {
+            line.spans = line
+                .spans
+                .iter()
+                .flat_map(|span| span.content.split_inclusive(' '))
+                .map(|word| {
+                    if word.trim_end() == "a" {
+                        Span::styled(word.to_owned(), key_style(Style::default()))
+                    } else {
+                        Span::raw(word.to_owned())
+                    }
+                })
+                .collect();
             let mut cells = vec![Cell::default(); widths.len() - 2];
             cells.extend([Cell::from(line), Cell::default()]);
             rows.push(Row::new(cells));
@@ -1022,8 +1046,8 @@ pub(super) fn draw_state_picker(frame: &mut Frame, app: &App) {
             DONE_SHORTCUT,
             task_done_style(),
         )));
-    let help = "↑/↓ move · Enter apply · Esc cancel";
-    let footer_rows = if frame.area().width as usize >= Line::from(help).width() + 4 {
+    let help = shortcut_line("{↑/↓} move · {Enter} apply · {Esc} cancel");
+    let footer_rows = if frame.area().width as usize >= help.width() + 4 {
         1
     } else {
         2
@@ -1254,6 +1278,12 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains(&choice.hint()));
+            let key = choice.key.to_string();
+            assert!(buffer
+                .content
+                .iter()
+                .any(|cell| cell.fg == choice_key_color()
+                    && cell.symbol().eq_ignore_ascii_case(&key)));
             assert!(buffer.content.iter().any(|cell| cell.symbol() == "●"
                 && cell.fg == Color::Rgb(85, 100, 102)
                 && cell.bg == Color::Rgb(253, 246, 227)
@@ -1312,7 +1342,7 @@ mod tests {
             let text = row.iter().map(|cell| cell.symbol()).collect::<String>();
             assert!(text.contains(&format!("{} {label}", state_icon(*state))));
             assert!(row.iter().any(|cell| cell.symbol() == "["
-                && cell.fg == accent()
+                && cell.fg == choice_key_color()
                 && cell.modifier.contains(Modifier::BOLD)));
             let marker = row.iter().position(|cell| cell.symbol() == "●").unwrap();
             assert_eq!(marker, 6);
@@ -1410,6 +1440,14 @@ mod tests {
             assert!(text.contains(" [C]omplete"));
             assert!(text.contains("Enter apply"));
             assert!(text.contains("Esc cancel"));
+            for key in ["Enter", "Esc"] {
+                assert!(buffer.content.windows(key.len()).any(|cells| cells
+                    .iter()
+                    .zip(key.bytes())
+                    .all(|(cell, byte)| cell.symbol().as_bytes() == [byte]
+                        && cell.fg == choice_key_color()
+                        && !cell.modifier.contains(Modifier::DIM))));
+            }
             assert!(text.contains(""));
             assert!(buffer
                 .content
@@ -2186,7 +2224,12 @@ mod tests {
             .enumerate()
             .find_map(|(row, line)| line.find("[A]dministrative").map(|col| (row + 1, col)))
             .unwrap();
-        assert_eq!(buffer[(x as u16, y as u16)].bg, accent());
+        let key = &buffer[((x + 1) as u16, y as u16)];
+        let label = &buffer[((x + 3) as u16, y as u16)];
+        assert_eq!(key.fg, choice_key_color());
+        assert_ne!(label.fg, key.fg);
+        assert_eq!(key.bg, label.bg);
+        assert_eq!(key.bg, paper_color("selection", Color::Rgb(250, 226, 191)));
         assert!(!handle_key(&mut app, KeyCode::Esc).unwrap());
         assert_eq!(app.project, Some("work"));
         assert_eq!(
