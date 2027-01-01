@@ -66,7 +66,7 @@ def handle_result(args, result, target_window_id, boss):
     if window := boss.window_id_map.get(target_window_id):
         text = window.as_text(as_ansi=True, add_wrap_markers=True)
         boss.run_kitten_with_metadata(
-            "hints", ("--type=hyperlink",), input_data=web_links_as_osc8(text), window=window
+            "hints", ("--type=hyperlink", *args[1:]), input_data=web_links_as_osc8(text), window=window
         )
 
 
