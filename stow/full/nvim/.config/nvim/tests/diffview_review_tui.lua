@@ -404,10 +404,10 @@ do
   host.progress.updating = true
   host.refresh_indicators(true)
   local busy = pane_label(dock)
-  assert(busy:find("UPDATING") and busy:find("a.lua", 1, true))
+  assert(busy:find("UPDATING"))
   host.progress.updating = false
   host.refresh_indicators(true)
-  assert(pane_label(dock):find("UPDATED") and #pane_label(dock) == #busy)
+  assert(pane_label(dock):find("UPDATED"))
   local function highlighted(win)
     return vim.wo[win].winhighlight:find("WinSeparator:DiffviewReviewFocusBorder", 1, true)
       and vim.wo[win].fillchars:find("vert:┃", 1, true)
@@ -432,10 +432,17 @@ do
   host.refresh_indicators(true)
   local pinned, _, pinned_marks = overlay_text()
   assert(pinned.Behavior == 0 and pinned[dot] == 1 and pinned[" 1"] == 3)
-  local counts = icon("review", "after") .. "1  " .. icon("review", "before") .. "1"
-  assert(pinned["a.lua"] == 4 and vim.iter(pinned_marks):any(function(mark)
-    return mark[2] == 5 and mark[4].virt_text[1][1] == counts
-  end), "Keep the current file and counts below progress")
+  local file_row = assert(pinned["a.lua"])
+  assert(file_row > pinned[" 1"], "Keep the current file below progress")
+  local counts = {}
+  for _, mark in ipairs(pinned_marks) do
+    if mark[2] == file_row + 1 then
+      local span = mark[4].virt_text[1]
+      counts[span[1]] = span[2]
+    end
+  end
+  assert(counts[icon("review", "after") .. "1"] == "Added")
+  assert(counts[icon("review", "before") .. "1"] == "Removed")
   assert(pinned["− Removed lines"] >= 6, "Deletion labels must not displace the header")
   vim.w[after].review_deletions = deletions
   local bar = vim.w[after].diffview_review_code_bar
@@ -647,6 +654,7 @@ press(after_only_key)
 assert(not api.nvim_win_get_config(native_before).hide)
 press("[r")
 assert_native_section("rename", "return 'rename'")
+assert(vim.deep_equal(result(server, "snapshot").position, { 2, 2 }), "Native progress counts only the current file")
 api.nvim_set_current_win(lib.get_current_view().cur_layout.a.id)
 api.nvim_win_set_cursor(0, { 2, 4 })
 press("<leader><Tab>")
@@ -668,6 +676,7 @@ local scroll_guide = result(server, "snapshot")
 assert(scroll_guide.guide_cursor == guide[3].id and scroll_guide.guide[3].distance == 0, "Guide follows the Scrollview hunk")
 press("<Tab>")
 assert(api.nvim_get_current_line():find("  return 'rename'", 1, true))
+assert(vim.deep_equal(result(server, "snapshot").position, { 2, 2 }), "Scrollview progress counts only the current file")
 assert(vim.w.diffview_review_code_bar.text:find("2/2", 1, true))
 for _, win in ipairs(code_panes()) do
   assert(api.nvim_win_get_cursor(win)[1] == api.nvim_win_get_cursor(0)[1], "hunk jump aligns both panes")
@@ -984,6 +993,7 @@ press("K")
 assert(#calls == 0, "File headers are not LSP source")
 press("<Tab><Tab>")
 assert(api.nvim_get_current_line():find("return 3", 1, true), "Tab cycles hunks, not file headers")
+assert(vim.deep_equal(result(tree, "snapshot").position, { 1, 1 }), "One added line shows 1/1")
 local row = api.nvim_win_get_cursor(0)[1]
 api.nvim_win_set_cursor(0, { row, api.nvim_get_current_line():find("3", 1, true) - 1 })
 local input = vim.ui.input

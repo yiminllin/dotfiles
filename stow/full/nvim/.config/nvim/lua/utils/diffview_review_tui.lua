@@ -701,7 +701,11 @@ function M.session(ctx, actions)
       local line = scroll_line
       -- File headers and spacers belong to the next visible hunk.
       while rows[line] and not rows[line].hunk do line = line + 1 end
-      return patch.positions[scroll_line], patch.total, rows[line] and rows[line].hunk
+      local file = first.active_file(workspace, scroll_line)
+      if file then
+        return patch.positions[scroll_line] - patch.positions[file.row], file.added + file.removed,
+          rows[line] and rows[line].hunk
+      end
     end
     local entry = ctx.view.cur_entry
     local file = catalog and catalog.positions and entry and catalog.positions[entry.path]
@@ -713,13 +717,16 @@ function M.session(ctx, actions)
     local row = positions[line]
     if not row then
       -- Lines outside the patch stay at the preceding diff row.
-      row = file.start
+      row = file.start - 1
       for source, position in pairs(positions) do
         if source < line then row = math.max(row, position) end
       end
     end
+    local counts = catalog.line_counts
+    local offset = counts[file.start - 1] or 0
+    local total = counts[file[#file].last] - offset
     for _, hunk in ipairs(file) do
-      if row <= hunk.last then return catalog.line_counts[row], catalog.line_counts[catalog.rows], hunk.id end
+      if row <= hunk.last then return (counts[row] or 0) - offset, total, hunk.id end
     end
   end
 
@@ -1229,24 +1236,30 @@ function M.session(ctx, actions)
       end
     end
     local server = running[tab]
+    local catalog = semantic and semantic.catalog
+    local source = vim.w.diffview_review_code_bar and vim.api.nvim_get_current_win()
+      or server and server.source or ctx.view.review_source_win
+    local function position_at(win, line)
+      local position, total, hunk = cursor_position(catalog, win, line)
+      return total and total > 0 and { position, total } or nil, hunk
+    end
+    local position, hunk = position_at(source, scroll_line)
+    data.position = position
     if server then
       inline.update(server, data)
-      server.progress = indicators.progress(semantic and semantic.catalog, state, data)
+      server.progress = indicators.progress(catalog, state, data)
       local progress = server.progress
-      local function follow_cursor(win, line)
-        local catalog = semantic and semantic.catalog
-        local position, total, hunk = cursor_position(catalog, win, line)
-        if not position then return end
+      local function follow_cursor(next_position, id, in_scroll)
         local plan = semantic and semantic.plan
-        local section = plan and plan.by_id[plan.owner[hunk] or semantic.active]
-        if section and (not line or workspace.patch == range_patch) then activate(progress, section) end
-        progress.position = { position, total }
+        local section = plan and plan.by_id[plan.owner[id] or semantic.active]
+        if id and section and (not in_scroll or workspace.patch == range_patch) then activate(progress, section) end
+        progress.position = next_position
       end
-      follow_cursor(server.source or ctx.view.review_source_win, scroll_line)
-      data.position = progress.position
+      follow_cursor(position, hunk, scroll_line ~= nil)
       server.follow_cursor = function(win)
         local scroll = workspace and vim.api.nvim_get_current_tabpage() == workspace.tab
-        follow_cursor(win, scroll and vim.api.nvim_win_get_cursor(win)[1] or nil)
+        local next_position, id = position_at(win, scroll and vim.api.nvim_win_get_cursor(win)[1] or nil)
+        follow_cursor(next_position, id, scroll)
       end
       data.thread_counts = server.progress.summary
       data.percent = server.progress.fraction and math.floor(server.progress.fraction * 100)
