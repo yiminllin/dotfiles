@@ -531,6 +531,17 @@ local function draw_progress(put, row, width, space, progress)
   return true
 end
 
+local function draw_counts(put, row, width, space, added, removed)
+  local plus = paper_icon("review", "after") .. added
+  local minus = paper_icon("review", "before") .. removed
+  local plus_width = vim.fn.strdisplaywidth(plus)
+  local length = plus_width + 2 + vim.fn.strdisplaywidth(minus)
+  if length > space then return end
+  local col = math.floor((width - length) / 2)
+  put(row, col, plus, "Added")
+  put(row, col + plus_width + 2, minus, "Removed")
+end
+
 local function draw(put, dock, panes, progress, counts, file, inline)
   local top = vim.fn.win_screenpos(dock)[1] + 1 -- below the shared header
   local width, height = api.nvim_win_get_width(dock), api.nvim_win_get_height(dock)
@@ -661,12 +672,15 @@ local function draw(put, dock, panes, progress, counts, file, inline)
       label, bold = row.file.label, row.file.path == active_file
     elseif i < pinned then
       if label and label ~= deferred[#deferred] then table.insert(deferred, label) end
-      label = i == counts_row and counts or parts[i - file_row + 1]
+      label = parts[i - file_row + 1]
       bold = i >= file_row and i < counts_row
+      if i == counts_row then
+        draw_counts(put, i, width, space, counts.additions, counts.deletions)
+      end
     elseif not label and not row.divider and space > 2 then
       local previous = file_at(i - 1)
       if previous then
-        label = ("%s%d  %s%d"):format(paper_icon("review", "after"), previous.added, paper_icon("review", "before"), previous.removed)
+        draw_counts(put, i, width, space, previous.added, previous.removed)
       elseif file_at(i + 1) then
         label = string.rep("─", math.min(space, math.floor(width * 0.7)))
       elseif #deferred > 0 then
@@ -933,10 +947,7 @@ function M.attach(server, group)
     elseif api.nvim_win_get_width(cover) ~= width or api.nvim_win_get_height(cover) ~= height then
       api.nvim_win_set_config(cover, { width = width, height = height })
     end
-    local counts = stats
-      and stats.additions
-      and stats.deletions
-      and ("%s%d  %s%d"):format(paper_icon("review", "after"), stats.additions, paper_icon("review", "before"), stats.deletions)
+    local counts = stats and stats.additions and stats.deletions and stats
     -- Keep unchanged cells in place across cursor events and background snapshots.
     local buf = api.nvim_win_get_buf(cover)
     if api.nvim_buf_line_count(buf) ~= height then

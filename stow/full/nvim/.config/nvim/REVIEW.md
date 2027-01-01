@@ -101,7 +101,7 @@ enum Filter { Open, Unread, Done, All }  // Threads only
 +---------------+           +-------------------+            +-------------+
 ```
 
-The counter beside the progress bar shows changed lines through the cursor divided by total changed lines. It counts additions and deletions, not context. The lower bar tracks read progress.
+The upper bar shows the cursor position among changed lines in the current file. It counts additions and deletions, not context. The lower bar tracks read progress.
 
 Regrouping hunks preserves review progress. Closing a thread does not mark the code viewed.
 
